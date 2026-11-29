@@ -444,7 +444,9 @@
     const KGMediaScopeContext = createContext(null);
     function ProtectedWordImage({ item, topicId, languageCode, alt = '', onError, ...props }) {
       const media = useContext(KGMediaScopeContext);
-      const restricted = U3C1_SCOPED_UI_ENABLED && media?.policy?.state === 'restricted';
+      const study = useContext(KGStudyActivityContext);
+      const paused = !!study?.paused;
+      const restricted = U3C1_SCOPED_UI_ENABLED && (study?.policy || media?.policy)?.state === 'restricted';
       const isEmoji = item?.image_filename?.startsWith('emoji:');
       const key = JSON.stringify([
         media?.ownerId, media?.policy?.revision, item?.id, item?.image_filename, topicId, languageCode,
@@ -453,8 +455,9 @@
       const errorRef = React.useRef(onError);
       errorRef.current = onError;
       useEffect(() => {
-        if (!restricted || isEmoji || !media?.ownerId || !item?.id ||
+        if (study && !study.current() || !restricted || isEmoji || !media?.ownerId || !item?.id ||
             !topicId || !languageCode) return;
+        const activityTicket = study?.capture();
         let cancelled = false;
         setSigned({ key, url: null });
         // Resolve relative to the document: online Pages uses a /repo/ path
@@ -462,7 +465,7 @@
         const controller = new AbortController();
         let lease = null;
         import(new URL('./js/kg-protected-image.mjs', document.baseURI).href)
-          .then(({loadProtectedWordPicture}) => loadProtectedWordPicture({
+          .then(({loadProtectedWordPicture}) => study && !study.current(activityTicket) ? null : loadProtectedWordPicture({
             resource: {
               type: 'word_image', id: item.id, topicId, language: languageCode,
             },
@@ -470,7 +473,7 @@
             supabase, projectUrl: SUPABASE_URL, signal: controller.signal,
           }))
           .then(result => {
-            if (cancelled) { result?.release(); return; }
+            if (cancelled || study && !study.current(activityTicket)) { result?.release(); return; }
             lease = result;
             setSigned({ key, url: result?.url || null });
             if (!result) errorRef.current?.(Error('Protected picture unavailable'));
@@ -484,8 +487,8 @@
         return () => {
           cancelled = true; controller.abort(); lease?.release();
         };
-      }, [restricted, isEmoji, key]);
-      const src = isEmoji ? getImageUrl(topicId, item.image_filename)
+      }, [restricted, isEmoji, key, paused]);
+      const src = study && !study.current() ? null : isEmoji ? getImageUrl(topicId, item.image_filename)
         : restricted ? (signed.key === key ? signed.url : null)
         : getImageUrl(topicId, item?.image_filename);
       if (!src) return <span role="img" aria-label={alt || 'Image unavailable'}
@@ -1014,9 +1017,62 @@
     // This snapshot is a display gate only. Server RLS/Edge authorization
     // must be installed and declared enforced before restricted mode opens.
     // No offline or error path silently assumes a missing policy = legacy.
+    // R4A: a retained study tree is presentation, never an authorization cache.
+    const KGStudyActivityContext = React.createContext(null);
+    const kgStudyPolicyKey = policy => JSON.stringify([policy?.state, policy?.revision,
+      [...(policy?.languages || [])].sort(), [...(policy?.topics || [])].sort(),
+      [...(policy?.features || [])].sort()]);
+    function useStudyActivity(ready, access, policy, identity, retained) {
+      const { user, authGeneration, isCurrentAuth } = useAuth();
+      const live = React.useRef(null);
+      const clock = React.useRef({ active: false, identity: null, ticket: {}, pausedAt: Date.now(), offset: 0 });
+      live.current = { ready, access, policy, identity, owner: user?.id, authGeneration, isCurrentAuth };
+      const controls = useMemo(() => {
+        const read = () => {
+          const value = live.current, state = clock.current, now = Date.now();
+          const active = !!value.ready && value.isCurrentAuth(value.owner, value.authGeneration)
+            && value.access.isCurrent(value.policy);
+          const key = JSON.stringify([value.owner, value.authGeneration, value.access.epoch(), value.identity]);
+          if (state.active !== active || state.identity !== key) {
+            state.ticket = {};
+            if (active && state.pausedAt !== null) { state.offset += now - state.pausedAt; state.pausedAt = null; }
+            if (!active && state.pausedAt === null) state.pausedAt = now;
+            state.active = active; state.identity = key;
+          }
+          return state;
+        };
+        return {
+          current: ticket => { const state = read(); return state.active && (!ticket || state.ticket === ticket); },
+          capture: () => read().ticket,
+          now: () => { const state = read(); return (state.pausedAt ?? Date.now()) - state.offset; },
+        };
+      }, []);
+      const paused = !controls.current();
+      React.useLayoutEffect(() => {
+        if (!paused || !retained) return;
+        window.KGAudio.stop();
+        const release = kgModalLayers.hold();
+        const block = event => {
+          if (!controls.current()) { event.preventDefault(); event.stopImmediatePropagation(); }
+        };
+        // Hidden/inert DOM does not stop window-level quiz shortcuts.
+        const events = ['keydown', 'keyup', 'beforeinput', 'input', 'compositionstart', 'compositionend', 'click'];
+        events.forEach(name => window.addEventListener(name, block, true));
+        return () => { events.forEach(name => window.removeEventListener(name, block, true)); release(); };
+      }, [paused, retained, controls]);
+      return { ...controls, paused,
+        current: ticket => live.current.identity === identity && controls.current(ticket) };
+    }
+
     function useLearnerAccess(user) {
       const { authGeneration, isCurrentAuth } = useAuth();
       const [result, setResult] = useState({ owner: null, generation: null, policy: null, error: null, loading: true });
+      const liveAccess = React.useRef(null);
+      const accessEpoch = React.useRef(0);
+      const epoch = () => accessEpoch.current;
+      const isCurrent = policy => isCurrentAuth(user?.id, authGeneration) &&
+        (!U3C1_SCOPED_UI_ENABLED || !!policy && liveAccess.current?.policy === policy &&
+          liveAccess.current.owner === user?.id && liveAccess.current.generation === authGeneration);
       useEffect(() => {
         if (!U3C1_SCOPED_UI_ENABLED) return;
         const owner = user?.id;
@@ -1035,6 +1091,8 @@
         const reload = async () => {
           const call = ++sequence;
           if (!current(call)) return;
+          ++accessEpoch.current;
+          liveAccess.current = null;
           setResult({ owner, generation: authGeneration, policy: null, error: null, loading: true });
           try {
             // Verify the caller before the snapshot RPC and again at adoption.
@@ -1046,6 +1104,7 @@
             if (!await matches(call)) throw Error('Signed-in account changed.');
             if (!current(call)) return;
             const policy = window.KGLearnerAccess.parseSnapshot(data);
+            liveAccess.current = { owner, generation: authGeneration, policy };
             setResult({ owner, generation: authGeneration, policy, error: null, loading: false });
           } catch (_) {
             if (current(call)) setResult({
@@ -1061,6 +1120,7 @@
         return () => {
           stopped = true;
           ++sequence;
+          liveAccess.current = null;
           window.removeEventListener('online', reload);
           window.removeEventListener('focus', reload);
         };
@@ -1069,11 +1129,11 @@
       // offline startup contract without making a new Supabase RPC request.
       // This flag is immutable source code, not a user-toggleable setting.
       if (!U3C1_SCOPED_UI_ENABLED) return {
-        owner: user?.id, policy: U3C1_LEGACY_POLICY, error: null, loading: false,
+        owner: user?.id, policy: U3C1_LEGACY_POLICY, error: null, loading: false, isCurrent, epoch,
       };
       return result.owner === user?.id && result.generation === authGeneration
-        && isCurrentAuth(user?.id, authGeneration) ? result
-        : { owner: user?.id, policy: null, error: null, loading: true };
+        && isCurrentAuth(user?.id, authGeneration) ? { ...result, isCurrent, epoch }
+        : { owner: user?.id, policy: null, error: null, loading: true, isCurrent, epoch };
     }
 
     // U3C2: separate sentence-group authorization. Every restricted group
@@ -1552,8 +1612,13 @@
 
     const kgModalLayers = (() => {
       const queue = [];
+      // R4A: retain the opening order and editor state while verification
+      // temporarily removes every portal from interaction and presentation.
+      const holds = new Set();
+      let resumePending = false, resumeSequence = 0;
+      const suspended = () => holds.size > 0 || resumePending;
       let rootState = null, revision = 0, redirecting = false;
-      const active = entry => !!entry && queue[0] === entry;
+      const active = entry => !!entry && queue[0] === entry && !suspended();
       const focus = entry => {
         if (!active(entry) || redirecting) return;
         redirecting = true;
@@ -1575,13 +1640,40 @@
           entry.host.removeAttribute('aria-hidden');
         }
       };
-      const restoreRoot = () => {
+      const restoreRoot = (retain = false) => {
         if (!rootState) return;
         const {app,inert,hidden} = rootState;
-        rootState = null;
+        if (!retain) rootState = null;
         if (!app) return;
         if (inert === null) app.removeAttribute('inert'); else app.setAttribute('inert',inert);
         if (hidden === null) app.removeAttribute('aria-hidden'); else app.setAttribute('aria-hidden',hidden);
+      };
+      const hold = () => {
+        const lease = {};
+        holds.add(lease);
+        ++revision; ++resumeSequence;
+        resumePending = false;
+        queue.forEach(entry => cover(entry,true));
+        // Verification must remain accessible. Preserve the original root
+        // attributes for the same queue's eventual restoration on close.
+        restoreRoot(true);
+        return () => {
+          if (!holds.delete(lease) || holds.size) return;
+          ++revision;
+          resumePending = true;
+          const attempt = ++resumeSequence;
+          // Owner/error changes can remove retained portals in this commit.
+          // Never reveal or focus an old host before those cleanups finish.
+          queueMicrotask(() => {
+            if (holds.size || attempt !== resumeSequence) return;
+            resumePending = false;
+            if (!queue.length) return;
+            queue.forEach((entry,index) => cover(entry,index !== 0));
+            rootState?.app?.setAttribute('inert','');
+            rootState?.app?.setAttribute('aria-hidden','true');
+            focus(queue[0]);
+          });
+        };
       };
       const add = entry => {
         ++revision;
@@ -1591,10 +1683,10 @@
           rootState = {app,inert:app?.getAttribute('inert') ?? null,hidden:app?.getAttribute('aria-hidden') ?? null};
           document.addEventListener('focusin',containFocus,true);
         }
-        cover(entry,!first);
+        cover(entry,!first || suspended());
         queue.push(entry);
         document.body.appendChild(entry.host);
-        if (first) {
+        if (first && !suspended()) {
           focus(entry);
           rootState.app?.setAttribute('inert','');
           rootState.app?.setAttribute('aria-hidden','true');
@@ -1609,7 +1701,7 @@
           if (queue.length) {
             if (wasActive) {
               const next = queue[0];
-              cover(next,false);
+              cover(next,suspended());
               // Wait for the rest of this React commit. A scope change may
               // remove the waiting dialog in the same commit.
               queueMicrotask(() => { if (active(next)) focus(next); });
@@ -1618,18 +1710,21 @@
           }
           document.removeEventListener('focusin',containFocus,true);
           restoreRoot();
+          if (suspended()) return;
           // Never restore a prior origin through a new or obsolete dialog.
           requestAnimationFrame(() => {
-            if (!queue.length && revision === ticket) entry.restoreFocus();
+            if (!queue.length && revision === ticket && !suspended()) entry.restoreFocus();
           });
         };
       };
-      return {active,add,focus};
+      return {active,add,focus,hold};
     })();
 
     function useKGModalLayer({dialog,identity,focusInside,restoreFocus,onEscape}) {
       const host = useMemo(() => document.createElement('div'),[]);
       const entry = React.useRef(null), live = React.useRef(null), composing = React.useRef(false);
+      const study = useContext(KGStudyActivityContext);
+      React.useLayoutEffect(() => { if (study?.paused) composing.current = false; }, [study?.paused]);
       live.current = {focusInside,onEscape};
       React.useLayoutEffect(() => {
         composing.current = false;
@@ -2216,6 +2311,8 @@
     });
 
     function useFlagSubmission(user, languageCode, policy, targetKey = 'recovery') {
+      const study = useContext(KGStudyActivityContext);
+      policy = study?.policy || policy;
       const scopeRef = React.useRef(null), mounted = React.useRef(true);
       const identity = JSON.stringify([user?.id, languageCode, policy?.state, policy?.revision, targetKey]);
       if (scopeRef.current?.identity !== identity) scopeRef.current = {
@@ -2223,7 +2320,7 @@
       };
       const scope = scopeRef.current;
       const [view, setView] = useState({ scope, pending: [], storageError: '', message: '' });
-      const current = token => mounted.current && scopeRef.current === token;
+      const current = token => (!study || study.current()) && mounted.current && scopeRef.current === token;
       const update = (token, values) => {
         if (current(token)) setView(old => ({ ...(old.scope === token ? old : {
           scope: token, pending: [], storageError: '', message: '',
@@ -2277,6 +2374,7 @@
         if (!current(token) || token.ownerId !== draft.ownerId || token.languageCode !== draft.languageCode ||
             token.policy?.state !== 'restricted' || token.policy.revision !== draft.revision)
           return Promise.resolve({ ...progress(draft), status: 'blocked', draft, error: { message: 'The original account, language, or permissions are no longer current.' } });
+        const activityTicket = study?.capture();
         const before = progress(draft);
         flagSaveMemory.set(draft.submissionId, draft);
         flagSaveResults.set(draft.submissionId, { ...before, status: 'saving', draft });
@@ -2288,7 +2386,7 @@
             // A completed tombstone is verified by save, never by this put.
             flagSaveStore.put(draft);
             result = await window.KGFlagSave.save({ client: supabase, store: flagSaveStore,
-              getScope: () => current(token) ? { ownerId: token.ownerId, languageCode: token.languageCode, policy: token.policy } : null,
+              getScope: () => current(token) && (!study || study.current(activityTicket)) ? { ownerId: token.ownerId, languageCode: token.languageCode, policy: token.policy } : null,
               offlineClient: window.KGOffline?.client === supabase,
               onProgress: confirmed => {
                 flagSaveResults.set(draft.submissionId, { ...confirmed, status: 'saving', draft });
@@ -2337,6 +2435,7 @@
 
     function useFlagEditor(languageCode, targetKey) {
       const { user } = useAuth();
+      const study = useContext(KGStudyActivityContext);
       const media = useContext(KGMediaScopeContext);
       const policy = media ? (media.ownerId === user?.id ? media.policy : null)
         : !U3C1_SCOPED_UI_ENABLED ? U3C1_LEGACY_POLICY : null;
@@ -2344,7 +2443,7 @@
       const original = React.useRef(flow.scope).current;
       const focusScope = React.useRef(activeFlagScope).current;
       const valid = flow.scope === original;
-      const canRestoreFocus = () => flow.sameScope(original) && activeFlagScope === focusScope && activeFlagScope?.ownerId === original.ownerId &&
+      const canRestoreFocus = () => flow.sameScope(original) && (activeFlagScope === focusScope || study?.current()) && activeFlagScope?.ownerId === original.ownerId &&
         activeFlagScope.languageCode === original.languageCode && activeFlagScope.policy?.state === original.policy?.state &&
         activeFlagScope.policy?.revision === original.policy?.revision;
       return { flow, original, valid, canRestoreFocus, restricted: original.policy?.state === 'restricted',
@@ -3905,20 +4004,23 @@
     function useQuizSaving({ user, languageCode, kind, onSaved, onRestrictedSaved }) {
       const draftRef = React.useRef(null);
       const scope = useContext(KGMediaScopeContext);
+      const study = useContext(KGStudyActivityContext);
+      const canStudy = ticket => !study || study.current(ticket);
       const accessRef = React.useRef(null);
       accessRef.current = scope?.ownerId === user?.id && scope?.policy ? scope.policy
         : !U3C1_SCOPED_UI_ENABLED && !scope ? U3C1_LEGACY_POLICY : null;
-      const restricted = accessRef.current?.state === 'restricted';
+      const capturedPolicy = study?.policy || accessRef.current;
+      const restricted = capturedPolicy?.state === 'restricted';
       const mounted = React.useRef(true);
       const onSavedRef = React.useRef(onSaved);
       onSavedRef.current = onSaved;
       const onRestrictedSavedRef=React.useRef(onRestrictedSaved);
       onRestrictedSavedRef.current=onRestrictedSaved;
       const confirmedScope=React.useRef(null);
-      const confirmationIdentity=JSON.stringify([user?.id,languageCode,accessRef.current?.state,accessRef.current?.revision]);
+      const confirmationIdentity=JSON.stringify([user?.id,languageCode,capturedPolicy?.state,capturedPolicy?.revision]);
       if(confirmedScope.current?.identity!==confirmationIdentity)
         confirmedScope.current={identity:confirmationIdentity,ownerId:user?.id,languageCode,
-          mode:accessRef.current?.state,revision:accessRef.current?.revision};
+          mode:capturedPolicy?.state,revision:capturedPolicy?.revision};
       const [state, setState] = useState({ status: 'idle' });
       const [pending, setPending] = useState([]);
       const [recoveryError, setRecoveryError] = useState(false);
@@ -3948,11 +4050,13 @@
       }, [refresh]);
 
       const begin = (session, colourMode) => {
+        if (!canStudy()) return;
         draftRef.current = user ? quizSaveStore.start({ ownerId: user.id, languageCode, kind, session, colourMode,
           saveContext: window.KGQuizSave.captureContext(accessRef.current) }) : null;
         setState({ status: 'idle' }); setRecoveryResult(null);
       };
       const record = (answer, seconds) => {
+        if (!canStudy()) return answer;
         if (!draftRef.current) return answer;
         const draft = quizSaveStore.append(draftRef.current, answer, seconds);
         draftRef.current = draft;
@@ -3966,6 +4070,7 @@
         return draft.answers[draft.answers.length - 1];
       };
       const checkpoint = () => {
+        if (!canStudy()) return;
         const draft = draftRef.current;
         if (!draft) return;
         let next = { status: 'retained' };
@@ -3974,7 +4079,8 @@
         quizSaveStates.set(draft.id, next); setState(next); quizRecoveryChanged();
       };
       const retry = async draft => {
-        if (!draft?.answers.length) return;
+        if (!canStudy() || !draft?.answers.length) return;
+        const activityTicket = study?.capture();
         // A second click joins the same attempt, including its completion callback.
         if (quizSaveStates.get(draft.id)?.status === 'saving') return;
         const originalScope=confirmedScope.current;
@@ -3986,7 +4092,7 @@
         }
         quizRecoveryChanged();
         const result = await window.KGQuizSave.save({ client: supabase, draft: sealed, store: quizSaveStore,
-          getAccess: () => accessRef.current, offlineClient: window.KGOffline?.client === supabase });
+          getAccess: () => canStudy(activityTicket) ? accessRef.current : null, offlineClient: window.KGOffline?.client === supabase });
         const success = result.status === 'saved' || result.status === 'queued';
         if (success) quizSaveMemory.delete(draft.id);
         else quizSaveMemory.set(draft.id, result.draft);
@@ -3997,7 +4103,7 @@
           else if (success) setRecoveryResult(result);
           refresh();
         }
-        if(result.status==='saved'&&result.draft.saveContext?.mode==='restricted'&&
+        if(canStudy(activityTicket)&&result.status==='saved'&&result.draft.saveContext?.mode==='restricted'&&
            (result.draft.kind==='word'||result.draft.session.quiz_type==='typing_recall'))
           window.dispatchEvent(new CustomEvent('kg-path-evidence-confirmed',{detail:{ownerId:result.draft.ownerId,
             languageCode:result.draft.languageCode,revision:result.draft.saveContext.revision}}));
@@ -4006,7 +4112,7 @@
         const confirmedMcq=result.status==='saved'&&result.draft.kind==='word'&&
           result.draft.saveContext?.mode==='restricted'&&MCQ_QUIZ_TYPES.includes(result.draft.session.quiz_type)&&
           Number.isInteger(result.draft.session.difficulty)&&result.draft.session.difficulty>=1&&result.draft.session.difficulty<=4;
-        const originalStillCurrent=()=>mounted.current&&confirmedScope.current===originalScope&&
+        const originalStillCurrent=()=>canStudy(activityTicket)&&mounted.current&&confirmedScope.current===originalScope&&
           originalScope.ownerId===result.draft.ownerId&&originalScope.languageCode===result.draft.languageCode&&
           originalScope.mode==='restricted'&&originalScope.revision===result.draft.saveContext?.revision;
         if(confirmedMcq&&originalStillCurrent()){
@@ -4020,8 +4126,8 @@
         if (success && result.draft.saveContext?.mode !== 'restricted') {
           try {
             const identity = await supabase.auth.getSession();
-            if (!identity.error && identity.data?.session?.user?.id === result.draft.ownerId)
-              await onSavedRef.current?.(result.draft, () => mounted.current && draftRef.current?.id === draft.id);
+            if (canStudy(activityTicket) && !identity.error && identity.data?.session?.user?.id === result.draft.ownerId)
+              await onSavedRef.current?.(result.draft, () => canStudy(activityTicket) && mounted.current && draftRef.current?.id === draft.id);
           }
           catch (_) {
             const next = { ...result, warning: 'Your results are saved. Progress could not refresh yet.' };
@@ -4033,7 +4139,7 @@
       };
       const saveCurrent = () => retry(draftRef.current);
       const finishTimed = seconds => {
-        if (!draftRef.current?.answers.length) return;
+        if (!canStudy() || !draftRef.current?.answers.length) return;
         if (!draftRef.current.sealed) {
           const draft = quizSaveStore.finishTiming(draftRef.current, seconds);
           draftRef.current = draft;
@@ -4094,8 +4200,12 @@
       </section>;
     }
 
-    function WordQuizView({ topics, vocabulary, poolVocabulary, ratings, onRate, languageCode, user, onSessionSaved, modeToggle, meaningName }) {
+    function WordQuizView({ topics, vocabulary, poolVocabulary, ratings, onRate, languageCode, user, onSessionSaved, modeToggle, meaningName, onReadyChange }) {
       const rules = React.useContext(RulesContext);
+      const study = useContext(KGStudyActivityContext);
+      const canStudy = () => !study || study.current();
+      const studyNow = () => study ? study.now() : Date.now();
+      const studyPaused = !!study?.paused;
       const [flagItem, setFlagItem] = useState(null);
       const flagModal = flagItem && <FlagModal item={flagItem} languageCode={languageCode} onClose={() => setFlagItem(null)} />;
       // The blue line with a 🚩 next to it, so a wrong Devanagari line can be flagged before answering too
@@ -4126,6 +4236,8 @@
 
       const lv = useLevels(user, languageCode);
       const isMcq = MCQ_QUIZ_TYPES.includes(quizType);
+      useEffect(() => { onReadyChange?.(!isMcq || !lv.guarded || lv.loaded, isMcq && lv.restricted && !lv.busy ? lv.error : null); },
+        [isMcq, lv.guarded, lv.loaded, lv.restricted, lv.busy, lv.error, onReadyChange]);
       const [quizLevelN, setQuizLevelN] = useState(1);
       // Frozen when the quiz starts, so a level that loads late (or is changed in admin) can't alter a quiz in progress
       const L = levelOf(quizStarted ? quizLevelN : (isMcq ? lv.level : 1));
@@ -4206,7 +4318,7 @@
       const wordTarget = dailyTarget === 0 ? playableVocab.length : Math.min(dailyTarget, playableVocab.length);
       const wordTooLarge = saving.restricted && wordTarget > window.KGQuizSave.atomicLimit;
       const startQuiz = useCallback(() => {
-        if (wordTooLarge || lv.guarded&&isMcq&&(!lv.loaded||lv.busy)) return;
+        if (!canStudy() || wordTooLarge || lv.guarded&&isMcq&&(!lv.loaded||lv.busy)) return;
         const nextLevel=lv.guarded?levelOf(isMcq?lv.level:1):L;
         saving.begin({ topic_id: quizTopic === 'all' || quizTopic === 'everything' ? null : quizTopic,
           quiz_type: quizType, ...(quizType === 'type_word' ? { quiz_level: twLevel } : {}),
@@ -4267,7 +4379,7 @@
       const [imageLoad, setImageLoad] = useState({ key: '', status: 'loading' });
       const [privateQuizImages, setPrivateQuizImages] = useState({ key: null, urls: {} });
       const mediaScope = useContext(KGMediaScopeContext);
-      const protectedQuizPictures = U3C1_SCOPED_UI_ENABLED && mediaScope?.policy?.state === 'restricted';
+      const protectedQuizPictures = U3C1_SCOPED_UI_ENABLED && (study?.policy || mediaScope?.policy)?.state === 'restricted';
       const pictureOptions = ['native_to_image', 'devanagari_to_image', 'listen_to_image'].includes(quizType);
       const imageItems = pictureOptions ? options : quizType === 'image_to_native' ? [currentQuestion] : [];
       const requiredWordImages = imageItems.filter(item => item && !item.extra_data?.colorCode &&
@@ -4301,7 +4413,8 @@
         (!requiredWordImages.length ||
           (imageLoad.key === imageKey && imageLoad.status === 'ready' && privateImagesReady));
       useEffect(() => {
-        if (!quizStarted || quizCompleted || isTyped || !currentQuestion) return;
+        if (!canStudy() || !quizStarted || quizCompleted || isTyped || !currentQuestion) return;
+        const activityTicket = study?.capture();
         let cancelled = false;
         const controller = new AbortController();
         const pending = [], privateLeases = [];
@@ -4321,13 +4434,14 @@
         if (protectedQuizPictures) {
           import(new URL('./js/kg-protected-image.mjs', document.baseURI).href)
             .then(({ loadProtectedWordPicture }) => Promise.all(requiredWordImages.map(async word => {
+              if (cancelled || study && !study.current(activityTicket)) throw Error('Picture request cancelled');
               const lease = await loadProtectedWordPicture({
                 resource: { type: 'word_image', id: word.id,
                   topicId: word.topic_id, language: languageCode },
                 policy: mediaScope.policy, sentenceScope: mediaScope.sentenceScope,
                 supabase, projectUrl: SUPABASE_URL, signal: controller.signal,
               });
-              if (cancelled) { lease?.release(); throw Error('Picture request cancelled'); }
+              if (cancelled || study && !study.current(activityTicket)) { lease?.release(); throw Error('Picture request cancelled'); }
               if (!lease) throw Error('Protected picture is not available');
               privateLeases.push(lease);
               // The clock must not start on a valid MIME header but corrupt
@@ -4342,11 +4456,11 @@
                 img.onerror = reject;
                 img.src = lease.url;
               });
-              if (cancelled || controller.signal.aborted) throw Error('Picture request cancelled');
+              if (cancelled || controller.signal.aborted || study && !study.current(activityTicket)) throw Error('Picture request cancelled');
               return [word.id, lease.url];
             })))
             .then(rows => {
-              if (cancelled) return;
+              if (cancelled || study && !study.current(activityTicket)) return;
               setPrivateQuizImages({ key: imageKey, urls: Object.fromEntries(rows) });
               completed();
             }).catch(failed);
@@ -4366,25 +4480,25 @@
           pending.forEach(img => { img.onload = null; img.onerror = null; });
           privateLeases.forEach(lease => lease.release());
         };
-      }, [quizStarted, quizCompleted, isTyped, imageKey, protectedQuizPictures]);
+      }, [quizStarted, quizCompleted, isTyped, imageKey, protectedQuizPictures, studyPaused]);
       // Signed URLs expire quickly. Never warm private pictures for later
       // questions using public cache entries or soon-to-expire signatures.
       useEffect(() => {
-        if (protectedQuizPictures || !quizStarted || quizCompleted || isTyped) return;
+        if (protectedQuizPictures || !quizStarted || quizCompleted || isTyped || !canStudy()) return;
         const next = quizWords[currentWordIndex + 1];
         const items = pictureOptions ? (quizOptions[currentWordIndex + 1] || []) : quizType === 'image_to_native' && next ? [next] : [];
         items.filter(item => !item.extra_data?.colorCode).forEach(item => {
           const url = getImageUrl(item.topic_id, item.image_filename);
           if (url) { const image = new Image(); image.src = url; }
         });
-      }, [protectedQuizPictures, quizStarted, quizCompleted, isTyped, quizWords, quizOptions, currentWordIndex, quizType]);
+      }, [protectedQuizPictures, quizStarted, quizCompleted, isTyped, quizWords, quizOptions, currentWordIndex, quizType, studyPaused]);
 
       const recordQuizAnswer = answer => {
         const retained = saving.record(answer);
         setQuizAnswers(prev => [...prev, retained]);
       };
       const handleAnswer = (item) => {
-        if (showResult || !imagesReady) return;
+        if (!canStudy() || showResult || !imagesReady) return;
         setSelectedAnswer(item);
         setShowResult(true);
         window.KGAudio.autoPlay(currentQuestion.translation?.native_text, languageCode, undefined, wordAudioResource(currentQuestion, languageCode));
@@ -4401,7 +4515,7 @@
 
       // Time ran out: counts as wrong, shows the answer
       const handleTimeout = () => {
-        if (showResult || !currentQuestion || !imagesReady) return;
+        if (!canStudy() || showResult || !currentQuestion || !imagesReady) return;
         setSelectedAnswer({ id: '__timeout', timeout: true });
         setShowResult(true);
         window.KGAudio.autoPlay(currentQuestion.translation?.native_text, languageCode, undefined, wordAudioResource(currentQuestion, languageCode));
@@ -4422,20 +4536,22 @@
       const flagging = !!flagItem;
       const clockRef = React.useRef({ q: null, left: 0 });
       useEffect(() => {
-        if (!timed || !currentQuestion || showResult || !imagesReady) return;
+        if (!canStudy() || !timed || !currentQuestion || showResult || !imagesReady) return;
         if (clockRef.current.q !== currentQuestion) clockRef.current = { q: currentQuestion, left: L.seconds };
         if (flagging) return;
-        const start = Date.now(), from = clockRef.current.left;
+        const start = studyNow(), from = clockRef.current.left;
         setTimeLeft(from);
         const t = setInterval(() => {
-          const left = from - (Date.now() - start) / 1000;
+          if (!canStudy()) return;
+          const left = from - (studyNow() - start) / 1000;
           clockRef.current.left = Math.max(left, 0);
           if (left <= 0) { clearInterval(t); setTimeLeft(0); timeoutRef.current(); } else setTimeLeft(left);
         }, 100);
         return () => clearInterval(t);
-      }, [timed, currentQuestion, showResult, L.seconds, flagging, imagesReady]);
+      }, [timed, currentQuestion, showResult, L.seconds, flagging, imagesReady, studyPaused]);
 
       const handleWbAnswer = (isCorrect, answerText) => {
+        if (!canStudy()) return;
         const item = quizWords[currentWordIndex];
         if (!item) return;
         setScore(prev => ({ correct: prev.correct + (isCorrect ? 1 : 0), total: prev.total + 1 }));
@@ -4449,12 +4565,14 @@
       };
 
       const nextQuestion = () => {
+        if (!canStudy()) return;
         if (currentWordIndex + 1 >= quizWords.length) { setQuizCompleted(true); return; }
         if (isListen) playListen(quizWords[currentWordIndex + 1]?.translation?.native_text, languageCode, false, wordAudioResource(quizWords[currentWordIndex + 1], languageCode));
         setCurrentWordIndex(prev => prev + 1);
       };
 
       const leaveQuiz = () => {
+        if (!canStudy()) return;
         window.KGAudio.stop();
         if (!quizCompleted && quizAnswers.length) persistSession(score, quizAnswers);
         setQuizStarted(false);
@@ -4464,7 +4582,7 @@
       useEffect(() => {
         if (!quizStarted || quizCompleted || isTyped) return;
         const handleKey = (e) => {
-          if (kgModalOpen()) return;
+          if (!canStudy() || kgModalOpen()) return;
           if (showResult) {
             if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); nextQuestion(); }
           } else {
@@ -5156,6 +5274,8 @@
         if (currentMode && mode !== currentMode) setMode(currentMode);
       }, [mode, currentMode]);
       useEffect(() => { if (currentMode) saveToStorage(QUIZ_MODE_KEY, currentMode); }, [currentMode]);
+      useEffect(() => { if (currentMode) props.onModeChange?.(currentMode); }, [currentMode, props.onModeChange]);
+      useEffect(() => { if (currentMode !== 'words') props.onReadyChange?.(true); }, [currentMode, props.onReadyChange]);
       if (!currentMode) return <div role="alert" className="p-6 text-center text-gray-600">
         No quiz modes are assigned to this learner.</div>;
       const toggle = <QuizModeToggle mode={currentMode} allowedModes={allowedModes}
@@ -6689,11 +6809,15 @@
 
     function TypingView({ topics = [], vocabulary, languageCode, user, modeToggle, meaningName, accessPolicy }) {
       const rules = React.useContext(RulesContext);
+      const study = useContext(KGStudyActivityContext);
+      const canStudy = ticket => !study || study.current(ticket);
+      const studyNow = () => study ? study.now() : Date.now();
+      const studyPaused = !!study?.paused;
       const preferenceFlow = useContext(KGPreferenceContext);
       const mediaScope = useContext(KGMediaScopeContext);
-      const preferencePolicy = preferenceFlow ? (preferenceFlow.scope.ownerId === user?.id ? preferenceFlow.scope.policy : null)
+      const preferencePolicy = study?.policy || (preferenceFlow ? (preferenceFlow.scope.ownerId === user?.id ? preferenceFlow.scope.policy : null)
         : mediaScope ? (mediaScope.ownerId === user?.id ? mediaScope.policy : null)
-        : accessPolicy || (!U3C1_SCOPED_UI_ENABLED ? U3C1_LEGACY_POLICY : null);
+        : accessPolicy || (!U3C1_SCOPED_UI_ENABLED ? U3C1_LEGACY_POLICY : null));
       const legacyPreferences = preferencePolicy?.state === 'legacy';
       const typingScope = React.useRef(null), typingMounted = React.useRef(true), runRef = React.useRef(null), bestIntent = React.useRef(0);
       const typingIdentity = JSON.stringify([user?.id, languageCode, preferencePolicy?.state, preferencePolicy?.revision]);
@@ -6723,11 +6847,12 @@
       const [reveal, setReveal] = useState(null);
       const [result, setResult] = useState(null);
       const composing = React.useRef(false);
+      React.useLayoutEffect(() => { if (studyPaused) composing.current = false; }, [studyPaused]);
       const wasWrong = React.useRef(false);
       const firstWrong = React.useRef(null); // what was typed when the current item first went wrong (shown in admin → Typed mistakes)
       const inputRef = React.useRef(null);
       const statsRef = React.useRef(stats); statsRef.current = stats;
-      const elapsedNow = () => clockStart.current == null ? 0 : Math.min(duration, Math.max(0, (Date.now() - clockStart.current) / 1000));
+      const elapsedNow = () => clockStart.current == null ? 0 : Math.min(duration, Math.max(0, (studyNow() - clockStart.current) / 1000));
 
       // Do NOT silently select All when a previously saved topic is revoked:
       // an explicit user selection is required before unrelated words appear.
@@ -6761,7 +6886,8 @@
         if (!legacyPreferences || !ownerBestKey) return;
         let cancelled = false;
         const intent = bestIntent.current;
-        const current = () => !cancelled && typingMounted.current && typingScope.current === currentTypingScope && bestIntent.current === intent;
+        const activityTicket = study?.capture();
+        const current = () => canStudy(activityTicket) && !cancelled && typingMounted.current && typingScope.current === currentTypingScope && bestIntent.current === intent;
         syncTypingBests(user, loadFromStorage(ownerBestKey, {}), current).then(m => {
           if (current()) { saveToStorage(ownerBestKey, m); setBestsSynced(n => n + 1); }
         });
@@ -6773,9 +6899,9 @@
       const preferenceStartBlocked = !!preferenceFlow?.guarded && !preferenceFlow.ready;
 
       const start = () => {
-        if (!pool.length || preferenceStartBlocked) return;
+        if (!canStudy() || !pool.length || preferenceStartBlocked) return;
         const capturedPreference = preferenceFlow?.capture();
-        if (capturedPreference) capturedPreference.isCurrent = () => typingMounted.current && typingScope.current === currentTypingScope;
+        if (capturedPreference) capturedPreference.isCurrent = () => canStudy() && typingMounted.current && typingScope.current === currentTypingScope;
         runRef.current = { scope: currentTypingScope, owner: user, ownerBestKey, legacy: legacyPreferences,
           bestKey, previousBest: best || null, preference: capturedPreference };
         // Enough items for the whole run: reshuffle the pool as often as needed
@@ -6784,7 +6910,7 @@
         if (saving.restricted) list = list.slice(0, window.KGQuizSave.atomicLimit);
         finishedRun.current = false; clockStart.current = null; answerCount.current = 0;
         saving.begin({ topic_id: null, quiz_type: mode === 'recall' ? 'typing_recall' : 'typing_copy', time_spent_seconds: 0 });
-        setItems(list); setIdx(0); setTyped(''); setStartedAt(null); setNow(Date.now());
+        setItems(list); setIdx(0); setTyped(''); setStartedAt(null); setNow(studyNow());
         setStats({ chars: 0, errors: 0, done: 0, skipped: 0 }); setReveal(null); setResult(null);
         wasWrong.current = false; firstWrong.current = null; composing.current = false;
         setPhase('run');
@@ -6798,12 +6924,13 @@
       // secs: the full time, or the time actually typed when leaving early
       const finish = (secs = duration) => {
         const run = runRef.current;
-        if (finishedRun.current || !run) return;
+        if (!canStudy() || finishedRun.current || !run) return;
+        const activityTicket = study?.capture();
         finishedRun.current = true;
         const s = statsRef.current;
         const cpm = cpmOf(s.chars, secs), acc = accOf(s);
         const intent = ++bestIntent.current;
-        const stillCurrent = () => typingMounted.current && typingScope.current === run.scope && bestIntent.current === intent;
+        const stillCurrent = () => canStudy(activityTicket) && typingMounted.current && typingScope.current === run.scope && bestIntent.current === intent;
         const prev = run.legacy && run.ownerBestKey ? loadFromStorage(run.ownerBestKey, {}) : {};
         const old = run.legacy ? prev[run.bestKey] : run.previousBest;
         const isBest = !old || cpm > old.cpm;
@@ -6835,22 +6962,22 @@
 
       // Clock: starts on the first keystroke, ends the run when time is up
       useEffect(() => {
-        if (phase !== 'run' || !startedAt) return;
+        if (!canStudy() || phase !== 'run' || !startedAt) return;
         const activeRun = runRef.current;
         const t = setInterval(() => {
-          if (!typingMounted.current || runRef.current !== activeRun || typingScope.current !== activeRun.scope) {
+          if (!canStudy() || !typingMounted.current || runRef.current !== activeRun || typingScope.current !== activeRun.scope) {
             clearInterval(t); return;
           }
-          const n = Date.now(); setNow(n);
+          const n = studyNow(); setNow(n);
           if ((n - startedAt) / 1000 >= duration) { clearInterval(t); finishLatest.current(); }
         }, 200);
         return () => clearInterval(t);
-      }, [phase, startedAt, duration]);
+      }, [phase, startedAt, duration, studyPaused]);
       useEffect(() => {
         if (phase === 'run' && items.length && idx >= items.length) finishLatest.current(elapsedNow());
       }, [phase, idx, items.length]);
 
-      useEffect(() => { if (phase === 'run' && inputRef.current) inputRef.current.focus(); }, [phase, idx]);
+      useEffect(() => { if (canStudy() && phase === 'run' && inputRef.current) inputRef.current.focus(); }, [phase, idx, studyPaused]);
 
       const item = items[idx];
       // selected_vocabulary_id = the item when it was typed to the end, null when skipped
@@ -6866,8 +6993,8 @@
       const advance = () => { setIdx(i => i + 1); setTyped(''); wasWrong.current = false; firstWrong.current = null; };
 
       const evaluate = (value, isComposing) => {
-        if (phase !== 'run' || !item || finishedRun.current) return;
-        if (clockStart.current == null && value) { clockStart.current = Date.now(); setStartedAt(clockStart.current); setNow(clockStart.current); }
+        if (!canStudy() || phase !== 'run' || !item || finishedRun.current) return;
+        if (clockStart.current == null && value) { clockStart.current = studyNow(); setStartedAt(clockStart.current); setNow(clockStart.current); }
         const m = typingMatch(value, item.text);
         if (m.done) {
           setStats(s => ({ ...s, chars: s.chars + typingChars(item.text), done: s.done + 1 }));
@@ -6886,19 +7013,20 @@
       };
 
       const onChange = (e) => {
+        if (!canStudy()) return;
         const value = e.target.value;
         setTyped(value);
         evaluate(value, composing.current || e.nativeEvent?.isComposing);
       };
       const skip = () => {
-        if (!item || finishedRun.current) return;
+        if (!canStudy() || !item || finishedRun.current) return;
         setStats(s => ({ ...s, skipped: s.skipped + 1 }));
         record(false, typed, false);
         setReveal(mode === 'recall' ? item : null);
         advance();
         if (inputRef.current) inputRef.current.focus();
       };
-      const leave = () => { if (phase === 'run' && (answerCount.current || (startedAt && elapsedNow() >= 5))) finish(elapsedNow()); else setPhase('setup'); };
+      const leave = () => { if (!canStudy()) return; if (phase === 'run' && (answerCount.current || (startedAt && elapsedNow() >= 5))) finish(elapsedNow()); else setPhase('setup'); };
 
       // ---------- setup ----------
       if (phase === 'setup') {
@@ -8133,6 +8261,12 @@
       const preferences = usePersonalPreferences(user, policy, verified);
       const [currentLanguage, setCurrentLanguage] = useState(() => loadFromStorage(STORAGE_KEYS.language, 'my'));
       const [activeView, setActiveView] = useState(() => loadFromStorage(STORAGE_KEYS.view, 'chart'));
+      const [studyMode, setStudyMode] = useState(() => loadFromStorage(QUIZ_MODE_KEY, 'words'));
+      const managedStudy = U3C1_SCOPED_UI_ENABLED && ['words', 'typing'].includes(studyMode);
+      const [studyReady, setStudyReady] = useState(true);
+      const [studyFailure, setStudyFailure] = useState(null);
+      const updateStudyReady = useCallback((ready, error) => { setStudyReady(ready); setStudyFailure(error || null); }, []);
+      useEffect(() => { if (access.loading) setStudyFailure(null); }, [access.loading]);
       const [activeTopic, setActiveTopic] = useState(() => loadFromStorage(STORAGE_KEYS.topic, null));
       const [showEnglish, setShowEnglish] = useState(() => loadFromStorage(STORAGE_KEYS.showEnglish, true));
       const [meaningsInEnglish, setMeaningsInEnglish] = useState(() => loadFromStorage(MEANING_STORAGE_KEY, false));
@@ -8214,20 +8348,64 @@
         ? visibleTopics.slice(0, visibleTopics.indexOf(currentTopic)).reverse().find(t => !path.status[t.id]?.empty)
         : null;
 
-      if (loadingLangs || access.loading) return <div className="min-h-screen flex items-center justify-center"><LoadingSpinner message="Verifying learning access..." /></div>;
-      if (access.error || !verified) return <LearnerAccessUnavailable
-        title="Learning access unavailable"
-        description={policy?.reason === 'not_enforced'
-          ? 'Your restricted learning policy is not fully enforced on the server yet. The administrator must complete the access rollout.'
-          : 'KG Chart could not verify your learning permissions. Reconnect and reopen the app. Restricted content will not be shown without authorization.'} />;
-      if (allowedLanguages.length === 0 || allowedViews.length === 0) return <LearnerAccessUnavailable
-        title="No learning access assigned"
-        description="Your account has no permitted languages or study tools. Ask the KG Chart administrator to assign them." />;
-      if (!selectedLanguage || !selectedView) return <div className="min-h-screen flex items-center justify-center"><LoadingSpinner message="Opening permitted lessons..." /></div>;
-      if (policy.state === 'restricted' && !loadingTopics && !loadingVocab
-        && topics.length === 0 && priv.loaded) return <LearnerAccessUnavailable
-        title="No permitted topics"
-        description="Your selected language has no available assigned topics. Ask your administrator to review its topic permissions." />;
+      // R4A: keep only captured word/typing presentation through verification.
+      // All loaders and mutation controllers above still receive live policy.
+      const studyFrame = React.useRef(null), studySerial = React.useRef(0);
+      const policyKey = kgStudyPolicyKey(policy);
+      const dataReady = verified && !loadingLangs && !!selectedLanguage && !!selectedView &&
+        !loadingTopics && !loadingVocab && !path.loading && !path.error && priv.loaded && !priv.error && rules.loaded;
+      const preferencesReady = !managedStudy || policy?.state !== 'restricted' || preferences.ready;
+      const dependencyError = managedStudy && activeView === 'quiz' ?
+        preferences.restricted && !preferences.ready && !preferences.busy && preferences.message
+          ? 'Personal preferences could not be verified.' : studyFailure ? 'Difficulty could not be verified.' : null : null;
+      const frameIdentity = JSON.stringify([user?.id, currentLanguage, policyKey]);
+      const dataScope = dataReady ? { words: new Set(vocabulary.map(word => word.id)),
+        privateKey: JSON.stringify([[...priv.topics].sort(), [...priv.groups].sort()]) } : null;
+      const oldFrame = studyFrame.current;
+      const obsoleteFrame = oldFrame && (oldFrame.owner !== user?.id || oldFrame.language !== currentLanguage ||
+          access.error || dependencyError || !access.loading && !verified || verified && oldFrame.identity !== frameIdentity ||
+          dataScope && (oldFrame.dataScope.privateKey !== dataScope.privateKey ||
+            [...oldFrame.dataScope.words].some(id => !dataScope.words.has(id))) || priv.error || path.error);
+      if (obsoleteFrame) oldFrame.lease.valid = false;
+      if (oldFrame && (obsoleteFrame || activeView !== 'quiz' ||
+          !managedStudy && !dataReady)) studyFrame.current = null;
+      if (dataReady && !dependencyError && selectedView === 'quiz') {
+        studyFrame.current = {
+          id: studyFrame.current?.id || ++studySerial.current,
+          lease: studyFrame.current?.lease || { valid: true }, dataScope,
+          identity: frameIdentity, owner: user?.id, language: selectedLanguage, policy,
+          props: { topics: visibleTopics, vocabulary: path.unlockedVocab, poolVocabulary: path.visibleVocab,
+            ratings, onRate: updateRating, languageCode: selectedLanguage, user, onSessionSaved: path.refresh,
+            meaningName, accessPolicy: policy, sentenceAccess },
+        };
+      }
+      const frame = studyFrame.current;
+      const studyActivity = useStudyActivity(dataReady && preferencesReady && (!managedStudy || studyReady) && !dependencyError,
+        access, policy, frameIdentity, managedStudy && !!frame);
+      const studyValue = { ...studyActivity, policy: frame?.policy,
+        current: ticket => !!frame?.lease.valid && studyActivity.current(ticket) };
+      const retainedStudyBlocked = managedStudy && !!frame && studyActivity.paused;
+
+      const screen = (() => {
+        if (loadingLangs || access.loading) return <div className="min-h-screen flex items-center justify-center"><LoadingSpinner message="Verifying learning access..." /></div>;
+        if (access.error || !verified) return <LearnerAccessUnavailable
+          title="Learning access unavailable"
+          description={policy?.reason === 'not_enforced'
+            ? 'Your restricted learning policy is not fully enforced on the server yet. The administrator must complete the access rollout.'
+            : 'KG Chart could not verify your learning permissions. Reconnect and reopen the app. Restricted content will not be shown without authorization.'} />;
+        if (allowedLanguages.length === 0 || allowedViews.length === 0) return <LearnerAccessUnavailable
+          title="No learning access assigned"
+          description="Your account has no permitted languages or study tools. Ask the KG Chart administrator to assign them." />;
+        if (!selectedLanguage || !selectedView) return <div className="min-h-screen flex items-center justify-center"><LoadingSpinner message="Opening permitted lessons..." /></div>;
+        if (dependencyError) return <LearnerAccessUnavailable title="Study access unavailable"
+          description={`${dependencyError} Your original answers remain on this device. Reconnect and reopen the study page before continuing.`} />;
+        if (policy.state === 'restricted' && !loadingTopics && !loadingVocab
+          && topics.length === 0 && priv.loaded) return <LearnerAccessUnavailable
+          title="No permitted topics"
+          description="Your selected language has no available assigned topics. Ask your administrator to review its topic permissions." />;
+        if (retainedStudyBlocked) return <div className="min-h-screen flex items-center justify-center"><LoadingSpinner message="Verifying learning access..." /></div>;
+        return null;
+      })();
 
       return (
         <KGPreferenceContext.Provider value={preferences}>
@@ -8236,6 +8414,8 @@
           ownerId: user?.id, policy, sentenceScope: sentenceAccess,
         }}>
         <div className="min-h-screen bg-gray-50">
+          {screen}
+          {!screen && <>
           <Header currentLanguage={selectedLanguage} languages={allowedLanguages} allowedViews={allowedViews}
             onLanguageChange={lang => { if (window.KGLearnerAccess.canLanguage(policy, lang)) setCurrentLanguage(lang); }}
             activeView={selectedView} onViewChange={view => { if (window.KGLearnerAccess.canView(policy, view)) setActiveView(view); }}
@@ -8250,9 +8430,11 @@
           {selectedView === 'chart' && !loadingTopics && visibleTopics.length > 0 && (
             <TopicNav topics={visibleTopics} activeTopic={activeTopic} onSelect={setActiveTopic} showEnglish={showEnglish} pathStatus={path.enabled ? path.status : null} />
           )}
+          </>}
 
           <PrivateLessonsContext.Provider value={priv}>
-          <main className="pb-8">
+          <main className="pb-8" hidden={!!screen}>
+            <div hidden={!!screen}>
             {priv.error ? (
               <div role="alert" className="mx-auto max-w-2xl rounded-xl border border-amber-300 bg-amber-50 p-6 text-amber-900">
                 <strong>Private lesson access could not be verified.</strong>
@@ -8277,9 +8459,6 @@
                       setActiveView('quiz');
                     } : null} />
                 )}
-                {selectedView === 'quiz' && (
-                  <QuizView key={`${user?.id || 'guest'}:${selectedLanguage}`} topics={visibleTopics} vocabulary={path.unlockedVocab} poolVocabulary={path.visibleVocab} ratings={ratings} onRate={updateRating} languageCode={selectedLanguage} user={user} onSessionSaved={path.refresh} meaningName={meaningName} accessPolicy={policy} sentenceAccess={sentenceAccess} />
-                )}
                 {selectedView === 'flashcard' && (
                   <FlashcardView key={`${user?.id || 'guest'}:${selectedLanguage}:${policy.state === 'restricted' ? policy.revision : 'legacy'}`} topics={visibleTopics} vocabulary={path.visibleVocab} ratings={ratings} ratingsLoaded={ratingsLoaded} onRate={updateRating} onClearRating={clearRating} languageCode={selectedLanguage} user={user} restrictedRatings={policy.state === 'restricted'} />
                 )}
@@ -8288,16 +8467,24 @@
                 )}
               </>
             )}
+            </div>
+            <div hidden={!!screen || retainedStudyBlocked || selectedView !== 'quiz'}
+              inert={screen || retainedStudyBlocked ? '' : undefined} aria-hidden={screen || retainedStudyBlocked ? true : undefined}>
+              <KGStudyActivityContext.Provider value={managedStudy ? studyValue : null}>
+                {frame && <QuizView key={`${frame.owner}:${frame.language}:${frame.id}`} {...frame.props}
+                  onModeChange={setStudyMode} onReadyChange={updateStudyReady} />}
+              </KGStudyActivityContext.Provider>
+            </div>
           </main>
           </PrivateLessonsContext.Provider>
 
-          {path.celebration && (
+          {!screen && path.celebration && (
             <CelebrationModal topic={path.celebration.topic} next={path.celebration.next} fontClass={fontClassApp}
               onClose={path.dismissCelebration}
               onOpen={() => { const n = path.celebration.next; path.dismissCelebration(); if (n && window.KGLearnerAccess.canView(policy, 'chart')) { setActiveTopic(n.id); setActiveView('chart'); } }} />
           )}
 
-          <footer className="bg-gray-800 text-white py-6 px-4">
+          <footer hidden={!!screen} className="bg-gray-800 text-white py-6 px-4">
             <div className="max-w-7xl mx-auto text-center">
               <p className="text-gray-300 text-sm">KG Vocabulary Learning System</p>
               <p className="text-gray-400 text-xs mt-1">Multi-language vocabulary with Devanagari transliteration</p>
