@@ -96,6 +96,8 @@ jobs:
             node tools/check-f1-review-scope.mjs "$BASE" --require-f2e2g
           elif [ "$BASE" = "6e58acbf25cc584c292b25ed0bfad65d8f934477" ]; then
             node tools/check-f3a-enrollment-scope.mjs "$BASE"
+          elif [ "$BASE" = "c2a5c8db4c2695c0ff52cb3a4545a747d7f67e27" ]; then
+            node tools/check-f3b-lifecycle-scope.mjs "$BASE"
           else
             # Explicit allowlist for U3D1 and the separately reviewed U3D2A source-disabled candidate.
             while IFS= read -r path; do
