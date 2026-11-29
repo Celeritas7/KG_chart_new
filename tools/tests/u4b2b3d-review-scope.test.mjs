@@ -1021,13 +1021,16 @@ test('F2E2g supporting contract preserves every existing learner, offline, Edge 
   assert.throws(()=>assertF2E2gSupportingFiles(readAdminBefore,p=>p===record?readAdminAfter(p).slice(1):readAdminAfter(p)));
 });
 
-test('F2E2g browser compatibility permits only all seven exact saved-summary selectors',()=>{
+test('F2E2g browser compatibility permits only seven exact saved summaries and one direct recovered status',()=>{
   const path='tools/tests/u4b2b3d-quiz-ui-browser.mjs';
   const before=readAdminBefore(path),after=readAdminAfter(path);
   const oldLocator='pronunciationPanel(page).getByText(/Pronunciation score saved\\./).waitFor()';
   const exactLocator="pronunciationPanel(page).getByText('Pronunciation score saved. Score: 95/100.',{exact:true}).waitFor()";
+  const oldRecovered="pronunciationPanel(page).getByText('Saved earlier. Your pronunciation history has the confirmed result.',{exact:true}).waitFor()";
+  const exactRecovered="pronunciationPanel(page).locator(':scope > [role=\"status\"]',{hasText:/^Saved earlier\\. Your pronunciation history has the confirmed result\\.$/}).waitFor()";
   assert.equal(before.split(oldLocator).length-1,7);
-  assert.equal(after,before.replaceAll(oldLocator,exactLocator));
+  assert.equal(before.split(oldRecovered).length-1,1);
+  assert.equal(after,before.replaceAll(oldLocator,exactLocator).replace(oldRecovered,exactRecovered));
   assert.doesNotThrow(()=>assertF2E2gSupportingFiles(readAdminBefore,readAdminAfter));
   for(const changed of [
     before,
@@ -1035,6 +1038,10 @@ test('F2E2g browser compatibility permits only all seven exact saved-summary sel
     after.replace(exactLocator,oldLocator),
     after.replace(exactLocator,exactLocator.replace('.waitFor()', '.first().waitFor()')),
     after.replace(exactLocator,"pronunciationPanel(page).getByText('Pronunciation score saved.',{exact:true}).waitFor()"),
+    after.replace(exactRecovered,oldRecovered),
+    after.replace(exactRecovered,exactRecovered.replace(':scope > ','')),
+    after.replace(exactRecovered,exactRecovered.replace('.waitFor()', '.first().waitFor()')),
+    after.replace(exactRecovered,exactRecovered.replace('Saved earlier','Saved now')),
     after.replace('assert.equal(db.pronunciationProviderCalls,1)','assert.equal(db.pronunciationProviderCalls,2)'),
     after+'\n// unrelated fixture change\n',
   ]) {

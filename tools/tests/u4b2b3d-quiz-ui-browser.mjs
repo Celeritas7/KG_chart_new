@@ -2714,7 +2714,7 @@ try {
     assert.deepEqual(await pendingPronunciation(page),[draft]);
     assert.equal((await snapshot(page)).pronunciationRequests.length,1,'Listing a saved marker must not replay or remove the original');
     await pronunciationPanel(page).getByRole('button',{name:'Check original result',exact:true}).click();
-    await pronunciationPanel(page).getByText('Saved earlier. Your pronunciation history has the confirmed result.',{exact:true}).waitFor();
+    await pronunciationPanel(page).locator(':scope > [role="status"]',{hasText:/^Saved earlier\. Your pronunciation history has the confirmed result\.$/}).waitFor();
     db=await snapshot(page);
     assert.equal(db.pronunciationRequests.length,1);assert.equal(db.pronunciationProviderCalls,1);
     assert.equal(db.pronunciationCallbacks,0);assert.equal(db.pronunciationEvents.length,1);

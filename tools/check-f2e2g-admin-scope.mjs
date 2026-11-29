@@ -169,16 +169,21 @@ export function assertF2E2gSupportingFiles(readBefore,readAfter){
     'The administrative phase record must preserve all earlier decisions and append its own bounded record');
 
   // Both a saved summary and its transient row can legitimately contain the
-  // old prefix. Pin only the seven exact-summary selectors; retain every
+  // old prefix. Pin the seven exact-summary selectors and the one recovered
+  // summary's direct status element; retain every
   // assertion, scenario, fixture value and other byte in the historical suite.
   const browser='tools/tests/u4b2b3d-quiz-ui-browser.mjs';
   const browserBefore=readBefore(browser);
   const oldLocator='pronunciationPanel(page).getByText(/Pronunciation score saved\\./).waitFor()';
   const exactLocator="pronunciationPanel(page).getByText('Pronunciation score saved. Score: 95/100.',{exact:true}).waitFor()";
+  const oldRecovered="pronunciationPanel(page).getByText('Saved earlier. Your pronunciation history has the confirmed result.',{exact:true}).waitFor()";
+  const exactRecovered="pronunciationPanel(page).locator(':scope > [role=\"status\"]',{hasText:/^Saved earlier\\. Your pronunciation history has the confirmed result\\.$/}).waitFor()";
   assert.equal(browserBefore.split(oldLocator).length-1,7,
     'The reviewed browser fixture must contain exactly seven ambiguous saved-summary selectors');
-  assert.equal(readAfter(browser),browserBefore.replaceAll(oldLocator,exactLocator),
-    'Only all seven exact saved-summary selector corrections may change in the historical browser fixture');
+  assert.equal(browserBefore.split(oldRecovered).length-1,1,
+    'The reviewed browser fixture must contain exactly one recovered-summary selector');
+  assert.equal(readAfter(browser),browserBefore.replaceAll(oldLocator,exactLocator).replace(oldRecovered,exactRecovered),
+    'Only the seven exact saved-summary selectors and one direct recovered-status selector may change in the historical browser fixture');
 
   const packageBefore=JSON.parse(readBefore('package.json'));
   packageBefore.scripts['test:admin-controls']='node --test tools/tests/u4b2b3d-admin-controls.test.mjs';

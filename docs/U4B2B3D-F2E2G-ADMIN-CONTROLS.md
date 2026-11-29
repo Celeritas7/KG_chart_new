@@ -161,13 +161,15 @@ fixture. Eight historical workflows add only an exact-base dispatch to this
 whole-change check; their old checks, triggers, full diff logs, tests and
 activation checks remain intact. Required CI jobs stay unconditional.
 
-The first remote build exposed an ambiguous existing pronunciation test locator:
-its saved-status text could match both the final score summary and a transient
-recovery-row message. Exactly seven identical waits now require the complete
-expected `Pronunciation score saved. Score: 95/100.` summary. The scope guard
-admits only those seven replacements and preserves every other byte and
-assertion in the existing browser fixture. No application behavior, test
-scenario, provider-count assertion or production pronunciation source changed.
+Remote builds exposed two ambiguous existing pronunciation test selectors:
+saved-status text could match both the final summary and a transient recovery
+row. Exactly seven identical waits now require the complete expected
+`Pronunciation score saved. Score: 95/100.` summary. One additional wait scopes
+the exact `Saved earlier` confirmation to the panel's direct status summary,
+excluding the transient row. The scope guard admits only these eight precise
+replacements and preserves every other byte and assertion in the existing
+browser fixture. No application behavior, test scenario, provider-count
+assertion or production pronunciation source changed.
 
 Commands:
 
