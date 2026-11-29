@@ -531,6 +531,39 @@ function assertR4AFileScope(base){
   }
 }
 
+// R4B reviews the finite sentence-group continuity diff against merged R4A.
+// Pin every canonical source byte after that review instead of opening whole
+// quiz, navigation or authority regions. A later source edit needs another
+// explicit review and pin; this fingerprint is never derived at check time.
+const R4B_REVIEW_BASE='be6981437a5c40b6b153f5f17edda94de0ae9c8b';
+const R4B_BASE_SOURCE_SHA256='fba37bfa3b950a8b9e4b81e3520d42f88bef28b581fba57960c430973c00f741';
+const R4B_REVIEWED_SOURCE_SHA256='1ff1d93ad3c4c79aede901b2af944db5aec8612d2863f05190e58c2444576321';
+const R4B_ALLOWED_FILES=new Set([
+  'index.html','tools/tests/u4b2b3d-quiz-ui-browser.mjs',
+  'tools/check-f1-review-scope.mjs','tools/tests/u4b2b3d-review-scope.test.mjs',
+  'docs/U4B2B3D-QUIZ-SAVE-CORRECTION.md',
+]);
+export function assertR4BReviewScope(before,after,helperBefore,helperAfter){
+  assert.equal(sourceFingerprint(before),R4B_BASE_SOURCE_SHA256,
+    'R4B requires the reviewed merged R4A checkpoint');
+  uniquePosition(after,'const U3C1_SCOPED_UI_ENABLED = false;');
+  assert.equal(sourceFingerprint(after),R4B_REVIEWED_SOURCE_SHA256,
+    'R4B must preserve the exact independently reviewed sentence-group continuity diff and all remaining source');
+  assert.equal(helperAfter,helperBefore,'R4B must preserve every save, recovery and archive protocol byte');
+}
+export function assertR4BReviewFiles(paths){
+  for(const path of paths)assert(R4B_ALLOWED_FILES.has(path),'Unreviewed R4B file: '+path);
+}
+function assertR4BFileScope(base){
+  const paths=execFileSync('git',['diff','--name-only',base,'HEAD'],{encoding:'utf8'}).trim().split('\n').filter(Boolean);
+  assertR4BReviewFiles(paths);
+  for(const path of ['js/kg-quiz-save.js','offline/runtime.js','js/kg-audio.js',
+    'js/kg-learner-access.js','js/kg-sentence-access.js','offline/tests/typing-topic.test.mjs']){
+    const original=execFileSync('git',['show',base+':'+path],{encoding:'utf8',maxBuffer:1024*1024});
+    assert.equal(readFileSync(path,'utf8'),original,'R4B must preserve '+path);
+  }
+}
+
 export function assertF1ReviewScope(before, after) {
   assert(after.includes('const U3C1_SCOPED_UI_ENABLED = false;'), 'Restricted UI activation must remain OFF');
   assert.equal(normalizeF1Source(after), normalizeF1Source(before),
@@ -603,6 +636,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     const helperBefore=execFileSync('git',['show',base+':js/kg-quiz-save.js'],{encoding:'utf8',maxBuffer:1024*1024});
     assertR4AReviewScope(before,after,helperBefore,readFileSync('js/kg-quiz-save.js','utf8'));
     assertR4AFileScope(base);
+  } else if(base===R4B_REVIEW_BASE){
+    const helperBefore=execFileSync('git',['show',base+':js/kg-quiz-save.js'],{encoding:'utf8',maxBuffer:1024*1024});
+    assertR4BReviewScope(before,after,helperBefore,readFileSync('js/kg-quiz-save.js','utf8'));
+    assertR4BFileScope(base);
   } else assertF1ReviewScope(before, after);
   const audioBefore = execFileSync('git', ['show', `${base}:js/kg-audio.js`], {encoding: 'utf8', maxBuffer: 1024 * 1024});
   if(base===R1A_REVIEW_BASE||base===R1B_REVIEW_BASE||base===R2A_REVIEW_BASE||base===R3_REVIEW_BASE||base===R2B_REVIEW_BASE)assert.equal(audioBefore,readFileSync('js/kg-audio.js','utf8'),'R1A/R1B/R2A/R3/R2B audio source must be unchanged');
