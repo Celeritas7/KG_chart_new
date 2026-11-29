@@ -1608,7 +1608,7 @@
           if (!controls.length) { dialog.current.focus({preventScroll:true}); return; }
           const index = controls.indexOf(document.activeElement);
           const next = event.shiftKey ? (index <= 0 ? controls.length - 1 : index - 1) : (index + 1) % controls.length;
-          controls[next].focus({preventScroll:true});
+          controls[next].focus();
         }
       };
       const clickCapture = event => {
