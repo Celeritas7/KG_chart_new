@@ -414,6 +414,44 @@ function assertR2BFileScope(base){
   for(const path of paths)assert(R2B_ALLOWED_FILES.has(path),'Unreviewed R2B file: '+path);
 }
 
+// R3A only changes preference storage ordering and its completion witness.
+// Keep provenance validation, remote mutation protocols and all consumers intact.
+const R3A_REVIEW_BASE='304c4967ead31b99e0b501873f4af15634b6c598';
+const R3A_ALLOWED_FILES=new Set([
+  'js/kg-quiz-save.js','tools/tests/u4b2b3d-quiz-save.test.mjs',
+  'tools/tests/u4b2b3d-quiz-ui-browser.mjs','tools/check-f1-review-scope.mjs',
+  'tools/tests/u4b2b3d-review-scope.test.mjs','docs/U4B2B3D-QUIZ-SAVE-CORRECTION.md',
+]);
+function normalizeR3AHelper(source){
+  const first=uniquePosition(source,'// F2E2d: account-wide, versioned preference events.');
+  const last=uniquePosition(source,'// F2E2e: immutable authored flag selections');
+  assert(last>first,'Invalid R3A preference module boundary');
+  let preference=source.slice(first,last);
+  const oldExport='    storagePrefix:PREFIX,archivePrefix:ARCHIVE};';
+  const newExport='    storagePrefix:PREFIX,archivePrefix:ARCHIVE,completionPrefix:COMPLETE};';
+  const oldAt=uniquePosition(preference,oldExport,true),newAt=uniquePosition(preference,newExport,true);
+  assert((oldAt===-1)!==(newAt===-1),'Missing or ambiguous R3A storage exports');
+  preference=preference.replace(newExport,oldExport);
+  const validation=uniquePosition(preference,'  function validate(e){');
+  const start=uniquePosition(preference,"  const key=e=>PREFIX+e.ownerId+':'+e.eventId;");
+  const store=uniquePosition(preference,'  function createStore(');
+  const end=uniquePosition(preference,"  const rpcError=e=>['40001','23505'].includes(e?.code)\n");
+  const exports=uniquePosition(preference,'  root.KGPreferenceSave={createStore,parseState,read,save,validate,typingKey,instant,\n');
+  assert(validation<start&&start<store&&store<end&&end<exports,'Invalid R3A storage boundary');
+  preference=preference.slice(0,start)+'/* reviewed preference storage ordering */\n'+preference.slice(end);
+  return source.slice(0,first)+preference+source.slice(last);
+}
+export function assertR3AReviewScope(before,after,helperBefore,helperAfter){
+  assert.equal(after,before,'R3A canonical learner source, including R2B and all consumers, must be unchanged');
+  assert(after.includes('const U3C1_SCOPED_UI_ENABLED = false;'),'Scoped UI activation must remain OFF');
+  assert.equal(normalizeR3AHelper(helperAfter),normalizeR3AHelper(helperBefore),
+    'R3A must preserve provenance validation, existing storage namespaces, remote save protocols and other helper modules');
+}
+function assertR3AFileScope(base){
+  const paths=execFileSync('git',['diff','--name-only',base,'HEAD'],{encoding:'utf8'}).trim().split('\n').filter(Boolean);
+  for(const path of paths)assert(R3A_ALLOWED_FILES.has(path),'Unreviewed R3A file: '+path);
+}
+
 export function assertF1ReviewScope(before, after) {
   assert(after.includes('const U3C1_SCOPED_UI_ENABLED = false;'), 'Restricted UI activation must remain OFF');
   assert.equal(normalizeF1Source(after), normalizeF1Source(before),
@@ -474,6 +512,14 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   } else if(base===R2B_REVIEW_BASE){
     assertR2BReviewScope(before,after);
     assertR2BFileScope(base);
+  } else if(base===R3A_REVIEW_BASE){
+    const helperBefore=execFileSync('git',['show',base+':js/kg-quiz-save.js'],{encoding:'utf8',maxBuffer:1024*1024});
+    assertR3AReviewScope(before,after,helperBefore,readFileSync('js/kg-quiz-save.js','utf8'));
+    assertR3AFileScope(base);
+    for(const path of ['offline/runtime.js','js/kg-audio.js']){
+      const original=execFileSync('git',['show',base+':'+path],{encoding:'utf8',maxBuffer:1024*1024});
+      assert.equal(readFileSync(path,'utf8'),original,'R3A must preserve '+path);
+    }
   } else assertF1ReviewScope(before, after);
   const audioBefore = execFileSync('git', ['show', `${base}:js/kg-audio.js`], {encoding: 'utf8', maxBuffer: 1024 * 1024});
   if(base===R1A_REVIEW_BASE||base===R1B_REVIEW_BASE||base===R2A_REVIEW_BASE||base===R3_REVIEW_BASE||base===R2B_REVIEW_BASE)assert.equal(audioBefore,readFileSync('js/kg-audio.js','utf8'),'R1A/R1B/R2A/R3/R2B audio source must be unchanged');

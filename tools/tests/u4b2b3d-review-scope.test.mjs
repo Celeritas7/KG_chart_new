@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {assertF1ReviewScope,assertAudioPreferenceReviewScope,assertR1ReviewScope,assertR2ReviewScope,assertR1ARuntimeReviewScope,assertR1BRuntimeReviewScope,assertR2AReviewScope,assertR3ReviewScope,assertR2BReviewScope} from '../check-f1-review-scope.mjs';
+import {assertF1ReviewScope,assertAudioPreferenceReviewScope,assertR1ReviewScope,assertR2ReviewScope,assertR1ARuntimeReviewScope,assertR1BRuntimeReviewScope,assertR2AReviewScope,assertR3ReviewScope,assertR2BReviewScope,assertR3AReviewScope} from '../check-f1-review-scope.mjs';
 
 const source = readFileSync(new URL('../../index.html', import.meta.url), 'utf8');
 const audioSource = readFileSync(new URL('../../js/kg-audio.js', import.meta.url), 'utf8');
@@ -422,5 +422,80 @@ test('R2B admits only both dialog entry focus calls and rejects partial or ambig
     const changed=source.replace(before,after);
     assert.notEqual(changed,source,'Exercise a real protected boundary: '+before);
     assert.throws(()=>assertR2BReviewScope(previous,changed));
+  }
+});
+
+const r3aHelper=readFileSync(new URL('../../js/kg-quiz-save.js',import.meta.url),'utf8');
+const r3aFirst='// F2E2d: account-wide, versioned preference events.';
+const r3aLast='// F2E2e: immutable authored flag selections';
+const r3aChange=(before,after)=>{
+  const start=r3aHelper.indexOf(r3aFirst),end=r3aHelper.indexOf(r3aLast);
+  const preference=r3aHelper.slice(start,end),changed=preference.replace(before,after);
+  assert.notEqual(changed,preference,'Exercise actual preference source: '+before);
+  return r3aHelper.slice(0,start)+changed+r3aHelper.slice(end);
+};
+
+test('R3A admits bounded preference storage changes and only the exact completion-prefix export',()=>{
+  const key="  const archiveKey=e=>ARCHIVE+e.ownerId+':'+e.eventId;";
+  const edited=r3aChange(key,key+' /* reviewed storage ordering */');
+  assert.doesNotThrow(()=>assertR3AReviewScope(source,source,r3aHelper,edited));
+  const oldExport='    storagePrefix:PREFIX,archivePrefix:ARCHIVE};';
+  const newExport='    storagePrefix:PREFIX,archivePrefix:ARCHIVE,completionPrefix:COMPLETE};';
+  const previous=r3aHelper.replace(newExport,oldExport);
+  assert.ok(previous.includes(oldExport));
+  const completed=previous.replace(oldExport,newExport);
+  assert.notEqual(completed,previous);
+  assert.doesNotThrow(()=>assertR3AReviewScope(source,source,previous,completed));
+  for(const badExport of [
+    '',newExport+'\n'+newExport,newExport+'\n'+oldExport,
+    newExport.replace('completionPrefix:COMPLETE','completionPrefix:ARCHIVE'),
+    newExport.replace('storagePrefix:PREFIX','storagePrefix:COMPLETE'),
+  ])assert.throws(()=>assertR3AReviewScope(source,source,previous,previous.replace(oldExport,badExport)));
+});
+
+test('R3A rejects missing duplicate or reordered preference storage boundaries',()=>{
+  for(const marker of [r3aFirst,r3aLast,'  function validate(e){',
+    "  const key=e=>PREFIX+e.ownerId+':'+e.eventId;",'  function createStore(',
+    "  const rpcError=e=>['40001','23505'].includes(e?.code)\n",
+    '  root.KGPreferenceSave={createStore,parseState,read,save,validate,typingKey,instant,\n']){
+    const changed=marker===r3aLast?r3aHelper.replace(marker,'/* missing boundary */'):r3aChange(marker,'/* missing boundary */');
+    assert.notEqual(changed,r3aHelper);
+    assert.throws(()=>assertR3AReviewScope(source,source,r3aHelper,changed));
+    const duplicate=marker===r3aLast?r3aHelper.replace(marker,marker+'\n'+marker):r3aChange(marker,marker+'\n'+marker);
+    assert.throws(()=>assertR3AReviewScope(source,source,r3aHelper,duplicate));
+  }
+  const key="  const key=e=>PREFIX+e.ownerId+':'+e.eventId;";
+  const start=r3aHelper.indexOf(r3aFirst),end=r3aHelper.indexOf(r3aLast);
+  const preference=r3aHelper.slice(start,end).replace(key,'').replace('  function validate(e){',key+'\n  function validate(e){');
+  const moved=r3aHelper.slice(0,start)+preference+r3aHelper.slice(end);
+  assert.throws(()=>assertR3AReviewScope(source,source,r3aHelper,moved),'Validation cannot be absorbed into the storage exception');
+});
+
+test('R3A protects provenance validation remote save protocols helper neighbors and all consumers',()=>{
+  for(const marker of [
+    "  const PREFIX='kg-chart-preference-recovery-v1:',ARCHIVE='kg-chart-preference-archive-v1:';",
+    '  const target=x=>obj(x)&&uuid(x.ownerId)&&version(x.revision)&&x.revision>0;',
+    '  function instant(value){','  function patchValid(p,checkFuture=true){',
+    '  function parseState(data,t,checkFuture=true){','  function validate(e){',
+    '  function checkScope(o,t){','  async function owner(o,t){',
+    '    await owner(o,t);guard();let result,thrown;',
+    '  function receipt(data,e){','  function matchesEvent(current,e){',
+    '  async function perform(o,e){','  function save(o,e){',
+  ]){
+    const edited=r3aChange(marker,marker+' /* outside R3A */');
+    assert.throws(()=>assertR3AReviewScope(source,source,r3aHelper,edited));
+  }
+  for(const marker of ['root.KGRatingSave=','root.KGLevelState=',
+    "  const PREFIX='kg-chart-flag-recovery-v1:',ACK='kg-chart-flag-receipt-v1:',DONE='kg-chart-flag-complete-v1:';"]){
+    const edited=r3aHelper.replace(marker,marker+' /* outside R3A */');
+    assert.notEqual(edited,r3aHelper);
+    assert.throws(()=>assertR3AReviewScope(source,source,r3aHelper,edited));
+  }
+  for(const marker of ['    const preferenceMemory = new Map();','    function PreferenceRecoveryPanel({ flow }) {',
+    '    function AuthProvider({ children }) {','    function useLearnerAccess(user) {',
+    '    function FlagDialogShell(','          controls[next].focus();','const U3C1_SCOPED_UI_ENABLED = false;']){
+    const edited=source.replace(marker,marker+' /* outside R3A */');
+    assert.notEqual(edited,source);
+    assert.throws(()=>assertR3AReviewScope(source,edited,r3aHelper,r3aHelper));
   }
 });

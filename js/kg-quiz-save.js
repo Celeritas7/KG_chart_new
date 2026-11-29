@@ -1056,8 +1056,13 @@
   }
   const key=e=>PREFIX+e.ownerId+':'+e.eventId;
   const archiveKey=e=>ARCHIVE+e.ownerId+':'+e.eventId;
+  const COMPLETE='kg-chart-preference-archive-complete-v1:';
+  const completionKey=e=>COMPLETE+e.ownerId+':'+e.eventId;
   function createStore({storage,makeId=()=>root.crypto.randomUUID(),now=()=>new Date().toISOString()}={}){
     const storageTarget=storage||root.localStorage;
+    // Inventory need not reopen archive-only history already proved terminal
+    // in this view. Replay guards still revalidate durable proof every time.
+    const completedArchives=new Set();
     const load=k=>{
       const raw=storageTarget.getItem(k);if(raw===null)return null;
       const e=validate(JSON.parse(raw));if(key(e)!==k)throw invalid();return e;
@@ -1067,22 +1072,50 @@
       if(!old||!same(old,e))throw err('The durable original preference event is missing or changed.','KG_PREF_STORAGE','storage-error');
       return old;
     };
-    // A terminal archive is evidence, not merely a key with the right
-    // prefix. A partially completed archive retains its pending original
-    // for explicit cleanup; it cannot be sent as a new mutation.
-    const archiveStatus=e=>{
-      validate(e);
-      const raw=storageTarget.getItem(archiveKey(e));
-      if(raw===null)return 'none';
+    const archiveEvidence=(e,raw)=>{
+      validate(e);if(raw===null)return null;
       const saved=JSON.parse(raw);
       if(!exact(saved,['event','observed','archivedAt'])||!same(saved.event,e))
         throw err('The original event could not be archived.','KG_PREF_STORAGE','storage-error');
       instant(saved.archivedAt);
       if(parseState(saved.observed,e,false).version<=e.expectedVersion)
         throw err('The archive does not preserve a newer verified preference version.','KG_PREF_STORAGE','storage-error');
+      return raw;
+    };
+    const readArchive=e=>archiveEvidence(e,storageTarget.getItem(archiveKey(e)));
+    const complete=(e,raw)=>{
+      // Keep the existing archive bytes as the proof. A separate immutable
+      // receipt records that pending cleanup was observed to have completed;
+      // a stale put cannot turn that fact back into failed cleanup.
+      if(raw===null||readArchive(e)!==raw)throw invalid();
+      const k=completionKey(e),old=storageTarget.getItem(k);
+      if(old!==null&&old!==raw)throw invalid();
+      if(old===null)storageTarget.setItem(k,raw);
+      if(storageTarget.getItem(k)!==raw)
+        throw err('Archive completion could not be verified. Finish archiving the original change.','KG_PREF_STORAGE','storage-error');
+    };
+    const archiveStatus=e=>{
+      validate(e);
+      let raw=readArchive(e),done=storageTarget.getItem(completionKey(e));
+      if(raw===null&&done===null)return 'none';
       const pending=load(key(e));
       if(pending&&!same(pending,e))throw invalid();
-      return pending?'incomplete':'archived';
+      if(done===null)done=storageTarget.getItem(completionKey(e));
+      if(done!==null){
+        // The first archive read may precede another view's completed
+        // archive. Revalidate its exact bytes before trusting the receipt.
+        if(raw!==done)raw=readArchive(e);
+        if(raw===null||raw!==done)throw invalid();
+        completedArchives.add(archiveKey(e));
+        return 'archived';
+      }
+      if(pending)return 'incomplete';
+      // Older completed archives have no receipt. A validated archive plus
+      // observed pending absence permits recording completion without
+      // changing either original format. A write failure stays recoverable.
+      complete(e,raw);
+      completedArchives.add(archiveKey(e));
+      return 'archived';
     };
     const requireUnarchived=e=>{
       const status=archiveStatus(e);
@@ -1091,10 +1124,25 @@
     };
     const list=ownerId=>{
       if(!uuid(ownerId))return [];
-      const out=[],p=PREFIX+ownerId+':';
+      const out=[],p=PREFIX+ownerId+':',a=ARCHIVE+ownerId+':',seen=new Set(),keys=[];
       for(let i=0;i<storageTarget.length;i++){
-        const k=storageTarget.key(i);
-        if(typeof k==='string'&&k.startsWith(p)){const e=load(k);if(!e||e.ownerId!==ownerId)throw invalid();out.push(e);}
+        const k=storageTarget.key(i);if(typeof k==='string')keys.push(k);
+      }
+      for(const k of keys){
+        if(k.startsWith(p)){const e=load(k);if(!e||e.ownerId!==ownerId)throw invalid();out.push(e);seen.add(e.eventId);}
+      }
+      for(const k of keys){
+        if(!k.startsWith(a)||seen.has(k.slice(a.length))||completedArchives.has(k))continue;
+        const raw=storageTarget.getItem(k);if(raw===null)continue;
+        const e=validate(JSON.parse(raw)?.event);
+        if(archiveKey(e)!==k||e.ownerId!==ownerId)throw invalid();
+        archiveEvidence(e,raw);
+        // If receipt persistence failed after removal, recover the exact
+        // event from its validated archive, including after a page reload.
+        // Keep raw pending inventory unchanged; callers classify terminal
+        // duplicates with archiveStatus instead of deleting during a read.
+        let done;try{done=storageTarget.getItem(completionKey(e));}catch(_){done=null;}
+        if(done!==raw)out.push(e);else completedArchives.add(k);
       }
       return out.sort((a,b)=>a.createdAt.localeCompare(b.createdAt)||a.eventId.localeCompare(b.eventId));
     };
@@ -1108,22 +1156,37 @@
       },
       put(e){
         validate(e);requireUnarchived(e);const old=load(key(e));
-        if(old){if(!same(old,e))throw invalid();return cp(e);}
+        if(old){if(!same(old,e))throw invalid();requireUnarchived(e);return cp(e);}
         // Separate event keys preserve a run that finishes while an audio
         // request is uncertain. The server baseline serializes competing
         // events; none is silently rebased or overwritten locally.
-        storageTarget.setItem(key(e),JSON.stringify(e));sameStored(e);return cp(e);
+        storageTarget.setItem(key(e),JSON.stringify(e));
+        try{sameStored(e);}catch(error){requireUnarchived(e);throw error;}
+        // No pending write may follow this check. A completed receipt wins
+        // even if this exact stale write raced the other view's cleanup.
+        // Leave redundant original bytes intact; never delete on inference.
+        requireUnarchived(e);return cp(e);
       },
       list,sameStored,archiveStatus,requireUnarchived,
       remove(e){requireUnarchived(e);sameStored(e);storageTarget.removeItem(key(e));if(storageTarget.getItem(key(e))!==null)throw err('Preference recovery could not be cleared.','KG_PREF_STORAGE','storage-error');},
       archive(e,current){
-        sameStored(e);const b=parseState(current,e);
+        validate(e);const b=parseState(current,e);
         if(b.version<=e.expectedVersion)throw err('The original request may still complete. Retain it or retry it exactly.','KG_PREF_ARCHIVE_UNCERTAIN','blocked');
-        const k=archiveKey(e),old=storageTarget.getItem(k);
-        if(old!==null&&!same(JSON.parse(old).event,e))throw invalid();
-        if(old===null)storageTarget.setItem(k,JSON.stringify({event:cp(e),observed:b,archivedAt:now()}));
-        if(archiveStatus(e)!=='incomplete')throw err('The original event could not be archived.','KG_PREF_STORAGE','storage-error');
-        sameStored(e);storageTarget.removeItem(key(e));
+        const k=archiveKey(e),old=readArchive(e);
+        if(old===null){
+          sameStored(e);
+          storageTarget.setItem(k,JSON.stringify({event:cp(e),observed:b,archivedAt:now()}));
+        }
+        const raw=readArchive(e),done=storageTarget.getItem(completionKey(e));
+        if(raw===null||(done!==null&&done!==raw))throw invalid();
+        const pending=load(key(e));
+        if(pending){
+          if(!same(pending,e))throw invalid();
+          storageTarget.removeItem(key(e));
+          if(storageTarget.getItem(key(e))!==null)
+            throw err('The archived preference event is still pending on this device.','KG_PREF_STORAGE','storage-error');
+        }
+        complete(e,raw);
         if(archiveStatus(e)!=='archived')throw err('The archived preference event is still pending on this device.','KG_PREF_STORAGE','storage-error');
       },
     };
@@ -1220,7 +1283,7 @@
     inFlight.set(original.ownerId,{event:original,client:o.client,task});return task;
   }
   root.KGPreferenceSave={createStore,parseState,read,save,validate,typingKey,instant,
-    storagePrefix:PREFIX,archivePrefix:ARCHIVE};
+    storagePrefix:PREFIX,archivePrefix:ARCHIVE,completionPrefix:COMPLETE};
 })(typeof window !== 'undefined' ? window : globalThis);
 
 // F2E2e: immutable authored flag selections and separate batch receipts.
