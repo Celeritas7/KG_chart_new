@@ -6,6 +6,7 @@ import {readFileSync} from 'node:fs';
 import {execFileSync} from 'node:child_process';
 import {pathToFileURL} from 'node:url';
 import {createHash} from 'node:crypto';
+import {F2E2G_REVIEW_BASE,assertF2E2gWorktree} from './check-f2e2g-admin-scope.mjs';
 
 const ranges = [
   ['    function useLearningPath(', '\n    function LockedTopicPanel('],
@@ -856,7 +857,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   // Pin the exception to this reviewed checkpoint. Other merge bases retain F1.
   const after = readFileSync('index.html', 'utf8');
   if(process.argv.includes('--require-f2e2f')) assert.equal(base,F2E2F_REVIEW_BASE,'No pronunciation exception for another base');
-  if(base===F2E2F_REVIEW_BASE){
+  if(process.argv.includes('--require-f2e2g')) assert.equal(base,F2E2G_REVIEW_BASE,'No administrative exception for another base');
+  if(base===F2E2G_REVIEW_BASE){
+    assertF2E2gWorktree(base);
+  } else if(base===F2E2F_REVIEW_BASE){
     assertF2E2fReviewScope(before,after);assertF2E2fFileScope(base);
   } else if (base === R1_REVIEW_BASE) assertR1ReviewScope(before, after);
   else if (base === R2_REVIEW_BASE) assertR2ReviewScope(before,after);
