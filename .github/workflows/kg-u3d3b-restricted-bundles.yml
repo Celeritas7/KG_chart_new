@@ -81,6 +81,8 @@ jobs:
             node tools/check-f3c-reconciliation-scope.mjs "$BASE"
           elif [ "$BASE" = "e8429378c251af5fe3622bd19395a241e7f0680e" ]; then
             node tools/check-rv31-admission-scope.mjs "$BASE"
+          elif [ "$BASE" = "f970d258e6e3f7a6e5df24e83f5197db0b305db2" ]; then
+            node tools/check-rv32-admin-lifecycle-scope.mjs "$BASE"
           else
             while IFS= read -r path; do
               case "$path" in

@@ -195,6 +195,12 @@ jobs:
           timeout 240s python3 tools/tests/u4b2-rv31-admission.py before
           docker exec -i kg-u4b2-test-db psql -X -v ON_ERROR_STOP=1 -U postgres -d kg_u4b2_fixture < tools/tests/u4b2-rv31-admission.sql
           timeout 240s python3 tools/tests/u4b2-rv31-admission.py after
+      - name: Reproduce and correct RV3-2 administrative lifecycle gaps
+        run: |
+          set -euo pipefail
+          timeout 240s python3 tools/tests/u4b2-rv32-admin-lifecycle.py before
+          docker exec -i kg-u4b2-test-db psql -X -v ON_ERROR_STOP=1 -U postgres -d kg_u4b2_fixture < tools/tests/u4b2-rv32-admin-lifecycle.sql
+          timeout 240s python3 tools/tests/u4b2-rv32-admin-lifecycle.py after
       - name: Destroy synthetic database
         if: always()
         run: docker rm -f kg-u4b2-test-db || true
