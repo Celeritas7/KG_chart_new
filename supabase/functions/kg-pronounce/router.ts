@@ -1,7 +1,7 @@
 // F2E2f: reviewed client integration only. Activation remains a separately
 // approved release gate; no environment variable, header or request enables it.
-import { CORS, callAzure, makeHandler as makeLegacyHandler } from './core.ts';
-import type { Deps } from './core.ts';
+import { CORS, callAzure, makeHandler as makeLegacyHandler, PronunciationAuthorizationError } from './core.ts';
+import type { Deps, LegacyScope } from './core.ts';
 import { makePronunciationProtocol } from './protocol.mjs';
 
 export const KG_PRONUNCIATION_SCOPED_ROUTING_ENABLED = false;
@@ -39,6 +39,19 @@ function routeFor(snapshot: any): 'legacy' | 'restricted' | null {
   return 'restricted';
 }
 
+// The guarded calls return only explicit acknowledgements. Unknown RPC
+// responses, transport failures and authorization errors all fail closed.
+async function continuityRpc(db: any, name: string, args: Record<string, unknown>) {
+  try {
+    const { data, error } = await db.rpc(name, args);
+    if (error) throw new PronunciationAuthorizationError(error.code);
+    return data;
+  } catch (error) {
+    if (error instanceof PronunciationAuthorizationError) throw error;
+    throw new PronunciationAuthorizationError();
+  }
+}
+
 export function makeRoutedHandler(deps: RouterDeps) {
   // This override is an injected test dependency. index.ts never supplies it.
   const scoped = deps.scopedRoutingEnabledForTests ?? KG_PRONUNCIATION_SCOPED_ROUTING_ENABLED;
@@ -71,17 +84,51 @@ export function makeRoutedHandler(deps: RouterDeps) {
     } catch { return fail(503, 'unconfirmed'); }
     const route = routeFor(snapshot);
     if (!route) return fail(503, 'unconfirmed');
-    if (route === 'legacy') return carriesIdentity ? fail(409, 'reconcile') : legacy(req);
+    if (route === 'legacy') {
+      if (carriesIdentity) return fail(409, 'reconcile');
+      // Pin the original verified UID and legacy revision. The old
+      // can_pronounce predicate alone is also true for restricted learners.
+      let stamp: string | null = null;
+      const argsFor = (owner: string, scope: LegacyScope) => {
+        if (owner !== user.id) throw new PronunciationAuthorizationError('42501');
+        return { p_owner: user.id, p_expected_revision: snapshot.revision, ...scope };
+      };
+      const guarded = makeLegacyHandler(deps, {
+        check: async (owner, scope) => {
+          const current = await continuityRpc(userDb, 'kg_chart_rv34_legacy_pronunciation_stamp', argsFor(owner, scope));
+          if (typeof current !== 'string' || !/^[0-9a-f]{64}$/.test(current)) {
+            throw new PronunciationAuthorizationError();
+          }
+          if (stamp !== null && stamp !== current) throw new PronunciationAuthorizationError('40001');
+          stamp = current;
+        },
+        commit: async (admin, owner, scope, result) => {
+          if (stamp === null) throw new PronunciationAuthorizationError();
+          const ack = await continuityRpc(admin, 'kg_chart_rv34_finish_legacy_pronunciation',
+            { ...argsFor(owner, scope), p_stamp: stamp, p_result: result });
+          if (!ack || Object.keys(ack).length !== 3 || typeof ack.saved !== 'boolean' ||
+              !Number.isSafeInteger(ack.used) || ack.used < 0 ||
+              !Number.isSafeInteger(ack.limit) || ack.limit < 1 ||
+              (ack.saved && (ack.used < 1 || ack.used > ack.limit))) {
+            throw new PronunciationAuthorizationError();
+          }
+          return ack;
+        },
+      });
+      return guarded(req);
+    }
     // An old/stripped request from a restricted account cannot reach legacy.
     if (!carriesIdentity || !uuid(body.request_id) ||
         !Number.isSafeInteger(body.expected_revision) || body.expected_revision < 1) return fail(400, 'bad_request');
     if (body.expected_revision !== snapshot.revision) return fail(409, 'reconcile');
 
+    let dispatchArgs: Record<string, unknown> | null = null;
     const restricted = makePronunciationProtocol({
       authenticate: async () => user,
       begin: async (_header: string, args: Record<string, unknown>) => {
         const { data, error } = await userDb.rpc('kg_chart_f2_begin_pronunciation', args);
         if (error) throw error;
+        dispatchArgs = args;
         return data;
       },
       finish: async (args: Record<string, unknown>) => {
@@ -91,7 +138,11 @@ export function makeRoutedHandler(deps: RouterDeps) {
         return data;
       },
       assess: async ({ wav, locale, text }: { wav: Uint8Array; locale: string; text: string }) => {
-        const assessed = await callAzure(deps, wav, locale, text);
+        const assessed = await callAzure(deps, wav, locale, text, async () => {
+          if (dispatchArgs === null) throw new PronunciationAuthorizationError();
+          const allowed = await continuityRpc(userDb, 'kg_chart_rv34_dispatch_pronunciation', dispatchArgs);
+          if (allowed !== true) throw new PronunciationAuthorizationError();
+        });
         if ('error' in assessed) throw new Error('Provider assessment failed');
         return assessed.data;
       },

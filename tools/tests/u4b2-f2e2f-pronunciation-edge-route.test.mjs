@@ -34,7 +34,8 @@ const own = (object, key) => Object.hasOwn(object, key);
 function setup(options = {}) {
   let ticket = null;
   const calls = { events: [], auth: 0, snapshots: 0, begin: [], finish: [], fetch: [],
-    clientHeaders: [], service: 0, tables: [], inserts: [], legacyPermission: 0 };
+    clientHeaders: [], service: 0, tables: [], inserts: [], legacyPermission: 0,
+    dispatch: [], legacyFence: [], legacyCommit: [] };
   const userDb = {
     auth: { async getUser(token) {
       calls.events.push('auth'); calls.auth++; assert.equal(token, TOKEN.slice(7));
@@ -54,6 +55,15 @@ function setup(options = {}) {
         calls.legacyPermission++;
         return { data: options.legacyPermission !== false, error: null };
       }
+      if (name === 'kg_chart_rv34_dispatch_pronunciation') {
+        calls.events.push('dispatch'); calls.dispatch.push(structuredClone(args));
+        assert.deepEqual(args, calls.begin.at(-1));
+        return { data: true, error: null };
+      }
+      if (name === 'kg_chart_rv34_legacy_pronunciation_stamp') {
+        calls.legacyFence.push(structuredClone(args));
+        return { data: 'a'.repeat(64), error: null };
+      }
       assert.equal(name, 'kg_chart_f2_begin_pronunciation', 'Caller client must never finalize');
       calls.events.push('begin'); calls.begin.push(structuredClone(args));
       if (options.beginError) return rpcFailure(options.beginError);
@@ -69,6 +79,14 @@ function setup(options = {}) {
   };
   const adminDb = {
     async rpc(name, args) {
+      if (name === 'kg_chart_rv34_finish_legacy_pronunciation') {
+        calls.legacyCommit.push(structuredClone(args));
+        assert.equal(args.p_stamp, 'a'.repeat(64));
+        const { p_stamp, p_result, ...scope } = args;
+        assert.deepEqual(scope, calls.legacyFence.at(-1));
+        assert.deepEqual(p_result, SCORE);
+        return { data: { saved: true, used: 1, limit: 100 }, error: null };
+      }
       assert.equal(name, 'kg_chart_f2_finish_pronunciation', 'Service client must never begin');
       calls.events.push('finish'); calls.finish.push(structuredClone(args));
       assert.equal(args.p_owner, UID); assert.equal(args.p_request_id, ID);
@@ -121,6 +139,7 @@ function noMutation(calls) {
   assert.equal(calls.begin.length, 0); assert.equal(calls.finish.length, 0);
   assert.equal(calls.fetch.length, 0); assert.equal(calls.service, 0);
   assert.deepEqual(calls.tables, []); assert.deepEqual(calls.inserts, []);
+  assert.deepEqual(calls.dispatch, []); assert.deepEqual(calls.legacyFence, []); assert.deepEqual(calls.legacyCommit, []);
 }
 function generic(response, status, reason) {
   assert.equal(response.status, status);
@@ -148,7 +167,7 @@ test('restricted real HTTP route binds caller begin, service finish and exact re
   assert.equal(result.status, 200);
   assert.deepEqual(result.body, { ok: true, saved: true, ...SCORE, used: 1, limit: 100,
     request_id: ID, expected_revision: 7 });
-  assert.deepEqual(calls.events, ['auth', 'snapshot', 'begin', 'provider', 'finish']);
+  assert.deepEqual(calls.events, ['auth', 'snapshot', 'begin', 'dispatch', 'provider', 'finish']);
   assert.deepEqual(calls.clientHeaders, [TOKEN]); assert.equal(calls.service, 1);
   assert.deepEqual(calls.tables, []); assert.deepEqual(calls.inserts, []);
   assert.equal(calls.legacyPermission, 0);
@@ -165,7 +184,8 @@ test('enabled route chooses legacy only from a verified canonical legacy snapsho
   const enabled = setup({ scoped: true, snapshot: LEGACY_SNAPSHOT });
   const legacy = await send(enabled.handler, LEGACY_BODY);
   assert.equal(legacy.body.saved, true); assert.equal(enabled.calls.snapshots, 1);
-  assert.equal(enabled.calls.begin.length, 0); assert.equal(enabled.calls.inserts.length, 1);
+  assert.equal(enabled.calls.begin.length, 0); assert.equal(enabled.calls.inserts.length, 0);
+  assert.equal(enabled.calls.legacyCommit.length, 1); assert.equal(enabled.calls.legacyFence.length, 3);
   const wrongRoute = setup({ scoped: true, snapshot: LEGACY_SNAPSHOT });
   generic(await send(wrongRoute.handler), 409, 'reconcile'); noMutation(wrongRoute.calls);
   const stripped = setup({ scoped: true });
