@@ -1675,7 +1675,7 @@
     }
     function RatingConfirmationDialog({review,busy,notice,word,label,onCancel,onConfirm}) {
       const dialog=React.useRef(null),cancelButton=React.useRef(null);
-      const focusInside=()=>((busy || cancelButton.current?.disabled)?dialog.current:cancelButton.current)?.focus({preventScroll:true});
+      const focusInside=()=>((busy || cancelButton.current?.disabled)?dialog.current:cancelButton.current)?.focus();
       const layer=useKGModalLayer({dialog,identity:review,focusInside,
         restoreFocus:()=>{if(review.canRestoreFocus())kgRestoreModalFocus(review.focusTrail);},
         onEscape:()=>{if(!busy)onCancel();}});
@@ -2358,7 +2358,7 @@
       live.current = {onClose,canRestoreFocus};
       const focusInside = () => {
         const close = dialog.current?.querySelector('[data-flag-close]:not(:disabled)');
-        (close || dialog.current)?.focus({preventScroll:true});
+        (close || dialog.current)?.focus();
       };
       const trail = React.useRef([origin.current, origin.current?.closest?.('main'), document.querySelector('main'), document.getElementById('root')]).current;
       const layer=useKGModalLayer({dialog,focusInside,
