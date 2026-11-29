@@ -4484,7 +4484,7 @@
       // Signed URLs expire quickly. Never warm private pictures for later
       // questions using public cache entries or soon-to-expire signatures.
       useEffect(() => {
-        if (!canStudy() || protectedQuizPictures || !quizStarted || quizCompleted || isTyped) return;
+        if (protectedQuizPictures || !quizStarted || quizCompleted || isTyped || !canStudy()) return;
         const next = quizWords[currentWordIndex + 1];
         const items = pictureOptions ? (quizOptions[currentWordIndex + 1] || []) : quizType === 'image_to_native' && next ? [next] : [];
         items.filter(item => !item.extra_data?.colorCode).forEach(item => {
@@ -8386,24 +8386,26 @@
         current: ticket => !!frame?.lease.valid && studyActivity.current(ticket) };
       const retainedStudyBlocked = managedStudy && !!frame && studyActivity.paused;
 
-      let screen = null;
-      if (loadingLangs || access.loading) screen = <div className="min-h-screen flex items-center justify-center"><LoadingSpinner message="Verifying learning access..." /></div>;
-      else if (access.error || !verified) screen = <LearnerAccessUnavailable
-        title="Learning access unavailable"
-        description={policy?.reason === 'not_enforced'
-          ? 'Your restricted learning policy is not fully enforced on the server yet. The administrator must complete the access rollout.'
-          : 'KG Chart could not verify your learning permissions. Reconnect and reopen the app. Restricted content will not be shown without authorization.'} />;
-      else if (allowedLanguages.length === 0 || allowedViews.length === 0) screen = <LearnerAccessUnavailable
-        title="No learning access assigned"
-        description="Your account has no permitted languages or study tools. Ask the KG Chart administrator to assign them." />;
-      else if (!selectedLanguage || !selectedView) screen = <div className="min-h-screen flex items-center justify-center"><LoadingSpinner message="Opening permitted lessons..." /></div>;
-      else if (dependencyError) screen = <LearnerAccessUnavailable title="Study access unavailable"
-        description={`${dependencyError} Your original answers remain on this device. Reconnect and reopen the study page before continuing.`} />;
-      else if (policy.state === 'restricted' && !loadingTopics && !loadingVocab
-        && topics.length === 0 && priv.loaded) screen = <LearnerAccessUnavailable
-        title="No permitted topics"
-        description="Your selected language has no available assigned topics. Ask your administrator to review its topic permissions." />;
-      else if (retainedStudyBlocked) screen = <div className="min-h-screen flex items-center justify-center"><LoadingSpinner message="Verifying learning access..." /></div>;
+      const screen = (() => {
+        if (loadingLangs || access.loading) return <div className="min-h-screen flex items-center justify-center"><LoadingSpinner message="Verifying learning access..." /></div>;
+        if (access.error || !verified) return <LearnerAccessUnavailable
+          title="Learning access unavailable"
+          description={policy?.reason === 'not_enforced'
+            ? 'Your restricted learning policy is not fully enforced on the server yet. The administrator must complete the access rollout.'
+            : 'KG Chart could not verify your learning permissions. Reconnect and reopen the app. Restricted content will not be shown without authorization.'} />;
+        if (allowedLanguages.length === 0 || allowedViews.length === 0) return <LearnerAccessUnavailable
+          title="No learning access assigned"
+          description="Your account has no permitted languages or study tools. Ask the KG Chart administrator to assign them." />;
+        if (!selectedLanguage || !selectedView) return <div className="min-h-screen flex items-center justify-center"><LoadingSpinner message="Opening permitted lessons..." /></div>;
+        if (dependencyError) return <LearnerAccessUnavailable title="Study access unavailable"
+          description={`${dependencyError} Your original answers remain on this device. Reconnect and reopen the study page before continuing.`} />;
+        if (policy.state === 'restricted' && !loadingTopics && !loadingVocab
+          && topics.length === 0 && priv.loaded) return <LearnerAccessUnavailable
+          title="No permitted topics"
+          description="Your selected language has no available assigned topics. Ask your administrator to review its topic permissions." />;
+        if (retainedStudyBlocked) return <div className="min-h-screen flex items-center justify-center"><LoadingSpinner message="Verifying learning access..." /></div>;
+        return null;
+      })();
 
       return (
         <KGPreferenceContext.Provider value={preferences}>

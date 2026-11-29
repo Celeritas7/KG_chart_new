@@ -461,7 +461,7 @@ function assertR3AFileScope(base){
 // never derive an expected fingerprint from the file being checked at runtime.
 const R4A_REVIEW_BASE='a7a4f307a669566a0be5b6c61cb2facfbdf3ac63';
 const R4A_BASE_SOURCE_SHA256='cd858316835a799de0ada5cd73ed679172d17aa99a3ee71a757184e570ce01f0';
-const R4A_REVIEWED_CALLSITES_SHA256='2c7a50335a8f9ec0ec2f0b124a0a4ffcad515b0e6fb092f777bd5188aa831cf1';
+const R4A_REVIEWED_CALLSITES_SHA256='3e58b37d9277afafc440be118899ad09a1bf9e6da612ade7fed77e64f59aeee6';
 const R4A_ALLOWED_FILES=new Set([
   'index.html','tools/tests/u4b2b3d-quiz-ui-browser.mjs',
   'offline/tests/typing-topic.test.mjs',
@@ -483,7 +483,7 @@ const R4A_NEW_BLOCKS=[
   ],
   [
     "      // R4A: keep only captured word/typing presentation through verification.\n",
-    "      let screen = null;"
+    "      const screen = (() => {"
   ]
 ];
 const sourceFingerprint=source=>createHash('sha256').update(source).digest('hex');

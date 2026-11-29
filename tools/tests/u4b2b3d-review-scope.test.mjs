@@ -529,7 +529,7 @@ test('R4A new helper boundaries fail closed when missing, duplicated, reordered 
     ['    // R4A: a retained study tree is presentation, never an authorization cache.\n','    function useLearnerAccess(user) {'],
     ['      // R4A: retain the opening order and editor state while verification\n','      let rootState = null, revision = 0, redirecting = false;'],
     ['      const hold = () => {\n','      const add = entry => {'],
-    ['      // R4A: keep only captured word/typing presentation through verification.\n','      let screen = null;'],
+    ['      // R4A: keep only captured word/typing presentation through verification.\n','      const screen = (() => {'],
   ];
   for(const [first,last] of bounds){
     for(const marker of [first,last]){
