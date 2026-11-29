@@ -1649,6 +1649,84 @@ try {
     assert.equal(ratingWrites(await snapshot(page)).length,0);
   },true);
 
+  // R2A: exercise the actual shared portals with a viewport shortened like a
+  // mobile keyboard. No artificial controls, scroll spacers or CSS overrides.
+  // getClientRects alone is insufficient: the target can be clipped by the
+  // real overflow-y-auto card even while its DOM rect exists.
+  const r2aSelector='button:not(:disabled),a[href],input:not(:disabled),select:not(:disabled),textarea:not(:disabled),[tabindex]:not([tabindex="-1"])';
+  const focusGeometry=portal=>portal.evaluate((el,selector)=>{
+    const panel=el.firstElementChild;
+    const controls=[...el.querySelectorAll(selector)].filter(node=>!node.disabled&&node.getClientRects().length>0&&!node.closest('[inert],[aria-hidden="true"]'));
+    const clip=panel.getBoundingClientRect(),top=Math.max(0,clip.top+panel.clientTop),bottom=Math.min(innerHeight,clip.top+panel.clientTop+panel.clientHeight);
+    const visible=node=>{
+      const r=node.getBoundingClientRect();
+      return r.top>=top-2&&r.bottom<=bottom+2&&r.left>=-2&&r.right<=innerWidth+2;
+    };
+    const active=controls.indexOf(document.activeElement);
+    return {count:controls.length,active,visible:active>=0&&visible(controls[active]),lastVisible:visible(controls.at(-1)),
+      overflow:panel.scrollHeight-panel.clientHeight,scrollTop:panel.scrollTop,background:[scrollX,scrollY]};
+  },r2aSelector);
+  const resetFocusScroll=portal=>portal.evaluate((el,selector)=>{
+    const controls=[...el.querySelectorAll(selector)].filter(node=>!node.disabled&&node.getClientRects().length>0&&!node.closest('[inert],[aria-hidden="true"]'));
+    controls[0].focus({preventScroll:true});
+    el.firstElementChild.scrollTop=0;
+  },r2aSelector);
+  const assertScrollFocus=async(page,portal)=>{
+    await portal.evaluate(async el=>{
+      await Promise.all(el.firstElementChild.getAnimations().map(animation=>animation.finished.catch(()=>{})));
+    });
+    await resetFocusScroll(portal);
+    const start=await focusGeometry(portal);
+    assert(start.count>=2&&start.overflow>0,'The real dialog must have scrollable overflow and multiple enabled controls');
+    assert.equal(start.active,0);
+    assert.equal(start.lastVisible,false,'Last enabled control must actually be clipped before keyboard traversal');
+    for(let i=1;i<=start.count;i++){
+      await page.keyboard.press('Tab');
+      const geometry=await focusGeometry(portal);
+      assert.equal(geometry.active,i%start.count,'Forward Tab follows enabled control order and wraps inside the portal');
+      assert.equal(geometry.visible,true,'Forward Tab must reveal the focused enabled control: '+JSON.stringify(geometry));
+      assert.deepEqual(geometry.background,start.background,'Tab must not scroll the underlying page');
+    }
+    await resetFocusScroll(portal);
+    const reverse=await focusGeometry(portal);
+    assert.equal(reverse.lastVisible,false);
+    for(let i=1;i<=start.count;i++){
+      await page.keyboard.press('Shift+Tab');
+      const geometry=await focusGeometry(portal);
+      assert.equal(geometry.active,(start.count-i)%start.count,'Reverse Tab follows enabled control order and wraps inside the portal');
+      assert.equal(geometry.visible,true,'Reverse Tab must reveal the focused enabled control: '+JSON.stringify(geometry));
+      assert.deepEqual(geometry.background,reverse.background,'Shift+Tab must not scroll the underlying page');
+    }
+    await assertIsolated(page);
+  };
+  for(const kind of ['single','batch','rating'])await scenario('R2A real '+kind+' portal keeps Tab and Shift+Tab focus visible at narrow viewport','rating-flags',async page=>{
+    await page.setViewportSize({width:390,height:844});
+    await page.locator('#root').evaluate(el=>el.setAttribute('aria-hidden','false'));
+    let portal;
+    if(kind==='rating'){
+      await openWordDetail(page);
+      await detailRating(page).click();
+      portal=dialog(page);
+      await portal.waitFor();
+    }else if(kind==='batch')portal=await openBatchFlags(page);
+    else portal=await openWordFlag(page);
+    await assertIsolated(page);
+    // Shorten only the viewport; the real modal max-height and overflow rules
+    // determine clipping. The rating dialog is shorter than the flag editor.
+    await page.setViewportSize({width:390,height:kind==='rating'?180:280});
+    await assertScrollFocus(page,portal);
+    if(kind!=='rating'){
+      const notes='Keep composed text 日本語';
+      await portal.locator('textarea').fill(notes);
+      await assertCompositionEscape(page,portal,notes);
+    }
+    await page.keyboard.press('Escape');
+    await portal.waitFor({state:'hidden'});
+    assert.deepEqual(await rootAttributes(page),{inert:null,hidden:'false'});
+    assert.equal(ratingWrites(await snapshot(page)).length,0);
+    assert.equal((await snapshot(page)).flagRequests.length,0);
+  },true);
+
   for(const mobile of [false,true])await scenario(`F2E2a-R1 styled Chart detail: pointer Cancel and Confirm ${mobile?'mobile':'desktop'}`, 'rating-chart', async page=>{
     if(mobile)await page.setViewportSize({width:390,height:844});
     await openWordDetail(page);

@@ -336,6 +336,26 @@ function assertR1BFileScope(base){
   for(const path of paths)assert(R1B_ALLOWED_FILES.has(path),'Unreviewed R1B file: '+path);
 }
 
+// R2A only admits normal keyboard focus in the shared Tab handler.
+const R2A_REVIEW_BASE='5971336147dbd395ce53b9c1a5b4722201fe15a1';
+const R2A_ALLOWED_FILES=new Set([
+  'index.html','tools/tests/u4b2b3d-quiz-ui-browser.mjs',
+  'tools/check-f1-review-scope.mjs','tools/tests/u4b2b3d-review-scope.test.mjs',
+]);
+export function assertR2AReviewScope(before,after){
+  const oldLine='          controls[next].focus({preventScroll:true});';
+  const newLine='          controls[next].focus();';
+  uniquePosition(before,oldLine);
+  uniquePosition(after,newLine);
+  assert.equal(after,before.replace(oldLine,newLine),
+    'R2A must change only the shared keyboard Tab focus call');
+  assert(after.includes('const U3C1_SCOPED_UI_ENABLED = false;'),'Scoped UI activation must remain OFF');
+}
+function assertR2AFileScope(base){
+  const paths=execFileSync('git',['diff','--name-only',base,'HEAD'],{encoding:'utf8'}).trim().split('\n').filter(Boolean);
+  for(const path of paths)assert(R2A_ALLOWED_FILES.has(path),'Unreviewed R2A file: '+path);
+}
+
 export function assertF1ReviewScope(before, after) {
   assert(after.includes('const U3C1_SCOPED_UI_ENABLED = false;'), 'Restricted UI activation must remain OFF');
   assert.equal(normalizeF1Source(after), normalizeF1Source(before),
@@ -386,9 +406,12 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     const runtimeBefore=execFileSync('git',['show',base+':offline/runtime.js'],{encoding:'utf8',maxBuffer:1024*1024});
     assertR1BRuntimeReviewScope(runtimeBefore,readFileSync('offline/runtime.js','utf8'));
     assertR1BFileScope(base);
+  } else if(base===R2A_REVIEW_BASE){
+    assertR2AReviewScope(before,after);
+    assertR2AFileScope(base);
   } else assertF1ReviewScope(before, after);
   const audioBefore = execFileSync('git', ['show', `${base}:js/kg-audio.js`], {encoding: 'utf8', maxBuffer: 1024 * 1024});
-  if(base===R1A_REVIEW_BASE||base===R1B_REVIEW_BASE)assert.equal(audioBefore,readFileSync('js/kg-audio.js','utf8'),'R1A/R1B audio source must be unchanged');
+  if(base===R1A_REVIEW_BASE||base===R1B_REVIEW_BASE||base===R2A_REVIEW_BASE)assert.equal(audioBefore,readFileSync('js/kg-audio.js','utf8'),'R1A/R1B/R2A audio source must be unchanged');
   assertAudioPreferenceReviewScope(audioBefore, readFileSync('js/kg-audio.js', 'utf8'));
   console.log('F1_REVIEW_SCOPE_PASS: unrelated learner source, restricted UI gate and audio playback/security preserved');
 }

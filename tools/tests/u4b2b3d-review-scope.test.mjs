@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {assertF1ReviewScope,assertAudioPreferenceReviewScope,assertR1ReviewScope,assertR2ReviewScope,assertR1ARuntimeReviewScope,assertR1BRuntimeReviewScope} from '../check-f1-review-scope.mjs';
+import {assertF1ReviewScope,assertAudioPreferenceReviewScope,assertR1ReviewScope,assertR2ReviewScope,assertR1ARuntimeReviewScope,assertR1BRuntimeReviewScope,assertR2AReviewScope} from '../check-f1-review-scope.mjs';
 
 const source = readFileSync(new URL('../../index.html', import.meta.url), 'utf8');
 const audioSource = readFileSync(new URL('../../js/kg-audio.js', import.meta.url), 'utf8');
@@ -340,5 +340,24 @@ test('R1B runtime scope admits recovery isolation but rejects changes to auth, p
     const changed=runtime.replace(marker,marker+' /* outside R1B */');
     assert.notEqual(changed,runtime,marker);
     assert.throws(()=>assertR1BRuntimeReviewScope(runtime,changed));
+  }
+});
+
+test('R2A admits only normal focus for the shared Tab target and protects every other source byte',()=>{
+  const current='          controls[next].focus();';
+  const old='          controls[next].focus({preventScroll:true});';
+  const previous=source.replace(current,old);
+  assert.notEqual(previous,source);
+  assert.doesNotThrow(()=>assertR2AReviewScope(previous,source));
+  for(const changed of [
+    previous,
+    source.replace(current,'          controls[next].scrollIntoView();'),
+    source.replace('event.shiftKey ?','false ?'),
+    source.replace('if (!isActive()) { event.preventDefault(); return; }','if (false) { event.preventDefault(); return; }'),
+    source.replace('const U3C1_SCOPED_UI_ENABLED = false;','const U3C1_SCOPED_UI_ENABLED = true;'),
+    source.replace('    function FlagDialogShell(', '    function FlagDialogShell(/* unrelated */'),
+  ]){
+    assert.notEqual(changed,source);
+    assert.throws(()=>assertR2AReviewScope(previous,changed));
   }
 });
