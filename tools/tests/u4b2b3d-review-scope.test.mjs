@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {execFileSync} from 'node:child_process';
-import {assertF1ReviewScope,assertAudioPreferenceReviewScope,assertR1ReviewScope,assertR2ReviewScope,assertR1ARuntimeReviewScope,assertR1BRuntimeReviewScope,assertR2AReviewScope,assertR3ReviewScope,assertR2BReviewScope,assertR3AReviewScope,assertR4AReviewScope,assertR4AReviewFiles,assertR4ATypingFixtureScope,assertR4BReviewScope,assertR4BReviewFiles,assertF4ReviewScope,assertF4ReviewFiles} from '../check-f1-review-scope.mjs';
+import {assertF1ReviewScope,assertAudioPreferenceReviewScope,assertR1ReviewScope,assertR2ReviewScope,assertR1ARuntimeReviewScope,assertR1BRuntimeReviewScope,assertR2AReviewScope,assertR3ReviewScope,assertR2BReviewScope,assertR3AReviewScope,assertR4AReviewScope,assertR4AReviewFiles,assertR4ATypingFixtureScope,assertR4BReviewScope,assertR4BReviewFiles,assertF4ReviewScope,assertF4ReviewFiles,assertR4CReviewScope,assertR4CReviewFiles} from '../check-f1-review-scope.mjs';
 
 // Historical guards retain their original wiring fixtures. R4B has its own
 // independent current-source contract and cannot broaden a prior exception.
@@ -12,7 +12,9 @@ const r4aSource = execFileSync('git', ['show', 'be6981437a5c40b6b153f5f17edda94d
   {cwd:new URL('../..',import.meta.url),encoding:'utf8',maxBuffer:4*1024*1024});
 const r4bSource = execFileSync('git', ['show', '048cee4278e8f052711b047fe7415276bfe3a444:index.html'],
   {cwd:new URL('../..',import.meta.url),encoding:'utf8',maxBuffer:4*1024*1024});
-const f4Source = readFileSync(new URL('../../index.html', import.meta.url), 'utf8');
+const f4Source = execFileSync('git', ['show', 'd482a4ff107652f314860a7f589a1631262433a5:index.html'],
+  {cwd:new URL('../..',import.meta.url),encoding:'utf8',maxBuffer:4*1024*1024});
+const r4cSource = readFileSync(new URL('../../index.html', import.meta.url), 'utf8');
 const audioSource = readFileSync(new URL('../../js/kg-audio.js', import.meta.url), 'utf8');
 
 test('reviewed F1 recovery and quiz behavior can change without broadening the surrounding source scope', () => {
@@ -769,4 +771,40 @@ test('F4 file boundary preserves every access/save helper, offline runtime, depe
     'offline/runtime.js','offline/tests/typing-topic.test.mjs','package-lock.json','package.json',
     '.github/workflows/kg-dual-edition.yml','sql/example.sql','docs/F7.md'])
     assert.throws(()=>assertF4ReviewFiles(['index.html',path]),path);
+});
+
+test('R4C permits only the exact catalog confirmation and topic-selection correction on merged F4',()=>{
+  assert.doesNotThrow(()=>assertR4CReviewScope(f4Source,r4cSource,r4bSource));
+  assert.throws(()=>assertR4CReviewScope(f4Source+'\n',r4cSource,r4bSource));
+  assert.throws(()=>assertR4CReviewScope(f4Source,f4Source,r4bSource));
+  assert.throws(()=>assertR4CReviewScope(f4Source,r4cSource,r4bSource+'\n'));
+});
+test('R4C rejects removal of any confirmation gate, obsolete authority or unrelated source change',()=>{
+  for(const [before,after] of [
+    ['setConfirmed(!error && Array.isArray(data));','setConfirmed(true);'],
+    ['topicsConfirmed && vocabularyConfirmed && priv.loaded && !priv.error &&','topicsConfirmed && vocabularyConfirmed &&'],
+    ['!path.loading && !path.error && rules.loaded);','rules.loaded);'],
+    ['!topicSelectionReady || !access.isCurrent(policy) || !activeTopicVisible','!topicSelectionReady'],
+    ['!topicSelectionReady || !access.isCurrent(policy))) return;','!topicSelectionReady)) return;'],
+    ['activeTopic && (!scopedTopicSelection || activeTopicVisible)','activeTopic'],
+    ['access.isCurrent(policy) && visibleTopics.some(t => t.id === id)','true'],
+    ['const U3C1_SCOPED_UI_ENABLED = false;','const U3C1_SCOPED_UI_ENABLED = true;'],
+    ['function AuthProvider({ children }) {','function AuthProvider({ children }) { /* outside R4C */'],
+    ['function SentenceQuizView({','function SentenceQuizView(/* outside R4C */{'],
+    ['if (canNavigateView(view)) setActiveView(view);','setActiveView(view);'],
+  ]){
+    const changed=r4cSource.replace(before,()=>after);
+    assert.notEqual(changed,r4cSource,before);
+    assert.throws(()=>assertR4CReviewScope(f4Source,changed,r4bSource),before);
+  }
+});
+test('R4C file scope is limited to the five reviewed files',()=>{
+  assert.doesNotThrow(()=>assertR4CReviewFiles([
+    'index.html','tools/tests/u4b2b3d-quiz-ui-browser.mjs','tools/check-f1-review-scope.mjs',
+    'tools/tests/u4b2b3d-review-scope.test.mjs','docs/U4B2B3D-QUIZ-SAVE-CORRECTION.md',
+  ]));
+  for(const path of ['js/kg-quiz-save.js','js/kg-audio.js','js/kg-learner-access.js','js/kg-sentence-access.js',
+    'offline/runtime.js','offline/tests/typing-topic.test.mjs','package.json','package-lock.json',
+    '.github/workflows/kg-dual-edition.yml','sql/example.sql','docs/F7.md'])
+    assert.throws(()=>assertR4CReviewFiles(['index.html',path]),path);
 });

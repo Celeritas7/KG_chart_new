@@ -245,6 +245,7 @@ function installFakeClient() {
   };
   window.__kgF1 = api;
   const initial=window.__kgF1Initial;
+  let r4cCatalogRequest=null;
   if(initial&&!state.initializedByScenario){
     if(initial.policyState)api.setAccessMode(initial.policyState);
     if(initial.level)api.setLevel(initial.level);
@@ -547,6 +548,8 @@ function installFakeClient() {
             const i=state.faults.findIndex(fault=>fault.table===table&&(fault.mode==='hold-read'||
               fault.mode==='hold-typing-read'&&q.columns==='typing_best'));
             if(i>=0){state.faults.splice(i,1);persist();await new Promise(resolve=>{release=resolve;});}
+            if(r4cCatalogRequest && ['kg_chart_topics','kg_chart_vocabulary'].includes(table))
+              return r4cCatalogRequest(table==='kg_chart_topics'?'catalog-topics':'catalog-vocabulary',{data:result,error:null});
             return {data:result,error:null};
           }
           state.requests.push({table, rows: copy(q.rows)}); persist();
@@ -617,6 +620,7 @@ function installFakeClient() {
         resolve(override === undefined ? result : override);
       }));
     };
+    if(initial?.r4cChart)r4cCatalogRequest=request;
     window.__kgAuth = {
       a:owner,b:other, emit:event, silent:id=>{state.owner=id;persist();},
       hold:kind=>holds.push(kind),
@@ -674,7 +678,7 @@ function installFakeClient() {
     state.tables.kg_chart_vocabulary = words.map(w=>({...w,
       ...(initial?.r4aImageAsset?{image_filename:'r4a-protected-fixture.png'}:{}),
       translations:[{language_code:'my',...w.translation},...(initial?.r4bLanguages?[{language_code:'ja',...w.translation}]:[])]}));
-    // F4 alone needs a second non-empty, genuinely locked learning-path topic.
+    // F4/R4C need a second non-empty learning-path topic, locked by default.
     if(initial?.f4Locked){
       state.tables.kg_chart_topics.push({id:'other',sort_order:2,title_english:'Other',icon:'🔒',
         translations:[{language_code:'my',title_native:'Other',question_native:'Which?',question_english:'Which?'}]});
@@ -711,8 +715,9 @@ function installFakeClient() {
         },error:null}):{data:null,error:{message:'No sentence scope'}};
         if(name==='kg_chart_is_admin')return {data:false,error:null};
         if(name==='kg_chart_f2_my_completion_path')return request('path',{data:{
-          owner_id:state.owner,language_code:args?.p_lang||'my',permission_revision:17,reset_at:null,
-          bypass:false,unlocks:[],rules:{min_attempts:1,quiz_types:['native_to_image']},
+          owner_id:state.owner,language_code:args?.p_lang||'my',
+          permission_revision:initial?.r4cChart?args.p_expected_revision:17,reset_at:null,
+          bypass:false,unlocks:initial?.r4cUnlocked&&args?.p_lang==='my'?['other']:[],rules:{min_attempts:1,quiz_types:['native_to_image']},
           topics:[{topic_id:'food',version:0,complete:false,completed_at:null,eligible_at:state.pathEligible},
             ...(initial?.f4Locked?[{topic_id:'other',version:0,complete:false,completed_at:null,eligible_at:null}]:[])],counts:[]
         },error:null});
@@ -1822,6 +1827,180 @@ try {
     await f4Locked(page).waitFor();
     await r4aNoMutations(page);
   },false,f4Initial('sentences'));
+
+
+  // R4C: hold real catalog, private and learning-path read boundaries. A
+  // topic ID is merely a preference until the current verified path includes it.
+  const r4cInitial=(unlocked=false,options={})=>f4Initial('sentences',{
+    r4cChart:true,r4cUnlocked:unlocked,f4Features:['chart'],
+    local:{...f4Initial('sentences').local,kg_chart_topic:'food'},...options});
+  const r4cNav=(page,topic)=>page.locator('button[data-active]').filter({hasText:topic});
+  const r4cCard=page=>page.locator('#chart-card-22000000-0000-4000-8000-000000000099');
+  const r4cSaved=page=>page.evaluate(()=>localStorage.getItem('kg_chart_topic'));
+  const r4cAssertSelected=async(page,topic,unlocked=false)=>{
+    const nav=r4cNav(page,topic==='other'?'Other':'Food');
+    await nav.waitFor();
+    await page.waitForFunction(({topic,label})=>localStorage.getItem('kg_chart_topic')===JSON.stringify(topic)&&
+      [...document.querySelectorAll('button[data-active="true"]')].some(el=>el.textContent.includes(label)),
+      {topic,label:topic==='other'?'Other':'Food'});
+    if(topic==='other'){
+      await (unlocked?r4cCard(page):f4Locked(page)).waitFor();
+      assert.equal(await r4cCard(page).isVisible(),unlocked);
+    }else{
+      await page.locator('#chart-card-22000000-0000-4000-8000-000000000001').waitFor();
+      assert.equal(await r4cCard(page).isVisible(),false);
+    }
+  };
+  const r4cChoose=async(page,unlocked)=>{
+    await r4cAssertSelected(page,'food');
+    await r4cNav(page,'Other').click();
+    await r4cAssertSelected(page,'other',unlocked);
+    await page.evaluate(()=>window.__kgAuth.seed());
+    return r4aPending(page);
+  };
+  const r4cHeldSelection=async(page,original)=>{
+    assert.equal(await r4cSaved(page),'"other"','Unresolved reads must not overwrite the intended topic');
+    assert.equal(await r4cCard(page).isVisible(),false,'No retained protected word during unresolved verification');
+    assert.deepEqual(await r4aPending(page),original);
+    await r4aNoMutations(page);
+  };
+  const r4cBeginRefresh=async(page,trigger,dependencies)=>{
+    const main=await r4aRefresh(page,trigger);
+    await page.getByText('Verifying learning access...',{exact:true}).waitFor();
+    // Freeze only after the main scope is unavailable, so a dependent read
+    // dispatched by the old focus listener cannot consume a new-scope hold.
+    await page.evaluate(kinds=>kinds.forEach(kind=>window.__kgAuth.freeze(kind)),dependencies);
+    return main;
+  };
+  const r4cRelease=async(page,kind,override)=>{
+    await held(page,kind,authA);
+    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+    const pending=await page.evaluate(kind=>window.__kgAuth.requests().filter(r=>r.kind===kind&&r.held&&!r.released),kind);
+    await page.evaluate(kind=>window.__kgAuth.thaw(kind),kind);
+    for(const older of pending.slice(0,-1))await releaseAuth(page,older,{data:null,error:{message:'Obsolete fictional reply'}});
+    await releaseAuth(page,pending.at(-1),override);
+  };
+  const r4cPolicy=(topics=['food','other'],revision=17)=>({data:{contract:1,mode:'restricted',
+    revision,server_enforced:true,languages:['my'],topics:topics.map(topic_id=>({language_code:'my',topic_id})),
+    features:['chart']},error:null});
+  const r4cPath=(topics=['food','other'],revision=17,unlocked=true)=>({data:{
+    owner_id:authA,language_code:'my',permission_revision:revision,reset_at:null,bypass:false,
+    unlocks:unlocked&&topics.includes('other')?['other']:[],
+    rules:{min_attempts:1,quiz_types:['native_to_image']},counts:[],
+    topics:topics.map(topic_id=>({topic_id,version:0,complete:false,completed_at:null,eligible_at:null}))
+  },error:null});
+  const r4cDependencies=['catalog-topics','catalog-vocabulary','private','path'];
+  for(const [trigger,order] of [
+    ['focus',['catalog-topics','catalog-vocabulary','private','path']],
+    ['online',['path','private','catalog-topics','catalog-vocabulary']],
+    ['token',['catalog-vocabulary','path','catalog-topics','private']],
+  ])for(const unlocked of [false,true]){
+    await scenario('R4C '+(unlocked?'unlocked':'locked')+' selected Chart topic survives equivalent '+trigger+' with staggered dependencies','auth',async page=>{
+      const original=await r4cChoose(page,unlocked);
+      const main=await r4cBeginRefresh(page,trigger,r4cDependencies);
+      await r4cHeldSelection(page,original);
+      await releaseAuth(page,main);
+      for(const kind of order){
+        await held(page,kind,authA);
+        await r4cHeldSelection(page,original);
+        await r4cRelease(page,kind);
+      }
+      await r4cAssertSelected(page,'other',unlocked);
+      assert.deepEqual(await r4aPending(page),original);
+      await r4aNoMutations(page);
+    },true,r4cInitial(unlocked));
+  }
+  await scenario('R4C initial saved topic waits for confirmed path and private visibility','auth',async page=>{
+    const original=await r4aPending(page);
+    const priv=await held(page,'private',authA);
+    const path=await held(page,'path',authA);
+    await r4cHeldSelection(page,original);
+    await releaseAuth(page,priv);
+    await r4cHeldSelection(page,original);
+    await releaseAuth(page,path);
+    await r4cAssertSelected(page,'other',true);
+    await r4aNoMutations(page);
+  },true,r4cInitial(true,{local:{...f4Initial('sentences').local,kg_chart_topic:'other'},authHolds:['private','path']}));
+  for(const kind of r4cDependencies){
+    await scenario('R4C '+kind+' failure preserves the original topic preference until a successful refresh','auth',async page=>{
+      const original=await r4cChoose(page,true);
+      const main=await r4cBeginRefresh(page,'focus',[kind]);
+      await releaseAuth(page,main);
+      await r4cRelease(page,kind,{data:null,error:{message:'Fictional '+kind+' unavailable'}});
+      await r4cHeldSelection(page,original);
+      // The next equivalent refresh revalidates the same intended topic.
+      const retry=await r4aRefresh(page,'online');
+      await releaseAuth(page,retry);
+      await r4cAssertSelected(page,'other',true);
+      assert.deepEqual(await r4aPending(page),original);
+      await r4aNoMutations(page);
+    },true,r4cInitial(true));
+  }
+  for(const revoked of ['main grant','private visibility','learning path']){
+    await scenario('R4C selects a verified fallback only after '+revoked+' removes the selected topic','auth',async page=>{
+      const original=await r4cChoose(page,true);
+      const main=await r4cBeginRefresh(page,'focus',['private','path']);
+      await r4cHeldSelection(page,original);
+      await releaseAuth(page,main,revoked==='main grant'?r4cPolicy(['food'],18):undefined);
+      await r4cRelease(page,'private',revoked==='private visibility'?{data:{contract:1,topics:['other'],groups:[]},error:null}:undefined);
+      await held(page,'path',authA);
+      await r4cHeldSelection(page,original);
+      await r4cRelease(page,'path',revoked==='learning path'?r4cPath(['food']):
+        revoked==='main grant'?r4cPath(['food'],18):undefined);
+      await r4cAssertSelected(page,'food');
+      assert.equal(await r4cNav(page,'Other').count(),0,'A genuinely revoked topic cannot be opened');
+      assert.equal(await r4cCard(page).count(),0);
+      assert.deepEqual(await r4aPending(page),original);
+      await r4aNoMutations(page);
+    },true,r4cInitial(true));
+  }
+  await scenario('R4C stale topic button cannot replace the preference during synchronous main invalidation','auth',async page=>{
+    const original=await r4cChoose(page,true);
+    await r4cNav(page,'Food').evaluate(button=>{
+      window.__kgAuth.hold('access');
+      window.dispatchEvent(new Event('focus'));button.click();
+    });
+    const main=await held(page,'access',authA);
+    await page.getByText('Verifying learning access...',{exact:true}).waitFor();
+    await r4cHeldSelection(page,original);
+    await releaseAuth(page,main);
+    await r4cAssertSelected(page,'other',true);
+    await r4cNav(page,'Food').click();
+    await r4cAssertSelected(page,'food');
+    assert.deepEqual(await r4aPending(page),original);
+    await r4aNoMutations(page);
+  },true,r4cInitial(true));
+  await scenario('R4C real language change validates the preferred topic against the new language','auth',async page=>{
+    const original=await r4cChoose(page,true);
+    await page.locator('header select').selectOption('ja');
+    await page.waitForFunction(()=>localStorage.getItem('kg_chart_language')==='"ja"');
+    await r4cAssertSelected(page,'food');
+    await page.locator('main .text-2xl.font-japanese').filter({hasText:/^Food JA$/}).waitFor();
+    assert.equal(await r4cNav(page,'Other').count(),0);
+    assert.deepEqual(await r4aPending(page),original);
+    await r4aNoMutations(page);
+  },true,r4cInitial(true,{r4bLanguages:true}));
+  await scenario('R4C owner change never exposes the previous owner selected topic or consumes their recovery','auth',async page=>{
+    const original=await r4cChoose(page,true);
+    await hold(page,'access');await emit(page,authB);
+    const next=await held(page,'access',authB);
+    assert.equal(await r4cCard(page).isVisible(),false);
+    await releaseAuth(page,next,r4cPolicy(['food']));
+    await r4cAssertSelected(page,'food');
+    await ownerIs(page,'b@example.invalid');await noRecovery(page);
+    assert.equal(await r4cNav(page,'Other').count(),0);
+    assert.deepEqual(await r4aPending(page),original);
+    await r4aNoMutations(page);
+  },true,r4cInitial(true));
+  await scenario('R4C activation-off legacy retains normal Chart topic selection without new access requests','auth',async page=>{
+    await r4cAssertSelected(page,'food');
+    await r4cNav(page,'Other').click();await r4cAssertSelected(page,'other');
+    await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+    await r4cAssertSelected(page,'other');
+    await r4cNav(page,'Food').click();await r4cAssertSelected(page,'food');
+    assert.equal(await page.evaluate(()=>window.__kgAuth.requests().filter(r=>r.kind==='access').length),0);
+    await r4aNoMutations(page);
+  },false,r4cInitial());
 
   for(const mode of ['sentences','speak'])for(const trigger of ['focus','online','token']){
     await scenario('R4B real App retains '+mode+' across equivalent '+trigger+' and delayed group verification','auth',async page=>{

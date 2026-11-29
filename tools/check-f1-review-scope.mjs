@@ -610,6 +610,82 @@ function assertF4FileScope(base){
   }
 }
 
+
+// R4C is pinned to the merged F4 source. Apply exact reviewed replacements
+// to the two catalog loaders and topic selection only; no broad regions.
+const R4C_REVIEW_BASE='d482a4ff107652f314860a7f589a1631262433a5';
+const R4C_CATALOG_EDITS=[
+  [
+    "      const [loadedFor, setLoadedFor] = useState(null);",
+    "      const [loadedFor, setLoadedFor] = useState(null);\n      const [confirmed, setConfirmed] = useState(false);"
+  ],
+  [
+    "        setLoading(true);\n        setLoadedFor(null);",
+    "        setLoading(true);\n        setLoadedFor(null);\n        setConfirmed(false);"
+  ],
+  [
+    "            setLoadedFor(scope);\n            setLoading(false);",
+    "            setConfirmed(!error && Array.isArray(data));\n            setLoadedFor(scope);\n            setLoading(false);"
+  ],
+  [
+    "        loading: !!scope && (loading || loadedFor !== scope),",
+    "        loading: !!scope && (loading || loadedFor !== scope),\n        confirmed: !!scope && loadedFor === scope && !loading && confirmed,"
+  ]
+];
+const R4C_SELECTION_EDITS=[
+  [
+    "const { topics: allTopics, loading: loadingTopics } = useTopics",
+    "const { topics: allTopics, loading: loadingTopics, confirmed: topicsConfirmed } = useTopics"
+  ],
+  [
+    "const { vocabulary: allVocabulary, loading: loadingVocab } = useVocabulary",
+    "const { vocabulary: allVocabulary, loading: loadingVocab, confirmed: vocabularyConfirmed } = useVocabulary"
+  ],
+  [
+    "      const visibleTopics = path.topics;\n      const fontClassApp",
+    "      const visibleTopics = path.topics;\n      // R4C: the intended topic is a preference, never an authorization cache.\n      // Temporary catalog/private/path gaps do not prove the topic was removed.\n      const scopedTopicSelection = policy?.state === 'restricted';\n      const topicSelectionReady = !scopedTopicSelection || (!loadingLangs &&\n        topicsConfirmed && vocabularyConfirmed && priv.loaded && !priv.error &&\n        !path.loading && !path.error && rules.loaded);\n      const activeTopicVisible = visibleTopics.some(t => t.id === activeTopic);\n      const fontClassApp"
+  ],
+  [
+    "      useEffect(() => { if (verified && selectedLanguage && activeTopic) saveToStorage(STORAGE_KEYS.topic, activeTopic); },\n        [verified, selectedLanguage, activeTopic]);",
+    "      useEffect(() => {\n        if (!verified || !selectedLanguage || !activeTopic) return;\n        if (scopedTopicSelection && (!topicSelectionReady || !access.isCurrent(policy) || !activeTopicVisible)) return;\n        saveToStorage(STORAGE_KEYS.topic, activeTopic);\n      }, [verified, selectedLanguage, activeTopic, scopedTopicSelection, topicSelectionReady, activeTopicVisible, policy]);"
+  ],
+  [
+    "      useEffect(() => {\n        if (!verified || !selectedLanguage) return;\n        if (visibleTopics.length > 0) {\n          const savedTopicExists = visibleTopics.some(t => t.id === activeTopic);\n          if (!savedTopicExists) setActiveTopic((visibleTopics.find(t => !t.locked) || visibleTopics[0]).id);\n        } else if (!loadingTopics && !loadingVocab && activeTopic !== null) {\n          setActiveTopic(null);\n        }\n      }, [verified, selectedLanguage, visibleTopics, activeTopic, loadingTopics, loadingVocab]);",
+    "      useEffect(() => {\n        if (!verified || !selectedLanguage) return;\n        if (scopedTopicSelection && (!topicSelectionReady || !access.isCurrent(policy))) return;\n        if (visibleTopics.length > 0) {\n          if (!activeTopicVisible) setActiveTopic((visibleTopics.find(t => !t.locked) || visibleTopics[0]).id);\n        } else if (!loadingTopics && !loadingVocab && activeTopic !== null) {\n          setActiveTopic(null);\n        }\n      }, [verified, selectedLanguage, visibleTopics, activeTopic, activeTopicVisible,\n          loadingTopics, loadingVocab, scopedTopicSelection, topicSelectionReady, policy]);"
+  ],
+  [
+    "      const topicVocabulary = activeTopic ? vocabulary.filter(v => v.topic_id === activeTopic) : [];",
+    "      const topicVocabulary = activeTopic && (!scopedTopicSelection || activeTopicVisible) ? vocabulary.filter(v => v.topic_id === activeTopic) : [];"
+  ],
+  [
+    "activeTopic={activeTopic} onSelect={setActiveTopic} showEnglish={showEnglish}",
+    "activeTopic={activeTopic} onSelect={id => {\n                if (!scopedTopicSelection || access.isCurrent(policy) && visibleTopics.some(t => t.id === id)) setActiveTopic(id);\n              }} showEnglish={showEnglish}"
+  ]
+];
+function r4cReplace(source,edits){
+  for(const [before,after] of edits){
+    uniquePosition(source,before);
+    source=source.replace(before,()=>after);
+  }
+  return source;
+}
+export function assertR4CReviewScope(before,after,r4bBaseline){
+  assertF4ReviewScope(r4bBaseline,before);
+  let expected=before;
+  for(const [first,last] of [
+    ['    function useTopics(languageCode, meaningsInEnglish, ownerId) {','    // Chinese: convert from the pinyin'],
+    ['    function useVocabulary(languageCode, meaningsInEnglish, ownerId) {','    function useUserRatings('],
+  ]){
+    const start=uniquePosition(expected,first),end=uniquePosition(expected,last);
+    assert(end>start,'Invalid R4C catalog boundary');
+    expected=expected.slice(0,start)+r4cReplace(expected.slice(start,end),R4C_CATALOG_EDITS)+expected.slice(end);
+  }
+  expected=r4cReplace(expected,R4C_SELECTION_EDITS);
+  uniquePosition(after,'const U3C1_SCOPED_UI_ENABLED = false;');
+  assert.equal(after,expected,'R4C must preserve all source except exact catalog-confirmation and topic-selection changes');
+}
+export function assertR4CReviewFiles(paths){assertF4ReviewFiles(paths);}
+
 export function assertF1ReviewScope(before, after) {
   assert(after.includes('const U3C1_SCOPED_UI_ENABLED = false;'), 'Restricted UI activation must remain OFF');
   assert.equal(normalizeF1Source(after), normalizeF1Source(before),
@@ -688,6 +764,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     assertR4BFileScope(base);
   } else if(base===F4_REVIEW_BASE){
     assertF4ReviewScope(before,after);
+    assertF4FileScope(base);
+  } else if(base===R4C_REVIEW_BASE){
+    const r4bBaseline=execFileSync('git',['show',F4_REVIEW_BASE+':index.html'],{encoding:'utf8',maxBuffer:4*1024*1024});
+    assertR4CReviewScope(before,after,r4bBaseline);
     assertF4FileScope(base);
   } else assertF1ReviewScope(before, after);
   const audioBefore = execFileSync('git', ['show', `${base}:js/kg-audio.js`], {encoding: 'utf8', maxBuffer: 1024 * 1024});
