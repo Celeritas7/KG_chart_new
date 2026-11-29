@@ -102,6 +102,8 @@ jobs:
             node tools/check-rv33-revocation-scope.mjs "$BASE"
           elif [ "$BASE" = "0d7a1dcbe78b141e4647878fcbd99ef5a705facf" ]; then
             node tools/check-rv34-pronunciation-scope.mjs "$BASE"
+          elif [ "$BASE" = "b943c81425e6807ac1dc13d0dc54e36eadc0a336" ]; then
+            node tools/check-rv35-receipt-revisions-scope.mjs "$BASE"
           else
             while IFS= read -r path; do
               case "$path" in
