@@ -45,17 +45,22 @@ jobs:
           grep -Fq 'const U3C1_SCOPED_UI_ENABLED = false;' index.html
           BASE=$(git merge-base origin/main HEAD)
           git diff --name-only "$BASE" HEAD | tee /tmp/u3c2b1-changes.txt
-          if grep -Eq '^(sql/|supabase/)' /tmp/u3c2b1-changes.txt; then
-            echo 'U3C2B1 must not migrate production or mutate the offline worker'
-            exit 1
-          fi
-          if grep -Fxq 'offline/sw.js' /tmp/u3c2b1-changes.txt; then
-            grep -Fq 'const U3D2B2_PRIVATE_OFFLINE_PLAYBACK_ENABLED = false;' offline/runtime.js
-            node --test tools/tests/u3d2b2-private-playback.test.mjs
-          fi
-          if grep -Fxq 'offline/runtime.js' /tmp/u3c2b1-changes.txt; then
-            grep -Fq 'const U3D1_OFFLINE_ACCESS_ENABLED = false;' offline/runtime.js
-            node --test tools/tests/u3d1-offline-policy.test.mjs
+          # F2E2f: validate the entire bounded change before admitting its new Edge route.
+          if [ "$BASE" = "c20024981402b90f215b223143a2fe16a08ab8f4" ]; then
+            node tools/check-f1-review-scope.mjs "$BASE" --require-f2e2f
+          else
+            if grep -Eq '^(sql/|supabase/)' /tmp/u3c2b1-changes.txt; then
+              echo 'U3C2B1 must not migrate production or mutate the offline worker'
+              exit 1
+            fi
+            if grep -Fxq 'offline/sw.js' /tmp/u3c2b1-changes.txt; then
+              grep -Fq 'const U3D2B2_PRIVATE_OFFLINE_PLAYBACK_ENABLED = false;' offline/runtime.js
+              node --test tools/tests/u3d2b2-private-playback.test.mjs
+            fi
+            if grep -Fxq 'offline/runtime.js' /tmp/u3c2b1-changes.txt; then
+              grep -Fq 'const U3D1_OFFLINE_ACCESS_ENABLED = false;' offline/runtime.js
+              node --test tools/tests/u3d1-offline-policy.test.mjs
+            fi
           fi
 
 # Existing dual-edition CI builds both PWAs and runs Chromium migrations.

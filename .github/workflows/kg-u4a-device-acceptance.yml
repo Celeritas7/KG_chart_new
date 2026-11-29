@@ -58,19 +58,24 @@ jobs:
           # F2E2d: the same guard checks only audio preference regions may change.
           node tools/check-f1-review-scope.mjs "$BASE"
           git diff --name-only "$BASE" HEAD | tee /tmp/u4a-review.txt
-          while IFS= read -r path; do
-            case "$path" in
-              offline/device-acceptance.js|offline/runtime.js|tools/build-offline.mjs|tools/tests/u4a-device-acceptance.test.mjs|docs/U4A-DEVICE-ACCEPTANCE-REVIEW.md|.github/workflows/kg-u4a-device-acceptance.yml|.github/workflows/kg-u3d1-offline-policy.yml|.github/workflows/kg-u3d2a-scoped-pack.yml|.github/workflows/kg-u3d2b1-private-media-stage.yml|.github/workflows/kg-u3d2b2-private-playback.yml|.github/workflows/kg-u3d3a-outbox-hold.yml|.github/workflows/kg-u3d3b-restricted-bundles.yml|.github/workflows/kg-u3d3c-restricted-sync.yml|tools/tests/u3d1-offline-policy.test.mjs|tools/tests/u3d2a-scoped-pack.test.mjs|tools/tests/u3d3a-outbox-hold.test.mjs|tools/tests/u3d3b-restricted-bundles.test.mjs|tools/tests/u3d3c-restricted-sync.test.mjs|index.html|js/kg-quiz-save.js|js/kg-audio.js|offline/tests/quiz-save-queue.test.mjs|offline/tests/typing-topic.test.mjs|package.json|.github/workflows/kg-dual-edition.yml|docs/U4B2B3D-QUIZ-SAVE-CORRECTION.md|tools/tests/u4b2b3d-quiz-save.test.mjs|tools/tests/u4b2b3d-quiz-ui-browser.mjs|tools/check-f1-review-scope.mjs|tools/tests/u4b2b3d-review-scope.test.mjs|tools/tests/u4b2-f2e2b-topic-completion.sql|tools/tests/u4b2-f2e2b-topic-completion.py|.github/workflows/kg-u4b2-backend.yml|docs/R1A-OFFLINE-AUTH-LIFECYCLE.md|tools/tests/c3b-browser.mjs|tools/tests/r1a-offline-auth-browser.mjs)
-                ;;
-              *)
-                echo "Unreviewed U4A file: $path"
-                exit 1
-                ;;
-            esac
-          done < /tmp/u4a-review.txt
-          if grep -Eq '^(sql/|supabase/|offline/sw.js|offline/pictures.js|offline/audio-manifest.js|js/kg-protected-image.mjs)' /tmp/u4a-review.txt; then
-            echo 'No backend, service worker, login, media or production UI changes'
-            exit 1
+          # F2E2f: validate the entire bounded change before admitting its new Edge route.
+          if [ "$BASE" = "c20024981402b90f215b223143a2fe16a08ab8f4" ]; then
+            node tools/check-f1-review-scope.mjs "$BASE" --require-f2e2f
+          else
+            while IFS= read -r path; do
+              case "$path" in
+                offline/device-acceptance.js|offline/runtime.js|tools/build-offline.mjs|tools/tests/u4a-device-acceptance.test.mjs|docs/U4A-DEVICE-ACCEPTANCE-REVIEW.md|.github/workflows/kg-u4a-device-acceptance.yml|.github/workflows/kg-u3d1-offline-policy.yml|.github/workflows/kg-u3d2a-scoped-pack.yml|.github/workflows/kg-u3d2b1-private-media-stage.yml|.github/workflows/kg-u3d2b2-private-playback.yml|.github/workflows/kg-u3d3a-outbox-hold.yml|.github/workflows/kg-u3d3b-restricted-bundles.yml|.github/workflows/kg-u3d3c-restricted-sync.yml|tools/tests/u3d1-offline-policy.test.mjs|tools/tests/u3d2a-scoped-pack.test.mjs|tools/tests/u3d3a-outbox-hold.test.mjs|tools/tests/u3d3b-restricted-bundles.test.mjs|tools/tests/u3d3c-restricted-sync.test.mjs|index.html|js/kg-quiz-save.js|js/kg-audio.js|offline/tests/quiz-save-queue.test.mjs|offline/tests/typing-topic.test.mjs|package.json|.github/workflows/kg-dual-edition.yml|docs/U4B2B3D-QUIZ-SAVE-CORRECTION.md|tools/tests/u4b2b3d-quiz-save.test.mjs|tools/tests/u4b2b3d-quiz-ui-browser.mjs|tools/check-f1-review-scope.mjs|tools/tests/u4b2b3d-review-scope.test.mjs|tools/tests/u4b2-f2e2b-topic-completion.sql|tools/tests/u4b2-f2e2b-topic-completion.py|.github/workflows/kg-u4b2-backend.yml|docs/R1A-OFFLINE-AUTH-LIFECYCLE.md|tools/tests/c3b-browser.mjs|tools/tests/r1a-offline-auth-browser.mjs)
+                  ;;
+                *)
+                  echo "Unreviewed U4A file: $path"
+                  exit 1
+                  ;;
+              esac
+            done < /tmp/u4a-review.txt
+            if grep -Eq '^(sql/|supabase/|offline/sw.js|offline/pictures.js|offline/audio-manifest.js|js/kg-protected-image.mjs)' /tmp/u4a-review.txt; then
+              echo 'No backend, service worker, login, media or production UI changes'
+              exit 1
+            fi
           fi
 
 # This is a synthetic CI workflow; it cannot assert iPad or Android hardware PASS.
