@@ -8484,6 +8484,10 @@
       const allowedViews = useMemo(() =>
         window.KGLearnerAccess.visibleViews(policy,sentenceAccess),
         [policy,sentenceAccess]);
+      // F4: navigation shares the rendered scope, but rechecks live authority
+      // at activation in case a refresh has already invalidated the old button.
+      const canNavigateView = view => (!U3C1_SCOPED_UI_ENABLED || access.isCurrent(policy)) &&
+        window.KGLearnerAccess.canView(policy, view, sentenceAccess.isCurrent() ? sentenceAccess : null);
       // Pending group verification is not a revocation of the saved Quiz view.
       const desiredView = sentencePending && activeView === 'quiz' ? activeView
         : window.KGLearnerAccess.chooseView(policy, activeView,sentenceAccess);
@@ -8615,7 +8619,7 @@
           {!screen && <>
           <Header currentLanguage={selectedLanguage} languages={allowedLanguages} allowedViews={allowedViews}
             onLanguageChange={lang => { if (window.KGLearnerAccess.canLanguage(policy, lang)) setCurrentLanguage(lang); }}
-            activeView={selectedView} onViewChange={view => { if (window.KGLearnerAccess.canView(policy, view)) setActiveView(view); }}
+            activeView={selectedView} onViewChange={view => { if (canNavigateView(view)) setActiveView(view); }}
             meaning={MEANING_LANGS[selectedLanguage] || null} meaningsInEnglish={meaningsInEnglish} onToggleMeanings={setMeaningsInEnglish} />
 
           <FlagRecoveryPanel user={user} languageCode={selectedLanguage} policy={policy} />
@@ -8645,7 +8649,7 @@
               <>
                 {selectedView === 'chart' && currentTopic?.locked && (
                   <LockedTopicPanel topic={currentTopic} prevTopic={prevPathTopic} prevStatus={prevPathTopic ? path.status[prevPathTopic.id] : null}
-                    fontClass={fontClassApp} onGoQuiz={window.KGLearnerAccess.canView(policy, 'quiz') ? () => setActiveView('quiz') : null} />
+                    fontClass={fontClassApp} onGoQuiz={canNavigateView('quiz') ? () => { if (canNavigateView('quiz')) setActiveView('quiz'); } : null} />
                 )}
                 {selectedView === 'chart' && !currentTopic?.locked && (
                   <ChartView topic={currentTopic} vocabulary={topicVocabulary} ratings={ratings} onRate={updateRating}
