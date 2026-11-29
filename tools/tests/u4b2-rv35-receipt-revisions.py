@@ -18,6 +18,7 @@ query, value, denied, start, ready, wait_blocked, finish, clean, who, rev = (
 ADMIN, PRIVATE, Q, ANSWERS = c["ADMIN"], c["PRIVATE"], c["Q"], c["ANS"]
 CAP = PRIVATE+"rv35_captures"
 PATH = PRIVATE+"f2e2b_path_evidence"
+SENTENCE = "999f3500-0000-4000-b000-000000000001"
 GRANTS = """ARRAY['my'],'[{"language_code":"my","topic_id":"food"},{"language_code":"my","topic_id":"colours"}]'::jsonb,ARRAY['chart','quiz.words','quiz.sentences','quiz.typing','quiz.speak','quiz.colours','quiz.say']"""
 DRAFTS = json.loads(subprocess.check_output(["node",str(root/"u4b2-f2d3a-recovery-drafts.mjs")],text=True))
 
@@ -57,6 +58,8 @@ def draft(n,i,kind):
     d["session"].update(id=d["id"],user_id=uid(n))
     for k,item in enumerate(d["answers"]):
         item.update(id=f"999f3500-0000-4000-a000-{event(n,i)*10+k:012d}",session_id=d["id"])
+        if item.get("sentence_id") is not None:
+            item["sentence_id"]=SENTENCE
     return d
 
 
@@ -67,6 +70,9 @@ def quiz_cases(n,offset=0):
         out.append((kind,d["id"],lambda r,d=d:c["RECOVERY"]["call"](d,r),d))
     for i,kind in enumerate(("typing_copy","typing_recall","speak_lines","speak_paragraph"),4):
         p=timed["payload"](event(n,offset+i),kind,owner=uid(n))
+        if kind.startswith("speak_"):
+            for answer in p[1]:
+                answer["sentence_id"]=SENTENCE
         out.append((kind,p[0]["id"],lambda r,p=p:timed["call"](p,r),p))
     p=colour["payload"](event(n,offset+8),owner=uid(n))
     out.append(("colour",p[0]["id"],lambda r,p=p:colour["call"](p,r),p))
@@ -132,6 +138,18 @@ def old_partial(n):
 
 
 def before():
+    # RV3-1 deliberately made the inherited "food" sentence group private.
+    # Add an independent fictional mapped group through the real source
+    # publication triggers, before any RV3-5 learner is enrolled. Never
+    # relax earlier rules, edit old sentences or bypass current admission.
+    query(f"""BEGIN;
+      INSERT INTO public.kg_chart_sentence_group_topic_map
+        (language_code,group_name,topic_id,review_status,reviewed_by,reviewed_at,evidence_sha256)
+      VALUES('my','rv35_sentence','food','verified',
+        'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',now(),repeat('a',64));
+      INSERT INTO public.kg_chart_sentences(id,language_code,group_name,native_text)
+      VALUES('{SENTENCE}','my','rv35_sentence','synthetic RV3-5 sentence');
+      COMMIT;""")
     # Positive original writes establish real old receipts and evidence.
     # One owner advances through lifecycle; a second remains at the same
     # revision to distinguish known prior evidence from unknown provenance.
