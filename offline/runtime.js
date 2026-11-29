@@ -51,6 +51,9 @@
   let devicePanelOpen=false,devicePlatform='',deviceChecks=Object.create(null);
   let deviceOfflineEvidence=null,deviceEvidenceWasOffline=false,deviceCheckMessage='';
   let accountEpoch=0;
+  // SDK event arrival and durable account writes have independent lifetimes.
+  let authGeneration=0, sdkOwner, observedSession=false, startupEnrollment=null;
+  let authWrites=Promise.resolve(), enrollmentTx=null;
   // U3D1: OFF by default. Restricted offline packs are NOT authorized
   // until U3D2/U3D3, even when a valid online grant exists.
   const U3D1_OFFLINE_ACCESS_ENABLED = false;
@@ -1568,8 +1571,8 @@
 
   function localRPC(name,args={}) {
     if(!currentEnrollment()) return null;
-    if(name==='kg_chart_is_allowed') return {data:true,error:null};
-    if(name==='kg_chart_is_admin') return {data:!!enrollment.admin,error:null};
+    if(!navigator.onLine && name==='kg_chart_is_allowed') return {data:true,error:null};
+    if(!navigator.onLine && name==='kg_chart_is_admin') return {data:!!enrollment.admin,error:null};
     if(U3D1_OFFLINE_ACCESS_ENABLED && name==='kg_chart_u3_my_access_snapshot' && !navigator.onLine){
       const checked=effectiveAccess();
       return checked.state==='legacy'
@@ -1647,6 +1650,44 @@
     return null;
   }
 
+  const callbackPending=()=>new URL(location.href).searchParams.has('code') ||
+    String(location.hash||'').includes('access_token');
+  const mayRestoreOffline=()=>!navigator.onLine && !callbackPending() && currentEnrollment();
+  const obsoleteAuth=()=>problem('Account changed during authentication. Saved work is retained.','KG_AUTH_CHANGED');
+
+  function invalidateAuth() {
+    ++authGeneration;
+    // Abort an enrollment that has not durably committed. If it has just
+    // committed, its queued writer checks the generation and revokes it
+    // before any subsequent enrollment can write.
+    if(enrollmentTx)try{enrollmentTx.abort();}catch(_){}
+  }
+
+  function queueAuthWrite(task) {
+    const operation=authWrites.then(task);
+    authWrites=operation.catch(()=>{});
+    return operation;
+  }
+
+  function persistLock(previous) {
+    if(!previous)return Promise.resolve();
+    return transact(['kv'],tx=>{
+      const kv=tx.objectStore('kv'),id=previous.id;
+      kv.put({...previous,unlocked:false},'enroll:'+id);
+      const active=kv.get('active-owner');
+      active.onsuccess=()=>{if(active.result===id)kv.put(null,'active-owner');};
+    });
+  }
+
+  function observeSession(id, isEvent=false) {
+    if(isEvent || sdkOwner!==id)invalidateAuth();
+    sdkOwner=id;
+    observedSession=true;
+    const previous=enrollment||startupEnrollment;
+    if(previous && previous.id!==id)
+      lockAccount().catch(error=>{syncError='Account lock could not be saved: '+humanError(error);notify();});
+  }
+
   function wrapClient(client) {
     if(live) return window.KGOffline.client;
     mediaRoot=publicMediaRoot(client);
@@ -1654,28 +1695,60 @@
     const proxyAuth=new Proxy(client.auth,{
       get(target,key){
         if(key==='getSession') return async()=>{
-          const callback=new URL(location.href).searchParams.has('code')||location.hash.includes('access_token');
-          if(!callback && currentEnrollment()) return {data:{session:{user:{id:owner,email:enrollment.email}}},error:null};
-          return client.auth.getSession();
+          if(mayRestoreOffline()) return {data:{session:{user:{id:owner,email:enrollment.email}}},error:null};
+          const generation=authGeneration;
+          let result;
+          try{result=await client.auth.getSession();}
+          catch(error){
+            if(generation===authGeneration && navigator.onLine)observeSession(null);
+            return {data:{session:null},error};
+          }
+          if(generation!==authGeneration)return {data:{session:null},error:obsoleteAuth()};
+          if(!result?.error)observeSession(result?.data?.session?.user?.id||null);
+          else if(navigator.onLine)observeSession(null);
+          // A saved enrollment is never an online SDK session.
+          return result;
         };
         if(key==='signOut') return async (...args)=>{
+          const expected=sdkOwner===undefined?(enrollment||startupEnrollment)?.id||null:sdkOwner;
+          invalidateAuth();
+          observedSession=true; // A late initial event cannot resurrect the old account.
+          const generation=authGeneration;
           await lockAccount();
+          if(generation!==authGeneration)return {error:obsoleteAuth()};
+          // The SDK may have changed sessions before its event is delivered.
+          // Do not invoke signOut for a newer identity after the local write.
+          const result=await client.auth.getSession();
+          if(generation!==authGeneration)return {error:obsoleteAuth()};
+          const actual=result?.data?.session?.user?.id||null;
+          if(result?.error && navigator.onLine)return {error:result.error};
+          if(actual && actual!==expected)return {error:obsoleteAuth()};
           return client.auth.signOut(...args);
         };
-        if(key==='onAuthStateChange') return callback => client.auth.onAuthStateChange((event,session)=>{
-          // During a disconnected cold start the SDK may emit INITIAL_SESSION(null)
-          // or SIGNED_OUT(null) after getSession restored a verified local enrollment.
-          // That missing remote session must not replace the saved learner with the
-          // Welcome Back screen. Explicit sign-out calls lockAccount() first, so
-          // it still passes through; a different signed-in user is handled below.
-          if(!navigator.onLine && currentEnrollment() && !session?.user?.id) return;
-          // A different Google/email account must NEVER see the previous owner's local view.
-          if(session?.user?.id && currentEnrollment() && session.user.id!==owner) {
-            lockAccount().then(()=>callback(event,session));
-            return;
-          }
-          callback(event,session);
-        });
+        if(key==='onAuthStateChange') return callback => {
+          let subscribed=true;
+          observedSession=false;
+          const result=client.auth.onAuthStateChange((event,session)=>{
+            if(!subscribed)return;
+            // An initial-session callback is only an initial observation.
+            if(event==='INITIAL_SESSION' && observedSession)return;
+            // Only a genuinely disconnected, previously enrolled learner may
+            // ignore the SDK's missing-session notifications.
+            if(!session?.user?.id && mayRestoreOffline())return;
+            observeSession(session?.user?.id||null,true);
+            // Deliver in SDK arrival order, never after a storage await.
+            callback(event,session);
+          });
+          const subscription=result.data.subscription;
+          return {...result,data:{...result.data,subscription:{
+            ...subscription,unsubscribe(){
+              if(!subscribed)return;
+              subscribed=false;
+              invalidateAuth();
+              subscription.unsubscribe();
+            },
+          }}};
+        };
         return typeof target[key]==='function' ? target[key].bind(target) : target[key];
       }
     });
@@ -1693,9 +1766,11 @@
   }
 
   async function afterVerified(user, isCurrent = () => true) {
-    // The generated AuthProvider owns the approval generation. Do not
-    // activate an offline enrollment after a newer login or sign-out.
-    const check = () => { if (!isCurrent()) throw Error('Account changed during verification. Saved work is retained.'); };
+    const generation=authGeneration;
+    const check=()=>{
+      if(generation!==authGeneration || !isCurrent())
+        throw Error('Account changed during verification. Saved work is retained.');
+    };
     check();
     if(currentEnrollment() && owner===user.id) return;
     if(!navigator.onLine || !live) throw Error('Initial offline setup requires an online verified sign-in.');
@@ -1707,57 +1782,101 @@
     if(allowed.error || allowed.data!==true) throw Error('This account is not approved for KG Chart.');
     const adm=await live.rpc('kg_chart_is_admin');
     check();
-    accountEpoch++;
-    devicePlatform='';deviceChecks=Object.create(null);
-    deviceOfflineEvidence=null;deviceEvidenceWasOffline=false;deviceCheckMessage='';
-    enrollment={id:user.id,email:user.email.toLowerCase(),admin:adm.data===true,unlocked:true,verifiedAt:now()};
-    owner=user.id;
-    await transact(['kv'],tx=>{
-      tx.objectStore('kv').put(enrollment,'enroll:'+owner);
-      tx.objectStore('kv').put(owner,'active-owner');
+    const id=user.id, record={id,email:user.email.toLowerCase(),admin:adm.data===true,unlocked:true,verifiedAt:now()};
+    // Direct runtime callers also must never leave another owner published.
+    if((enrollment||startupEnrollment)?.id && (enrollment||startupEnrollment).id!==id) {
+      await lockAccount();check();
+    }
+    await queueAuthWrite(async()=>{
+      check();
+      // Load the candidate owner's state without publishing any of it.
+      const saved=await readPackState(id);
+      const savedOptions=(await get('options:'+id))||{};
+      const savedLanguages=(await get('languages:'+id))||[];
+      const savedPending=(await request(db.transaction('outbox').objectStore('outbox').getAll()))
+        .filter(event=>event.ownerId===id).length;
+      check();
+      // Recheck the actual SDK session after the earlier network/storage waits.
+      // The actual generated app always has getSession; direct storage fixtures
+      // may exercise only getUser.
+      if(typeof live.auth.getSession==='function'){
+        const session=await live.auth.getSession();
+        check();
+        if(session?.error || session?.data?.session?.user?.id!==id)
+          throw Error('Could not confirm this signed-in account online.');
+      }
+      check();
+      try{
+        await transact(['kv'],tx=>{
+          enrollmentTx=tx;
+          const kv=tx.objectStore('kv');
+          kv.put(record,'enroll:'+id);
+          kv.put(id,'active-owner');
+        });
+      }finally{enrollmentTx=null;}
+      try{check();}
+      catch(error){
+        // A commit can win the race with abort; retire only this obsolete
+        // record before allowing a newer queued enrollment to proceed.
+        await persistLock(record);
+        throw error;
+      }
+      // Nothing is unlocked in memory until the transaction completes and
+      // both the SDK and generated AuthProvider generations still match.
+      accountEpoch++;
+      devicePlatform='';deviceChecks=Object.create(null);
+      deviceOfflineEvidence=null;deviceEvidenceWasOffline=false;deviceCheckMessage='';
+      startupEnrollment=null;
+      enrollment=record;owner=id;
+      packs=saved.packs;activeCaches=saved.caches;lastSync=saved.synced;
+      options={autoUpdate:true,wifiOnly:true,...savedOptions};
+      knownLanguages=savedLanguages;pendingCount=savedPending;
+      tellWorker();notify();
     });
-    await loadPacks();
     check();
     if(U3D1_OFFLINE_ACCESS_ENABLED){
-      await restoreOfflineAccess();
+      await restoreOfflineAccess();check();
       // Failure blocks local study; it never uninstalls a pack or signs out.
-      await refreshVerifiedAccess().catch(()=>{});
+      await refreshVerifiedAccess().catch(()=>{});check();
     }
-    tellWorker();
-    await updatePending();
     listLanguages().catch(()=>{});
-    notify();
   }
 
-  async function lockAccount() {
-    // Sign-out never deletes outbox or existing content. It just revokes local presentation.
+  function lockAccount() {
+    // Revoke presentation synchronously, before any async storage operation.
+    // Persist only the captured owner; never clear a newer active pointer.
     accountEpoch++;readinessReport=null;heldOutboxReview=null;
     devicePlatform='';deviceChecks=Object.create(null);
     deviceOfflineEvidence=null;deviceEvidenceWasOffline=false;deviceCheckMessage='';
     cachedAccessRecord=null;accessView={state:'blocked',reason:'signed_out',revision:null};
-    const prev=owner;
+    const previous=enrollment||startupEnrollment;
+    owner=null;enrollment=null;startupEnrollment=null;packs=new Map();activeCaches=[];pendingCount=0;lastSync=null;
+    options={autoUpdate:true,wifiOnly:true};knownLanguages=[];
     if(typeof Event==='function') window.dispatchEvent?.(new Event('kg-account-locked'));
-    if(enrollment){enrollment={...enrollment,unlocked:false};await put('enroll:'+owner,enrollment);}
-    owner=null;packs=new Map();activeCaches=[];pendingCount=0;lastSync=null;
-    await put('active-owner',null);
     navigator.serviceWorker?.controller?.postMessage({type:'KG_OFFLINE_LOCK'});
-    channel?.postMessage({type:'lock',owner:prev});
     notify();
+    return queueAuthWrite(async()=>{
+      await persistLock(previous);
+      if(previous)channel?.postMessage({type:'lock',owner:previous.id});
+    });
   }
 
-  async function loadPacks() {
-    packs=new Map();activeCaches=[];
-    if(!currentEnrollment()) return;
-    const id=owner, epoch=accountEpoch, loaded=new Map();
+  async function readPackState(id) {
+    const loaded=new Map();
     for(const lang of ['my','zh','si','te','ta','ko','th','ms','mr','kn','ja','fil']) {
       const key=await get('active:'+id+':'+lang);
       const pack=key && await get('pack:'+key);
       if(pack && pack.ownerId===id && pack.schemaVersion<=SCHEMA_VERSION) loaded.set(lang,pack);
     }
-    const caches=(await get('active-caches:'+id))||[];
-    const synced=(await get('last-sync:'+id))||null;
+    return {packs:loaded,caches:(await get('active-caches:'+id))||[],synced:(await get('last-sync:'+id))||null};
+  }
+
+  async function loadPacks() {
+    packs=new Map();activeCaches=[];
+    if(!currentEnrollment()) return;
+    const id=owner, epoch=accountEpoch, saved=await readPackState(id);
     if(owner!==id || accountEpoch!==epoch || !currentEnrollment()) return;
-    packs=loaded;activeCaches=caches;lastSync=synced;
+    packs=saved.packs;activeCaches=saved.caches;lastSync=saved.synced;
   }
 
   async function readMedia(url) {
@@ -1989,11 +2108,12 @@
 
   async function listLanguages() {
     if(!live || !currentEnrollment() || !navigator.onLine || !legacyAccessReady()) return;
+    const id=owner,guard=accountGuard();
     const {data,error}=await live.from(TABLES.languages).select('*').eq('is_active',true).order('sort_order');
-    if(error) throw Error(error.message);
-    knownLanguages=data||[];
-    await put('languages:'+owner,knownLanguages);
-    notify();
+    guard();if(error) throw Error(error.message);
+    const languages=data||[];
+    await put('languages:'+id,languages);guard();
+    knownLanguages=languages;notify();
   }
 
   function openSettings() {
@@ -2183,7 +2303,13 @@
     const previous=await get('active-owner');
     if(previous){
       const record=await get('enroll:'+previous);
-      if(record?.id===previous && record.unlocked===true) {owner=previous;enrollment=record;}
+      if(record?.id===previous && record.unlocked===true) {
+        // A connected cold start must first verify the actual SDK identity.
+        // Keep the saved enrollment private until approval; disconnected
+        // cold starts retain their previously verified local access.
+        if(!navigator.onLine && !callbackPending()){owner=previous;enrollment=record;}
+        else startupEnrollment=record;
+      }
     }
     if(currentEnrollment()) {
       await loadPacks();

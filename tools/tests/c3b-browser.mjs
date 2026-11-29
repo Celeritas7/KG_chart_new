@@ -282,6 +282,9 @@ async function updateWorker(page,expected){
 
 try{
  browser=await chromium.launchPersistentContext(profile,{headless:true,serviceWorkers:'allow'});
+ // This migration fixture intentionally has no SDK identity or external network.
+ // Explicitly exercise disconnected enrollment rather than an online null session.
+ await browser.addInitScript(()=>Object.defineProperty(navigator,'onLine',{configurable:true,get:()=>false}));
  let page=await browser.newPage();
  await page.route('**/*',route=>route.request().url().startsWith(origin+'/')?route.continue():route.abort());
  await page.goto(origin+'/__c3b__/');
@@ -434,3 +437,6 @@ try{
  await new Promise(resolve=>server.close(resolve));
  await rm(profile,{recursive:true,force:true});
 }
+
+// R1A uses the actual generated shells with isolated SDK/IndexedDB controls.
+await import('./r1a-offline-auth-browser.mjs');
