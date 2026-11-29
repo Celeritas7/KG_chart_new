@@ -172,6 +172,8 @@ jobs:
           timeout 240s python3 tools/tests/u4b2-f2e2g-admin-controls.py
       - name: Seed fictional pre-F3A history for F3C reconciliation
         run: docker exec -i kg-u4b2-test-db psql -X -v ON_ERROR_STOP=1 -U postgres -d kg_u4b2_fixture < tools/tests/u4b2-f3c-historical-seed.sql
+      - name: Seed fictional pre-F3A ambiguous historical identities for RV3-1
+        run: docker exec -i kg-u4b2-test-db psql -X -v ON_ERROR_STOP=1 -U postgres -d kg_u4b2_fixture < tools/tests/u4b2-rv31-historical-seed.sql
       - name: Verify F3A atomic restricted enrollment and identity races
         run: |
           set -euo pipefail
@@ -187,6 +189,12 @@ jobs:
           set -euo pipefail
           docker exec -i kg-u4b2-test-db psql -X -v ON_ERROR_STOP=1 -U postgres -d kg_u4b2_fixture < tools/tests/u4b2-f3c-reconciliation.sql
           timeout 240s python3 tools/tests/u4b2-f3c-reconciliation.py
+      - name: Reproduce and correct RV3-1 historical identity and admission gaps
+        run: |
+          set -euo pipefail
+          timeout 240s python3 tools/tests/u4b2-rv31-admission.py before
+          docker exec -i kg-u4b2-test-db psql -X -v ON_ERROR_STOP=1 -U postgres -d kg_u4b2_fixture < tools/tests/u4b2-rv31-admission.sql
+          timeout 240s python3 tools/tests/u4b2-rv31-admission.py after
       - name: Destroy synthetic database
         if: always()
         run: docker rm -f kg-u4b2-test-db || true
