@@ -1892,6 +1892,209 @@ test('R3 archive proof is owner-bound even for the same fictional event ID',asyn
   assert.deepEqual(copy(f.store.list(OTHER)),[other]);
 });
 
+// R3A: independent storage views interleave at actual synchronous read/write
+// boundaries. The losing writer never gains authority to delete a record.
+const r3aCompletionPrefix=PreferenceAPI.completionPrefix||'kg-chart-preference-archive-complete-v1:';
+const r3aKeys=e=>({pending:PreferenceAPI.storagePrefix+e.ownerId+':'+e.eventId,
+  archive:PreferenceAPI.archivePrefix+e.ownerId+':'+e.eventId,
+  complete:r3aCompletionPrefix+e.ownerId+':'+e.eventId});
+const r3aRaw=storage=>({
+  get length(){return storage.entries.size;},key:storage.key,
+  getItem:storage.getItem,setItem:storage.setItem,removeItem:storage.removeItem,
+});
+function r3aInterleavedStore(f,event,stage,complete=true){
+  const keys=r3aKeys(event),raw=r3aRaw(f.storage);
+  const independent=PreferenceAPI.createStore({storage:raw,now:()=>AT});
+  if(!['archive-read','existing-read'].includes(stage))raw.removeItem(keys.pending);
+  let armed=true,observed=null,writerRemovals=0;
+  const interleave=()=>{
+    armed=false;
+    if(raw.getItem(keys.pending)===null)independent.put(event);
+    if(complete){
+      independent.archive(event,f.state);
+      observed={status:independent.archiveStatus(event),pending:raw.getItem(keys.pending),
+        archive:raw.getItem(keys.archive),receipt:raw.getItem(keys.complete)};
+    }else{
+      f.storage.failRemove=true;
+      try{assert.throws(()=>independent.archive(event,f.state));}
+      finally{f.storage.failRemove=false;}
+      observed={status:independent.archiveStatus(event),pending:raw.getItem(keys.pending),
+        archive:raw.getItem(keys.archive),receipt:raw.getItem(keys.complete)};
+    }
+  };
+  const storage={...raw,get length(){return raw.length;},
+    getItem(key){
+      const value=raw.getItem(key);
+      if(armed&&((stage==='archive-read'&&key===keys.archive)||
+        (['pending-read','existing-read'].includes(stage)&&key===keys.pending)))interleave();
+      return value;
+    },
+    setItem(key,value){
+      if(armed&&stage==='before-write'&&key===keys.pending)interleave();
+      raw.setItem(key,value);
+      if(armed&&stage==='after-write'&&key===keys.pending)interleave();
+    },
+    removeItem(key){writerRemovals++;raw.removeItem(key);},
+  };
+  return {store:PreferenceAPI.createStore({storage}),raw,keys,
+    get observed(){return observed;},get writerRemovals(){return writerRemovals;}};
+}
+for(const stage of ['archive-read','pending-read','before-write','after-write','existing-read'])
+test('R3A completed archive stays terminal across stale '+stage,async()=>{
+  const f=preferenceFixture(),event=await f.make({audio_voice:'m'});
+  f.state={...f.state,version:1,audio_muted:true};
+  const expectedState=f.state,race=r3aInterleavedStore(f,event,stage);
+  try{race.store.put(event);}catch(error){assert.ok(['KG_PREF_ARCHIVED','KG_PREF_STORAGE'].includes(error.code));}
+  assert.ok(race.observed,'The independent archive must run at the intended storage boundary');
+  assert.equal(race.observed.status,'archived');assert.equal(race.observed.pending,null);
+  assert.equal(race.store.archiveStatus(event),'archived','A completed archive cannot regress to incomplete after a stale put');
+  assert.equal(race.raw.getItem(race.keys.archive),race.observed.archive);
+  assert.equal(race.raw.getItem(race.keys.complete),race.observed.archive,'Completion evidence must bind the exact preserved archive bytes');
+  const pending=race.raw.getItem(race.keys.pending);
+  if(['pending-read','before-write'].includes(stage))
+    assert.equal(pending,JSON.stringify(event),'The losing writer retains its exact duplicate; it does not perform a destructive cleanup');
+  else assert.equal(pending,null);
+  assert.equal(race.writerRemovals,0,'Only the explicit archiving view may remove pending bytes');
+  const fresh=PreferenceAPI.createStore({storage:race.raw});
+  assert.equal(fresh.archiveStatus(event),'archived','A fresh view must not depend on the losing page remembering completion');
+  const result=await PreferenceAPI.save({...f.options,store:fresh},event);
+  assert.equal(result.status,'archived');assert.equal(result.current,undefined);
+  assert.equal(preferenceWrites(f).length,0);assert.deepEqual(f.state,expectedState);
+  assert.throws(()=>fresh.put(event),error=>error.code==='KG_PREF_ARCHIVED');
+  assert.equal(race.raw.getItem(race.keys.archive),race.observed.archive);
+  assert.equal(race.raw.getItem(race.keys.pending),pending);
+});
+
+for(const stage of ['pending-read','before-write'])
+test('R3A stale '+stage+' never turns failed archive cleanup into completed proof',async()=>{
+  const f=preferenceFixture(),event=await f.make({audio_voice:'m'});
+  f.state={...f.state,version:1,audio_muted:true};
+  const race=r3aInterleavedStore(f,event,stage,false);
+  assert.throws(()=>race.store.put(event),error=>error.code==='KG_PREF_ARCHIVE_INCOMPLETE');
+  assert.equal(race.observed.status,'incomplete');
+  assert.equal(race.store.archiveStatus(event),'incomplete');
+  assert.equal(race.raw.getItem(race.keys.pending),JSON.stringify(event));
+  assert.equal(race.raw.getItem(race.keys.complete),null,'No receipt may claim that failed pending removal completed');
+  const result=await PreferenceAPI.save({...f.options,store:race.store},event);
+  assert.equal(result.status,'blocked');assert.equal(preferenceWrites(f).length,0);
+  assert.deepEqual(copy(f.store.list(OWNER)),[copy(event)]);
+  f.store.archive(event,f.state);
+  assert.equal(f.store.archiveStatus(event),'archived');
+  assert.equal(race.raw.getItem(race.keys.pending),null);
+  assert.equal(race.raw.getItem(race.keys.archive),race.observed.archive);
+  assert.equal(race.raw.getItem(race.keys.complete),race.observed.archive);
+});
+
+for(const failure of ['missing-archive','malformed-archive','mismatched-archive','unreadable-archive',
+  'missing-receipt','malformed-receipt','mismatched-receipt','unreadable-receipt'])
+test('R3A late '+failure+' never deletes or replays the unverified pending original',async()=>{
+  const f=preferenceFixture(),event=await f.make({audio_voice:'m'});
+  f.state={...f.state,version:1,audio_muted:true};
+  const expectedState=f.state,keys=r3aKeys(event),raw=r3aRaw(f.storage);
+  raw.removeItem(keys.pending);
+  const archive=JSON.stringify({event:copy(event),observed:f.state,archivedAt:AT});
+  let late=false,removals=0;
+  const storage={...raw,get length(){return raw.length;},
+    getItem(key){
+      if(late&&((failure==='unreadable-archive'&&key===keys.archive)||
+        (failure==='unreadable-receipt'&&key===keys.complete)))throw Error('Synthetic late proof read failure');
+      return raw.getItem(key);
+    },
+    setItem(key,value){
+      raw.setItem(key,value);
+      if(!late&&key===keys.pending){
+        late=true;
+        if(failure!=='missing-archive')raw.setItem(keys.archive,
+          failure==='malformed-archive'?'{':failure==='mismatched-archive'?
+            JSON.stringify({event:{...copy(event),patch:{audio_muted:true}},observed:f.state,archivedAt:AT}):archive);
+        if(failure!=='missing-receipt')raw.setItem(keys.complete,
+          failure==='malformed-receipt'?'{':failure==='mismatched-receipt'?
+            JSON.stringify({event:copy(event),observed:{...f.state,version:2},archivedAt:AT}):archive);
+      }
+    },
+    removeItem(key){removals++;raw.removeItem(key);},
+  };
+  const store=PreferenceAPI.createStore({storage});
+  assert.throws(()=>store.put(event),'The stale put must recheck proof after writing its pending event');
+  const result=await PreferenceAPI.save({...f.options,store},event);
+  assert.ok(['storage-error','blocked'].includes(result.status));
+  assert.equal(preferenceWrites(f).length,0);assert.equal(removals,0);
+  assert.equal(raw.getItem(keys.pending),JSON.stringify(event));
+  assert.deepEqual(f.state,expectedState);
+});
+
+for(const failure of ['write','readback'])
+test('R3A completion receipt '+failure+' failure after removal remains discoverable for explicit completion',async()=>{
+  const f=preferenceFixture(),event=await f.make({audio_voice:'m'});
+  f.state={...f.state,version:1,audio_muted:true};
+  const keys=r3aKeys(event),raw=r3aRaw(f.storage);
+  let removed=false,receiptWritten=false;
+  f.storage.removeItem=key=>{raw.removeItem(key);if(key===keys.pending)removed=true;};
+  f.storage.setItem=(key,value)=>{
+    if(key===keys.complete&&failure==='write')throw Error('Synthetic completion receipt write failure');
+    raw.setItem(key,value);
+    if(key===keys.complete)receiptWritten=true;
+  };
+  f.storage.getItem=key=>{
+    if(removed&&receiptWritten&&key===keys.complete&&failure==='readback')throw Error('Synthetic completion receipt read failure');
+    return raw.getItem(key);
+  };
+  assert.throws(()=>f.store.archive(event,f.state));
+  assert.equal(removed,true,'Fail specifically after pending cleanup, not during archive preflight');
+  assert.equal(raw.getItem(keys.pending),null);
+  const archive=raw.getItem(keys.archive);assert.ok(archive);
+  assert.equal(receiptWritten,failure==='readback','The readback fault must occur after writing the receipt');
+  assert.equal(raw.getItem(keys.complete),failure==='readback'?archive:null,
+    'Readback failure retains exact written receipt bytes; write failure retains no receipt');
+  assert.deepEqual(copy(f.store.list(OWNER)),[copy(event)],'Archive-only originals remain discoverable when completion proof cannot be verified');
+  const result=await f.save(event);
+  assert.ok(['storage-error','blocked'].includes(result.status));assert.equal(preferenceWrites(f).length,0);
+  f.storage.getItem=raw.getItem;f.storage.setItem=raw.setItem;f.storage.removeItem=raw.removeItem;
+  f.state={...f.state,version:2,audio_muted:false};
+  f.store.archive(event,f.state);
+  assert.equal(f.store.archiveStatus(event),'archived');assert.deepEqual(copy(f.store.list(OWNER)),[]);
+  assert.equal(raw.getItem(keys.archive),archive,'Finishing receipt persistence cannot rewrite original archive evidence');
+  assert.equal(raw.getItem(keys.complete),archive);assert.equal(raw.getItem(keys.pending),null);
+});
+
+test('R3A terminal duplicate cannot remove another owner same-ID record or block a separate newer event',async()=>{
+  const f=preferenceFixture(),event=await f.make({audio_voice:'m'});
+  const other={...copy(event),ownerId:OTHER};f.store.put(other);
+  f.state={...f.state,version:1,audio_muted:true};
+  const newer=f.store.make(f.target,f.state,{audio_muted:false});f.store.put(newer);
+  const otherKeys=r3aKeys(other),newerKeys=r3aKeys(newer);
+  const otherBytes=f.storage.getItem(otherKeys.pending),newerBytes=f.storage.getItem(newerKeys.pending);
+  const race=r3aInterleavedStore(f,event,'before-write');
+  try{race.store.put(event);}catch(error){assert.equal(error.code,'KG_PREF_ARCHIVED');}
+  assert.equal(race.store.archiveStatus(event),'archived');
+  assert.equal(race.store.archiveStatus(other),'none');assert.equal(race.store.archiveStatus(newer),'none');
+  assert.equal(f.storage.getItem(otherKeys.pending),otherBytes);assert.equal(f.storage.getItem(newerKeys.pending),newerBytes);
+  assert.equal(f.storage.getItem(otherKeys.archive),null);assert.equal(f.storage.getItem(otherKeys.complete),null);
+  assert.equal((await f.save(event)).status,'archived');assert.equal(preferenceWrites(f).length,0);
+  const result=await f.save(newer);
+  assert.equal(result.status,'saved');assert.equal(preferenceWrites(f).length,1);
+  assert.equal(preferenceWrites(f)[0].args.p_event_id,newer.eventId);
+  assert.equal(preferenceWrites(f)[0].args.p_expected_version,1);
+  assert.equal(f.state.version,2);assert.equal(f.state.audio_voice,'f');assert.equal(f.state.audio_muted,false);
+  assert.equal(f.storage.getItem(otherKeys.pending),otherBytes);
+  assert.equal(f.storage.getItem(race.keys.pending),JSON.stringify(event));
+  assert.equal(f.storage.getItem(race.keys.archive),race.observed.archive);
+  assert.equal(f.storage.getItem(race.keys.complete),race.observed.archive);
+});
+
+test('R3A valid legacy archive without pending bytes gains exact completion proof without rewriting history',async()=>{
+  const f=preferenceFixture(),event=await f.make({audio_voice:'m'});
+  f.state={...f.state,version:1,audio_muted:true};
+  const keys=r3aKeys(event),archive=JSON.stringify({event:copy(event),observed:f.state,archivedAt:AT});
+  f.storage.setItem(keys.archive,archive);f.storage.removeItem(keys.pending);
+  assert.equal(f.storage.getItem(keys.complete),null);
+  assert.equal(f.store.archiveStatus(event),'archived');
+  assert.equal(f.storage.getItem(keys.complete),archive);
+  assert.equal(f.storage.getItem(keys.archive),archive);assert.equal(f.storage.getItem(keys.pending),null);
+  assert.deepEqual(copy(f.store.list(OWNER)),[]);
+  assert.equal((await f.save(event)).status,'archived');assert.equal(preferenceWrites(f).length,0);
+});
+
 // F2E2e: invented reports, atomic batch receipts and independent moderator
 // state. Native PostgreSQL CI remains authoritative for the candidate SQL contract.
 const FlagAPI=context.window.KGFlagSave,FLAG_RPC='kg_chart_f2_submit_flags';

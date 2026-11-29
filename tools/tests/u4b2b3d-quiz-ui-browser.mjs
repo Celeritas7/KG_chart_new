@@ -680,6 +680,9 @@ function installFakeClient() {
 }
 
 const harness = `
+    // Expose only the real store for deterministic R3A storage interleavings.
+    // The actual preference hook and its archive/terminal state stay private.
+    window.__kgF1.preferenceStore = preferenceSaveStore;
     const fixtureUser = window.__kgF1.user;
     const fixtureWords = window.__kgF1.words;
     const fixtureRules = { ...resolveRules(null), loaded: true };
@@ -814,7 +817,8 @@ const assets = new Map([
   ['/app.css', canonicalStyles],
 ]);
 for (const filename of ['kg-shared.js', 'kg-learner-access.js', 'kg-sentence-access.js', 'kg-quiz-save.js']) {
-  assets.set('/' + filename, await readFile('js/' + filename));
+  assets.set('/' + filename, await readFile(filename==='kg-quiz-save.js'&&process.env.KG_UI_HELPER_SOURCE
+    ?process.env.KG_UI_HELPER_SOURCE:'js/' + filename));
 }
 assets.set('/kg-audio.js',await readFile('js/kg-audio.js'));
 const html = (actualAudio,authRoute) => '<!doctype html><html><head><meta charset="UTF-8"><title>Isolated F1 UI fixture</title>' +
@@ -2653,6 +2657,155 @@ try {
     await preferenceRegion(page).getByRole('button',{name:'Refresh preferences',exact:true}).click();
     await preferencesReady(page,'m',false);
     assert.equal(await audioVoice(page).isDisabled(),false);
+  },true);
+
+  // R3A uses independent adapters over the same storage, with a deterministic
+  // operation schedule. This is not a naturally timed physical two-tab test.
+  const r3aSettle=page=>page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+  const r3aDownload=async page=>{
+    const ready=page.waitForEvent('download');
+    await preferenceRegion(page).getByRole('button',{name:'Download preference change',exact:true}).click();
+    const download=await ready;
+    return JSON.parse(await readFile(await download.path(),'utf8')).event;
+  };
+  const r3aBytes=(page,event)=>page.evaluate(event=>{
+    const id=event.ownerId+':'+event.eventId;
+    return {pending:localStorage.getItem(window.KGPreferenceSave.storagePrefix+id),
+      archive:localStorage.getItem(window.KGPreferenceSave.archivePrefix+id),
+      complete:localStorage.getItem('kg-chart-preference-archive-complete-v1:'+id)};
+  },event);
+  for(const stage of ['archive-read','pending-read','pending-write'])await scenario('R3A real preference retry stays terminal across '+stage+', storage notification and reload','preferences-audio',async page=>{
+    await preferencesReady(page);
+    if(stage==='pending-write')await page.evaluate(()=>{
+      const set=Storage.prototype.setItem;
+      Storage.prototype.setItem=function(key,value){
+        if(String(key).startsWith(window.KGPreferenceSave.storagePrefix)){
+          Storage.prototype.setItem=set;throw Error('Synthetic original persistence failure');
+        }
+        return set.call(this,key,value);
+      };
+    });
+    else await page.evaluate(()=>window.__kgF1.externalPreferences({audio_muted:true}));
+    await audioVoice(page).click();
+    if(stage==='pending-write')await preferenceRegion(page).getByText('Synthetic original persistence failure',{exact:true}).first().waitFor();
+    else await preferenceRegion(page).getByText(/original preference version or event conflicts/i).first().waitFor();
+    const event=stage==='pending-write'?await r3aDownload(page):(await pendingPreferences(page))[0];
+    assert.equal(event.expectedVersion,0);assert.deepEqual(event.patch,{audio_voice:'m'});
+    if(stage==='pending-write')await page.evaluate(()=>window.__kgF1.externalPreferences({audio_muted:true}));
+    await preferenceRegion(page).getByRole('button',{name:'Refresh preferences',exact:true}).click();
+    await preferencesReady(page,'f',true);
+    const writesBefore=preferenceCalls(await snapshot(page),preferencePatchRpc);
+    assert.equal(writesBefore.length,stage==='pending-write'?0:1);
+    await page.evaluate(({stage,event})=>{
+      const api=window.KGPreferenceSave,store=window.__kgF1.preferenceStore,put=store.put;
+      const id=event.ownerId+':'+event.eventId,pendingKey=api.storagePrefix+id,archiveKey=api.archivePrefix+id;
+      const completeKey='kg-chart-preference-archive-complete-v1:'+id;
+      window.__r3aInterleaving={fired:false,returned:false};
+      // Install the boundary hook only when the real retry reaches put(),
+      // after the real hook's earlier terminal checks have already run.
+      store.put=input=>{
+        store.put=put;
+        const get=Storage.prototype.getItem,set=Storage.prototype.setItem,remove=Storage.prototype.removeItem,key=Storage.prototype.key;
+        const storage={get length(){return localStorage.length;},key:i=>key.call(localStorage,i),
+          getItem:k=>get.call(localStorage,k),setItem:(k,v)=>set.call(localStorage,k,v),removeItem:k=>remove.call(localStorage,k)};
+        const independent=api.createStore({storage});
+        const archiveOther=()=>{
+          const trace=window.__r3aInterleaving;
+          if(trace.fired)return;trace.fired=true;
+          // In the missing-original scenario B first durably retains the
+          // same exported event while A is about to perform its own put.
+          if(stage==='pending-write')independent.put(event);
+          const db=window.__kgF1.snapshot(),row=db.tables.kg_chart_user_prefs.find(row=>row.user_id===event.ownerId);
+          independent.archive(event,{owner_id:event.ownerId,permission_revision:event.revision,
+            version:db.preferenceVersions[event.ownerId],audio_voice:row.audio_voice,audio_muted:row.audio_muted,typing_best:row.typing_best});
+          trace.archive=storage.getItem(archiveKey);trace.complete=storage.getItem(completeKey);
+          trace.status=independent.archiveStatus(event);trace.pendingAfterArchive=storage.getItem(pendingKey);
+        };
+        Storage.prototype.getItem=function(k){
+          const value=get.call(this,k);
+          if(this===localStorage&&((stage==='archive-read'&&k===archiveKey&&value===null)||
+              (stage==='pending-read'&&k===pendingKey&&value!==null)))archiveOther();
+          return value;
+        };
+        Storage.prototype.setItem=function(k,value){
+          if(this===localStorage&&stage==='pending-write'&&k===pendingKey)archiveOther();
+          return set.call(this,k,value);
+        };
+        try{return put(input);}
+        finally{Storage.prototype.getItem=get;Storage.prototype.setItem=set;window.__r3aInterleaving.returned=true;}
+      };
+    },{stage,event});
+    await r3Retry(page).click();await r3aSettle(page);
+    const trace=await page.evaluate(()=>window.__r3aInterleaving);
+    assert.equal(trace.fired,true,'The selected storage boundary must actually be crossed');
+    assert.equal(trace.returned,true);assert.equal(trace.status,'archived');assert.equal(trace.pendingAfterArchive,null);
+    assert.equal(await r3Retry(page).count(),0,'The losing page must not resurrect a completed archive as a recovery item');
+    assert.deepEqual(preferenceCalls(await snapshot(page),preferencePatchRpc),writesBefore,'No old event may be sent again');
+    const retained=await r3aBytes(page,event);
+    assert.ok(retained.archive);assert.equal(retained.complete,retained.archive,'Completion evidence must bind the exact archive bytes');
+    assert.equal(retained.archive,trace.archive);assert.deepEqual(JSON.parse(retained.archive).event,event);
+    if(stage==='pending-write')assert.equal(retained.pending,JSON.stringify(event),'The forced final write must leave an exact redundant original');
+    if(retained.pending!==null)assert.equal(retained.pending,JSON.stringify(event),'A redundant pending record must remain the unchanged original');
+    await page.evaluate(event=>window.dispatchEvent(new StorageEvent('storage',{
+      key:window.KGPreferenceSave.storagePrefix+event.ownerId+':'+event.eventId})),event);
+    await r3aSettle(page);assert.equal(await r3Retry(page).count(),0);
+    assert.deepEqual(await r3aBytes(page,event),retained);
+    await preferenceRegion(page).getByRole('button',{name:'Refresh preferences',exact:true}).click();
+    await preferencesReady(page,'f',true);assert.equal(await audioMute(page).isDisabled(),false);
+    await page.reload({waitUntil:'load'});await preferencesReady(page,'f',true);
+    assert.equal(await r3Retry(page).count(),0,'Reload must retain terminal archive evidence without the former page-local set');
+    assert.deepEqual(await r3aBytes(page,event),retained);
+    assert.deepEqual(preferenceCalls(await snapshot(page),preferencePatchRpc),writesBefore);
+    await preferenceRegion(page).getByRole('button',{name:'Refresh preferences',exact:true}).click();
+    await preferencesReady(page,'f',true);await audioMute(page).click();
+    await preferenceRegion(page).getByText('Preference change confirmed.',{exact:true}).waitFor();
+    const db=await snapshot(page),writes=preferenceCalls(db,preferencePatchRpc),fresh=writes.at(-1).args;
+    assert.equal(writes.length,writesBefore.length+1);assert.notEqual(fresh.p_event_id,event.eventId);
+    assert.equal(fresh.p_expected_version,1);assert.deepEqual(fresh.p_patch,{audio_muted:false});
+    const row=db.tables.kg_chart_user_prefs.find(row=>row.user_id===event.ownerId);
+    assert.equal(row.audio_voice,'f');assert.equal(row.audio_muted,false);assert.equal(db.preferenceVersions[event.ownerId],2);
+    assert.deepEqual(await r3aBytes(page,event),retained,'New authored work cannot rewrite the archived original or its evidence');
+  },true);
+
+  await scenario('R3A completion receipt write failure keeps archive-only work exportable across reload and explicit completion','preferences-audio',async page=>{
+    await preferencesReady(page);
+    await page.evaluate(()=>window.__kgF1.externalPreferences({audio_muted:true}));
+    await audioVoice(page).click();
+    await preferenceRegion(page).getByText(/original preference version or event conflicts/i).first().waitFor();
+    const [event]=await pendingPreferences(page);
+    await preferenceRegion(page).getByRole('button',{name:'Refresh preferences',exact:true}).click();
+    await preferencesReady(page,'f',true);
+    const failCompletion=()=>{
+      const set=Storage.prototype.setItem;
+      window.__r3aRestoreCompletion=()=>{Storage.prototype.setItem=set;};
+      Storage.prototype.setItem=function(key,value){
+        if(String(key).startsWith('kg-chart-preference-archive-complete-v1:'))throw Error('Synthetic completion receipt write failure');
+        return set.call(this,key,value);
+      };
+    };
+    await page.evaluate(failCompletion);
+    await r3ArchiveButton(page).click();await r3aSettle(page);
+    const bytes=await r3aBytes(page,event);
+    assert.equal(bytes.pending,null);assert.ok(bytes.archive);assert.equal(bytes.complete,null);
+    assert.equal(await audioVoice(page).isDisabled(),true);
+    assert.deepEqual(await r3aDownload(page),event,'The original must remain exportable after its pending key was removed');
+    assert.equal(preferenceCalls(await snapshot(page),preferencePatchRpc).length,1);
+    await page.addInitScript(failCompletion);
+    await page.reload({waitUntil:'load'});await preferencesReady(page,'f',true);
+    await r3Retry(page).waitFor();assert.equal(await audioVoice(page).isDisabled(),true);
+    assert.deepEqual(await r3aDownload(page),event,'Reload must discover the incomplete archive-only original');
+    assert.deepEqual(await r3aBytes(page,event),bytes);
+    await r3Retry(page).click();await r3aSettle(page);
+    assert.equal(preferenceCalls(await snapshot(page),preferencePatchRpc).length,1,'Incomplete terminal evidence cannot authorize replay');
+    await preferenceRegion(page).getByRole('button',{name:'Refresh preferences',exact:true}).click();
+    await preferencesReady(page,'f',true);
+    await page.evaluate(()=>window.__r3aRestoreCompletion());
+    await r3ArchiveButton(page).click();await r3aSettle(page);
+    assert.equal(await r3Retry(page).count(),0);
+    const completed=await r3aBytes(page,event);
+    assert.equal(completed.archive,bytes.archive);assert.equal(completed.complete,bytes.archive);assert.equal(completed.pending,null);
+    assert.equal(await audioVoice(page).isDisabled(),false);
+    assert.equal(preferenceCalls(await snapshot(page),preferencePatchRpc).length,1);
   },true);
 
   for(const kind of ['newer-slower','older-higher','older-lower-noop']){
