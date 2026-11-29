@@ -78,6 +78,8 @@ jobs:
             node tools/check-rv32-admin-lifecycle-scope.mjs "$BASE"
           elif [ "$BASE" = "87376f49323818eb72d26055b75a3e76d92df806" ]; then
             node tools/check-rv33-revocation-scope.mjs "$BASE"
+          elif [ "$BASE" = "0d7a1dcbe78b141e4647878fcbd99ef5a705facf" ]; then
+            node tools/check-rv34-pronunciation-scope.mjs "$BASE"
           else
             while IFS= read -r path; do
               case "$path" in
