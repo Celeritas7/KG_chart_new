@@ -469,3 +469,29 @@ R1 build integration: the initial PR head exposed the offline generator's obsole
 Reviewed main: `4c30d649c57c023410bbde0e72bfda155adf0da3` (R1 merged). Keep the first editor active and serialize later rating/flag portals in a shared ownership queue. Waiting portals are hidden and inert; only the current dialog receives focus and keyboard events. A single focus listener and root isolation snapshot are retained until the last dialog closes. Scope-qualified existing focus restoration is preserved, and a stale queued removal cannot steal focus. Escape during IME composition is left to the composition engine. No rating or flag mutation, retry, receipt or original ID protocol changes. The source guard pins this exception to the reviewed R2 base. Production scoped activation remains false. Device IME acceptance remains separate.
 
 Initial head `71e785d0637d2d8ddb28f8722a02765e9e531df2`: first three R2 browser scenarios passed; the owner-change fixture attempted to find a rating button that Flag Mode intentionally removes. The follow-up captures the initiating element before entering Flag Mode and additionally checks the still-connected batch opener. No application behavior is changed by that test correction; the original failed run remains visible in CI history.
+
+## Review R2B — visible dialog entry focus (29 November 2026)
+
+Reviewed main: `2cb16cdb8f32626ed04d2045552707c09484b14c`, after merged PRs #130–#135. Remote main matched this checkpoint before editing. The only open PRs were #46 and draft #74; both remain separate. No repository or ancestor `AGENTS.md` was present in this checkout; the supplied Language learning instructions and the attached 29 November phased review govern this correction.
+
+R2B changes exactly two application lines: the rating confirmation and shared single/batch flag `focusInside` callbacks now use normal `focus()`. This lets the existing scrollable panel reveal the enabled default control on initial entry, promotion and focus redirection. The existing queue, active-owner checks, R2A forward/reverse Tab handling, IME-aware Escape and background focus restoration are unchanged. The checkpoint-pinned scope guard requires these exact two changes and rejects every other application-source edit, including activation, authentication, preference recovery and save protocols.
+
+### Discriminating browser evidence
+
+The new tests were first run against the unchanged reviewed application source. All three entry cases failed before any Tab, form edit or explicit focus adjustment inside the portal:
+
+| Actual portal | Viewport | Panel overflow | Initial scrollTop | Focus fully visible |
+| --- | --- | --- | --- | --- |
+| Rating confirmation | 390 × 180 | 62 px | 0 | No |
+| Single flag | 390 × 280 | 426 px | 0 | No |
+| Batch flag | 390 × 280 | 454 px | 0 | No |
+
+The retained failure diagnostic for rating was `Entry focus must be visible before Tab`, with active control index 0, two enabled controls, `visible:false`, `overflow:62`, `scrollTop:0` and background scroll `[0,533]`. The single and batch failures reported the same visibility assertion, with background positions `[0,483]` and `[0,196]`. These are expected baseline failures, not passing acceptance. The same new tests pass after the two focus changes.
+
+Six R2B scenarios cover untouched entry and real outside-focus redirection for all three portals, promotion after single/batch failed submissions, and exact pre-existing root `inert`/`aria-hidden` restoration. Redirection requires an observed outside `focusin` event and begins with a deliberately clipped target. Promotion cases retain failed or lost-acknowledgement flag records, compare their raw storage keys and values, and assert unchanged mutation requests and persisted fixture tables. A small fixture-only state callback mounts another actual `FlagModal` to prove that a later queued portal remains hidden, inert and unfocused while rating is promoted. The production queue and save hooks are used throughout. Closing the rating then promotes that actual flag portal with visible entry focus as well.
+
+The tests preserve draft text through composition-aware Escape and redirection; check forward/reverse Tab after promotion; require uninterrupted root isolation; and compare background scroll during entry, refocusing, promotion and closing. They use the canonical styled portals with only the viewport shortened, not replacement modal code or layout overrides. Existing R2/R2A, authentication, recovery and save regressions remain in the complete suite.
+
+Focused command: `KG_UI_SCENARIO=R2B npm run test:quiz-saving-ui` — **6 scenarios passed** in local Chromium with fictional clients and external requests blocked. Baseline source can be supplied with the existing `KG_UI_SOURCE` option to reproduce the original failures without rewriting the working application. Full submitted-head CI results belong in the PR verification record; only that exact final head is eligible for owner review and merge. Physical iPad/Android keyboard and IME acceptance are not established by these browser fixtures.
+
+This correction does not change dependencies, SQL, runtime storage, recovery formats, owners, IDs, revisions, values or timestamps. All scoped and offline restriction activation flags remain false. R3A, R4A, R4B, F4, F7A, F7B and F5 settings work remain separate, as do the existing restricted-sharing and release gates. Stop after the bounded PR and its final-head checks for owner review; do not merge or activate restrictions.

@@ -381,6 +381,39 @@ function assertR3FileScope(base){
   for(const path of paths)assert(R3_ALLOWED_FILES.has(path),'Unreviewed R3 file: '+path);
 }
 
+// R2B retains R2 ownership and R2A traversal, changing only the two shared
+// dialog entry callbacks used by opening, queue promotion and redirection.
+const R2B_REVIEW_BASE='2cb16cdb8f32626ed04d2045552707c09484b14c';
+const R2B_ALLOWED_FILES=new Set([
+  'index.html','tools/tests/u4b2b3d-quiz-ui-browser.mjs',
+  'tools/check-f1-review-scope.mjs','tools/tests/u4b2b3d-review-scope.test.mjs',
+  'docs/U4B2B3D-QUIZ-SAVE-CORRECTION.md',
+]);
+export function assertR2BReviewScope(before,after){
+  const changes=[
+    [
+      '      const focusInside=()=>((busy || cancelButton.current?.disabled)?dialog.current:cancelButton.current)?.focus({preventScroll:true});',
+      '      const focusInside=()=>((busy || cancelButton.current?.disabled)?dialog.current:cancelButton.current)?.focus();',
+    ],
+    [
+      '        (close || dialog.current)?.focus({preventScroll:true});',
+      '        (close || dialog.current)?.focus();',
+    ],
+  ];
+  let expected=before;
+  for(const [oldLine,newLine] of changes){
+    uniquePosition(before,oldLine);
+    uniquePosition(after,newLine);
+    expected=expected.replace(oldLine,newLine);
+  }
+  assert.equal(after,expected,'R2B must change only the rating and flag dialog entry focus calls');
+  assert(after.includes('const U3C1_SCOPED_UI_ENABLED = false;'),'Scoped UI activation must remain OFF');
+}
+function assertR2BFileScope(base){
+  const paths=execFileSync('git',['diff','--name-only',base,'HEAD'],{encoding:'utf8'}).trim().split('\n').filter(Boolean);
+  for(const path of paths)assert(R2B_ALLOWED_FILES.has(path),'Unreviewed R2B file: '+path);
+}
+
 export function assertF1ReviewScope(before, after) {
   assert(after.includes('const U3C1_SCOPED_UI_ENABLED = false;'), 'Restricted UI activation must remain OFF');
   assert.equal(normalizeF1Source(after), normalizeF1Source(before),
@@ -438,9 +471,12 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     const helperBefore=execFileSync('git',['show',base+':js/kg-quiz-save.js'],{encoding:'utf8',maxBuffer:1024*1024});
     assertR3ReviewScope(before,after,helperBefore,readFileSync('js/kg-quiz-save.js','utf8'));
     assertR3FileScope(base);
+  } else if(base===R2B_REVIEW_BASE){
+    assertR2BReviewScope(before,after);
+    assertR2BFileScope(base);
   } else assertF1ReviewScope(before, after);
   const audioBefore = execFileSync('git', ['show', `${base}:js/kg-audio.js`], {encoding: 'utf8', maxBuffer: 1024 * 1024});
-  if(base===R1A_REVIEW_BASE||base===R1B_REVIEW_BASE||base===R2A_REVIEW_BASE||base===R3_REVIEW_BASE)assert.equal(audioBefore,readFileSync('js/kg-audio.js','utf8'),'R1A/R1B/R2A/R3 audio source must be unchanged');
+  if(base===R1A_REVIEW_BASE||base===R1B_REVIEW_BASE||base===R2A_REVIEW_BASE||base===R3_REVIEW_BASE||base===R2B_REVIEW_BASE)assert.equal(audioBefore,readFileSync('js/kg-audio.js','utf8'),'R1A/R1B/R2A/R3/R2B audio source must be unchanged');
   assertAudioPreferenceReviewScope(audioBefore, readFileSync('js/kg-audio.js', 'utf8'));
   console.log('F1_REVIEW_SCOPE_PASS: unrelated learner source, restricted UI gate and audio playback/security preserved');
 }

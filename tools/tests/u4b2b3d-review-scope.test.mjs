@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {assertF1ReviewScope,assertAudioPreferenceReviewScope,assertR1ReviewScope,assertR2ReviewScope,assertR1ARuntimeReviewScope,assertR1BRuntimeReviewScope,assertR2AReviewScope,assertR3ReviewScope} from '../check-f1-review-scope.mjs';
+import {assertF1ReviewScope,assertAudioPreferenceReviewScope,assertR1ReviewScope,assertR2ReviewScope,assertR1ARuntimeReviewScope,assertR1BRuntimeReviewScope,assertR2AReviewScope,assertR3ReviewScope,assertR2BReviewScope} from '../check-f1-review-scope.mjs';
 
 const source = readFileSync(new URL('../../index.html', import.meta.url), 'utf8');
 const audioSource = readFileSync(new URL('../../js/kg-audio.js', import.meta.url), 'utf8');
@@ -379,5 +379,48 @@ test('R3 admits only preference archive/recovery changes and protects unrelated 
     const changed=editedHelper.replace(marker,marker+' /* out of scope */');
     assert.notEqual(changed,editedHelper,marker);
     assert.throws(()=>assertR3ReviewScope(source,edited,helper,changed));
+  }
+});
+
+test('R2B admits only both dialog entry focus calls and rejects partial or ambiguous changes',()=>{
+  const changes=[
+    [
+      '      const focusInside=()=>((busy || cancelButton.current?.disabled)?dialog.current:cancelButton.current)?.focus({preventScroll:true});',
+      '      const focusInside=()=>((busy || cancelButton.current?.disabled)?dialog.current:cancelButton.current)?.focus();',
+    ],
+    [
+      '        (close || dialog.current)?.focus({preventScroll:true});',
+      '        (close || dialog.current)?.focus();',
+    ],
+  ];
+  let previous=source;
+  for(const [oldLine,newLine] of changes){
+    assert.ok(source.includes(newLine),'Exercise the actual corrected dialog entry callback');
+    previous=previous.replace(newLine,oldLine);
+  }
+  assert.notEqual(previous,source);
+  assert.doesNotThrow(()=>assertR2BReviewScope(previous,source));
+  assert.throws(()=>assertR2BReviewScope(previous,previous),'No-op must not count as the correction');
+  for(const [oldLine,newLine] of changes){
+    assert.throws(()=>assertR2BReviewScope(previous,source.replace(newLine,oldLine)),'Partial correction must fail closed');
+    assert.throws(()=>assertR2BReviewScope(previous,source.replace(newLine,'')),'Missing corrected callback must fail closed');
+    assert.throws(()=>assertR2BReviewScope(previous,source+'\n'+newLine),'Duplicate corrected callback must fail closed');
+    assert.throws(()=>assertR2BReviewScope(previous.replace(oldLine,''),source),'Missing baseline callback must fail closed');
+    assert.throws(()=>assertR2BReviewScope(previous+'\n'+oldLine,source),'Duplicate baseline callback must fail closed');
+  }
+  for(const [before,after] of [
+    ['          controls[next].focus();','          controls[next].focus({preventScroll:true});'],
+    ['          target.focus({preventScroll:true});','          target.focus();'],
+    ['queueMicrotask(() => { if (active(next)) focus(next); });','queueMicrotask(() => { focus(next); });'],
+    ['if (composing.current ||','if (false ||'],
+    ['const U3C1_SCOPED_UI_ENABLED = false;','const U3C1_SCOPED_UI_ENABLED = true;'],
+    ['    function AuthProvider({ children }) {','    function AuthProvider({ children }) { /* outside R2B */'],
+    ['    const preferenceMemory = new Map();','    const preferenceMemory = new Map(); /* outside R2B */'],
+    ['    function useFlagSubmission(', '    function useFlagSubmission(/* outside R2B */'],
+    ['const requestRestricted=async','const requestRestricted= /* outside R2B */ async'],
+  ]){
+    const changed=source.replace(before,after);
+    assert.notEqual(changed,source,'Exercise a real protected boundary: '+before);
+    assert.throws(()=>assertR2BReviewScope(previous,changed));
   }
 });

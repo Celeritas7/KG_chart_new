@@ -687,9 +687,18 @@ const harness = `
     const fixtureSentenceAccess = window.KGSentenceAccess.parseGroupSnapshot(null, { state: 'legacy' }, 'my');
     function RatingFixture({policy,cards,chart,languageCode,user}){
       const rating=useUserRatings(languageCode,policy), id=fixtureWords[0].id;
+      // R2B queue probe mounts another actual flag consumer; production modal
+      // ownership, focus and save hooks are not substituted by the fixture.
+      const [queuedFlag,setQueuedFlag]=useState(false);
+      useEffect(()=>{
+        if(!window.__kgF1Initial?.modalQueueProbe)return;
+        window.__kgF1.queueFlag=()=>setQueuedFlag(true);
+        return()=>{delete window.__kgF1.queueFlag;};
+      },[]);
       const topics=[{id:'food',icon:'🍎',translation:{title_native:'Food'}}];
       return <>
         <RatingRecoveryPanel flow={rating.ratingFlow} vocabulary={fixtureWords}/>
+        {queuedFlag&&<FlagModal item={fixtureWords[1]} languageCode={languageCode} onClose={()=>setQueuedFlag(false)}/>}
         <div data-fixture-rating={rating.ratings[id]?.rating??'none'} data-ratings-loaded={rating.ratingsLoaded?'yes':'no'}
           data-fixture-owner={user.id} data-fixture-language={languageCode} data-fixture-revision={policy?.revision}/>
         {cards?<FlashcardView topics={topics} vocabulary={fixtureWords} ratings={rating.ratings}
@@ -1723,6 +1732,146 @@ try {
     await page.keyboard.press('Escape');
     await portal.waitFor({state:'hidden'});
     assert.deepEqual(await rootAttributes(page),{inert:null,hidden:'false'});
+    assert.equal(ratingWrites(await snapshot(page)).length,0);
+    assert.equal((await snapshot(page)).flagRequests.length,0);
+  },true);
+
+  // R2B: measure untouched entry focus with the viewport already short. Do
+  // not use openBatchFlags here: it edits fields before returning the portal.
+  const pendingModalBytes=page=>page.evaluate(()=>Object.keys(localStorage).sort()
+    .filter(key=>/^kg-chart-(?:flag|rating)-recovery-v1:/.test(key))
+    .map(key=>[key,localStorage.getItem(key)]));
+  const modalWrites=async page=>{
+    const db=await snapshot(page);
+    return {ratings:ratingWrites(db),flags:db.flagRequests,tables:db.tables};
+  };
+  const assertEntryFocus=async(page,portal,background)=>{
+    await portal.evaluate(async el=>{
+      await Promise.all(el.firstElementChild.getAnimations().map(animation=>animation.finished.catch(()=>{})));
+    });
+    const target=portal.getByRole('button',{name:'Cancel',exact:true});
+    await expectFocus(target);
+    const geometry=await focusGeometry(portal);
+    assert(geometry.overflow>0,'Entry fixture must overflow the actual scrollable panel');
+    assert.equal(geometry.visible,true,'Entry focus must be visible before Tab: '+JSON.stringify(geometry));
+    assert(geometry.scrollTop>0,'Entry must reveal the initially clipped focus target');
+    assert.deepEqual(geometry.background,background,'Entry must not scroll the underlying page');
+    await assertIsolated(page);
+  };
+  const assertVisibleRedirect=async(page,portal,background)=>{
+    // Clip the real default target, then cause an actual outside focus event.
+    // An inert root button cannot be focused and would not test containment.
+    await portal.evaluate(el=>{
+      const target=el.querySelector('[data-flag-close]:not(:disabled)')||el.querySelector('button:not(:disabled)');
+      target.focus({preventScroll:true});
+      el.firstElementChild.scrollTop=0;
+    });
+    assert.equal((await focusGeometry(portal)).visible,false,'Redirect starts with a genuinely clipped target');
+    const escaped=await page.evaluate(()=>{
+      const body=document.body,old=body.getAttribute('tabindex');
+      let observed=false;
+      const observe=event=>{if(event.target===body)observed=true;};
+      document.addEventListener('focusin',observe,true);
+      try{body.setAttribute('tabindex','-1');body.focus({preventScroll:true});}
+      finally{
+        document.removeEventListener('focusin',observe,true);
+        if(old===null)body.removeAttribute('tabindex');else body.setAttribute('tabindex',old);
+      }
+      return observed;
+    });
+    assert.equal(escaped,true,'The containment listener must receive a real outside focus event');
+    const geometry=await focusGeometry(portal);
+    assert.equal(geometry.visible,true,'Redirect must reveal the focused enabled control: '+JSON.stringify(geometry));
+    assert.deepEqual(geometry.background,background,'Redirect must not scroll the underlying page');
+    await assertIsolated(page);
+  };
+  for(const kind of ['rating','single','batch'])await scenario('R2B real '+kind+' entry and redirect reveal focus before Tab','rating-flags',async page=>{
+    await page.setViewportSize({width:390,height:kind==='rating'?180:280});
+    await page.locator('#root').evaluate(el=>el.setAttribute('aria-hidden','false'));
+    let opener,portal;
+    if(kind==='batch'){
+      await page.getByRole('button',{name:'🚩 Flag Mode',exact:true}).click();
+      await page.getByRole('button',{name:'Select All',exact:true}).click();
+      opener=page.getByRole('button',{name:'Submit Flags →',exact:true});portal=flagDialog(page,true);
+    }else{
+      await openWordDetail(page);
+      opener=kind==='rating'?detailRating(page):wordDetail(page).getByTitle('Report an issue',{exact:true});
+      portal=kind==='rating'?dialog(page):flagDialog(page);
+    }
+    await opener.scrollIntoViewIfNeeded();
+    const background=await page.evaluate(()=>[scrollX,scrollY]);
+    const pending=await pendingModalBytes(page),writes=await modalWrites(page);
+    await opener.click();await portal.waitFor();
+    await assertEntryFocus(page,portal,background);
+    if(kind!=='rating'){
+      await portal.locator('textarea').fill('Retain composed draft 日本語');
+      await assertCompositionEscape(page,portal,'Retain composed draft 日本語');
+    }
+    await assertVisibleRedirect(page,portal,background);
+    if(kind!=='rating')assert.equal(await portal.locator('textarea').inputValue(),'Retain composed draft 日本語');
+    assert.deepEqual(await pendingModalBytes(page),pending);
+    assert.deepEqual(await modalWrites(page),writes);
+    await page.keyboard.press('Escape');await portal.waitFor({state:'hidden'});
+    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(resolve)));
+    assert.deepEqual(await rootAttributes(page),{inert:null,hidden:'false'});
+    assert.deepEqual(await page.evaluate(()=>[scrollX,scrollY]),background,'Closing must preserve background scroll');
+    assert.deepEqual(await pendingModalBytes(page),pending);
+    assert.deepEqual(await modalWrites(page),writes);
+  },true);
+
+  for(const batch of [false,true])await scenario('R2B '+(batch?'batch':'single')+' pending editor promotes visible rating while another actual flag waits','rating-flags',async page=>{
+    await startHeldRating(page,batch);
+    await page.setViewportSize({width:390,height:180});
+    const flag=await openFlagWhileHeld(page,batch);
+    await flag.locator('textarea').fill('Exact pending work — မြန်မာ 日本語');
+    await page.evaluate(({name,mode})=>window.__kgF1.fault(name,mode),{name:flagRpc,mode:batch?'lost-ack':'fail'});
+    await flag.getByRole('button',{name:batch?'Flag 4 Items':'Submit Flag',exact:true}).click();
+    await flag.getByRole('button',{name:'Retry exact flags',exact:true}).waitFor();
+    const pending=await pendingModalBytes(page),writes=await modalWrites(page);
+    assert.equal(pending.length,1,'Use an actual retained failed-submission record');
+    const background=await page.evaluate(()=>[scrollX,scrollY]);
+    await observeIsolation(page);await releaseIntoQueue(page,flag);
+    await page.evaluate(()=>window.__kgF1.queueFlag());
+    const waiting=page.locator('[data-kg-modal][aria-label="Flag for review"]').filter({hasText:'Native 1'});
+    await waiting.waitFor({state:'attached'});
+    const assertWaiting=async()=>{
+      assert.equal(await waiting.isVisible(),false);
+      assert.equal(await waiting.evaluate(el=>el.parentElement.hidden&&el.parentElement.inert&&
+        el.parentElement.getAttribute('aria-hidden')==='true'&&!el.contains(document.activeElement)),true);
+    };
+    await assertWaiting();await assertIsolated(page);
+    await page.keyboard.press('Escape');await flag.waitFor({state:'hidden'});
+    const rating=dialog(page);await rating.waitFor();
+    await assertEntryFocus(page,rating,background);await assertWaiting();await assertUnbrokenIsolation(page);
+    assert.deepEqual(await pendingModalBytes(page),pending);
+    assert.deepEqual(await modalWrites(page),writes);
+    await assertVisibleRedirect(page,rating,background);await assertWaiting();
+    assert.deepEqual(await pendingModalBytes(page),pending);
+    assert.deepEqual(await modalWrites(page),writes);
+    await assertScrollFocus(page,rating);await assertWaiting();
+    await page.keyboard.press('Escape');await rating.waitFor({state:'hidden'});
+    await waiting.waitFor();await assertEntryFocus(page,waiting,background);await assertUnbrokenIsolation(page);
+    await page.keyboard.press('Escape');await waiting.waitFor({state:'detached'});
+    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(resolve)));
+    assert.deepEqual(await rootAttributes(page),{inert:null,hidden:null});
+    assert.deepEqual(await page.evaluate(()=>[scrollX,scrollY]),background);
+    assert.deepEqual(await pendingModalBytes(page),pending,'Original owner, IDs, revisions, values and timestamps must be byte-identical');
+    assert.deepEqual(await modalWrites(page),writes,'Promotion, refocus and closing must never resubmit work');
+  },true,{modalQueueProbe:true});
+
+  await scenario('R2B visible entry and redirect preserve exact preexisting root attributes','rating-flags',async page=>{
+    await page.setViewportSize({width:390,height:180});
+    await startHeldRating(page);
+    await page.locator('#root').evaluate(el=>{el.setAttribute('inert','preexisting');el.setAttribute('aria-hidden','false');});
+    const background=await page.evaluate(()=>[scrollX,scrollY]);
+    await page.evaluate(()=>window.__kgF1.release());
+    const rating=dialog(page);await rating.waitFor();
+    await assertEntryFocus(page,rating,background);
+    await assertVisibleRedirect(page,rating,background);
+    await page.keyboard.press('Escape');await rating.waitFor({state:'hidden'});
+    assert.deepEqual(await rootAttributes(page),{inert:'preexisting',hidden:'false'});
+    assert.deepEqual(await page.evaluate(()=>[scrollX,scrollY]),background);
+    assert.deepEqual(await pendingModalBytes(page),[]);
     assert.equal(ratingWrites(await snapshot(page)).length,0);
     assert.equal((await snapshot(page)).flagRequests.length,0);
   },true);
