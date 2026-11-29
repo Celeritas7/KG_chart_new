@@ -2,11 +2,13 @@
 """F3A atomic initial enrollment; fixed network-disabled Docker fixture only."""
 import json
 import runpy
+import subprocess
 from pathlib import Path
 
 root = Path(__file__).parent
 a = runpy.run_path(str(root / "u4b2-f2a-existing-profile-protocol.py"))
 b = runpy.run_path(str(root / "u4b2-f2b-atomic-quiz.py"))
+recovery = runpy.run_path(str(root / "u4b2-f2d3a-recovery-contract.py"))
 query, value, denied, start, ready, wait_blocked, finish, clean = (
     a[k] for k in ("query", "value", "denied", "start", "ready", "wait_blocked", "finish", "clean"))
 ADMIN, IDENTITY, UID, EMAIL, OTHER_EMAIL = (
@@ -182,6 +184,19 @@ def staged_and_legacy():
     print("F3A_STAGED_MISSING_PROFILE_FAILS_CLOSED_AND_EXISTING_LEGACY_PRESERVED_PASS", flush=True)
 
 
+def quiz_draft():
+    # Construct from the established real F1 store output, rebinding every
+    # owner and record identifier to the synthetic newly enrolled learner.
+    d = json.loads(subprocess.check_output(
+        ["node", str(root / "u4b2-f2d3a-recovery-drafts.mjs")], text=True))["word"]
+    d["ownerId"] = uid(1)
+    d["id"] = b["sid"](93101)
+    d["session"].update(id=d["id"], user_id=uid(1))
+    for i, item in enumerate(d["answers"]):
+        item.update(id=b["aid"](93101+i), session_id=d["id"])
+    return d
+
+
 def initial_enrollment():
     denied_scope(1)
     prior = {e: a["revision"](e) for e in (EMAIL, OTHER_EMAIL)}
@@ -207,13 +222,19 @@ def initial_enrollment():
     assert fingerprint() == before
     # Old draft API cannot demote a newly enrolled operator.
     denied(ADMIN + a["draft"](2, email(1)), "42501")
-    items = [b["answer"](93101)]
-    parent = b["sid"](93101)
-    denied(who(1) + b["quiz"](93101, 1, items), "40001")
-    denied(who(1) + b["quiz"](93101, 2, items, topic="friends_names"), "42501")
+    # Use the current public recovery facade, not the closed F2B signature.
+    draft = quiz_draft()
+    parent = draft["id"]
+    denied(who(1) + recovery["call"](draft, 1), "40001")
+    foreign = quiz_draft()
+    foreign["session"]["topic_id"] = "friends_names"
+    denied(who(1) + recovery["call"](foreign, 2), "42501")
+    recovery["absent"](draft)
     denied(who(1) + f"INSERT INTO public.kg_chart_quiz_sessions(id,user_id,language_code,topic_id,quiz_type) VALUES('{parent}',auth.uid(),'my','food','native_to_image');", "42501")
-    query(who(1) + b["quiz"](93101, 2, items))
-    b["exact"](parent, items, uid(1))
+    recovery["absent"](draft)
+    ack = json.loads(value(who(1) + recovery["call"](draft, 2)))
+    assert ack == dict(session_id=parent, answer_count=len(draft["answers"]), expected_revision=2), ack
+    recovery["verify"](draft)
     # Empty grants still have a positive restricted profile, never legacy.
     query(ADMIN + enroll(2, EMPTY))
     s = snapshot(2)
@@ -248,8 +269,9 @@ def freeze_managed():
     # the immutable identity binding, and rejects the old revision.
     query(ADMIN + a["publish"](2, EMPTY, email(1)))
     assert snapshot(1)["revision"] == 3 and snapshot(1)["languages"] == []
-    denied(who(1) + b["quiz"](93101, 2, [b["answer"](93101)]), "40001")
-    b["exact"](b["sid"](93101), [b["answer"](93101)], uid(1))
+    draft = quiz_draft()
+    denied(who(1) + recovery["call"](draft, 2), "40001")
+    recovery["verify"](draft)
     assert value(f"SELECT ready FROM {E} WHERE owner_id='{uid(1)}';") == "t"
     print("F3A_MANAGED_DESTRUCTIVE_SHORTCUTS_BLOCKED_NORMAL_F2_GRANTS_HISTORY_PRESERVED_PASS", flush=True)
 
