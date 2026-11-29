@@ -170,6 +170,11 @@ jobs:
           set -euo pipefail
           docker exec -i kg-u4b2-test-db psql -X -v ON_ERROR_STOP=1 -U postgres -d kg_u4b2_fixture < tools/tests/u4b2-f2e2g-admin-controls.sql
           timeout 240s python3 tools/tests/u4b2-f2e2g-admin-controls.py
+      - name: Verify F3A atomic restricted enrollment and identity races
+        run: |
+          set -euo pipefail
+          docker exec -i kg-u4b2-test-db psql -X -v ON_ERROR_STOP=1 -U postgres -d kg_u4b2_fixture < tools/tests/u4b2-f3a-atomic-enrollment.sql
+          timeout 240s python3 tools/tests/u4b2-f3a-atomic-enrollment.py
       - name: Destroy synthetic database
         if: always()
         run: docker rm -f kg-u4b2-test-db || true

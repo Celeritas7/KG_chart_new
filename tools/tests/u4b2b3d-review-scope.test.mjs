@@ -935,7 +935,9 @@ test('F2E2f file scope cannot admit migration, dependency, auth, media, outbox o
 // F2E2g: independent admin-only scope tests; earlier phase assertions remain intact.
 const adminAfter=new Map();
 const readAdminAfter=path=>{
-  if(!adminAfter.has(path))adminAfter.set(path,readFileSync(new URL('../../'+path,import.meta.url),'utf8'));
+  // Preserve the completed F2E2g source/CI contract at its reviewed merge.
+  if(!adminAfter.has(path))adminAfter.set(path,execFileSync('git',['show','6e58acbf25cc584c292b25ed0bfad65d8f934477'+':'+path],
+    {cwd:new URL('../..',import.meta.url),encoding:'utf8',maxBuffer:4*1024*1024}));
   return adminAfter.get(path);
 };
 // The earlier phase's immutable final tree is the administrative baseline.

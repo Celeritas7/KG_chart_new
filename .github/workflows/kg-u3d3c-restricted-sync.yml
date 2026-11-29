@@ -66,6 +66,8 @@ jobs:
             node tools/check-f1-review-scope.mjs "$BASE" --require-f2e2f
           elif [ "$BASE" = "748764c49f1ecaa8bd6b4195fd9645a9e1c587ac" ]; then
             node tools/check-f1-review-scope.mjs "$BASE" --require-f2e2g
+          elif [ "$BASE" = "6e58acbf25cc584c292b25ed0bfad65d8f934477" ]; then
+            node tools/check-f3a-enrollment-scope.mjs "$BASE"
           else
             while IFS= read -r path; do
               case "$path" in
