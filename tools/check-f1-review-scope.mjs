@@ -356,6 +356,31 @@ function assertR2AFileScope(base){
   for(const path of paths)assert(R2A_ALLOWED_FILES.has(path),'Unreviewed R2A file: '+path);
 }
 
+// R3 corrects only preference archive/recovery lifecycle, not other save
+// modules, quiz producers, authorization, media or the installed outbox.
+const R3_REVIEW_BASE='9ef5b183dec16eef5b1f32d365112a16fb148169';
+const R3_ALLOWED_FILES=new Set([
+  'index.html','js/kg-quiz-save.js','tools/tests/u4b2b3d-quiz-save.test.mjs',
+  'tools/tests/u4b2b3d-quiz-ui-browser.mjs','tools/check-f1-review-scope.mjs',
+  'tools/tests/u4b2b3d-review-scope.test.mjs',
+]);
+function replaceR3Boundary(source,first,last){
+  const start=uniquePosition(source,first),end=uniquePosition(source,last);
+  assert(end>start,'Invalid R3 recovery boundary');
+  return source.slice(0,start)+'/* reviewed preference archive lifecycle */\n'+source.slice(end);
+}
+export function assertR3ReviewScope(before,after,helperBefore,helperAfter){
+  assert(after.includes('const U3C1_SCOPED_UI_ENABLED = false;'),'Scoped UI activation must remain OFF');
+  const normalizeApp=source=>replaceR3Boundary(source,'    const preferenceMemory = new Map();','    function PreferenceRecoveryPanel({ flow }) {');
+  const normalizeHelper=source=>replaceR3Boundary(source,'// F2E2d: account-wide, versioned preference events.','// F2E2e: immutable authored flag selections');
+  assert.equal(normalizeApp(before),normalizeApp(after),'R3 must not change unrelated learner source or preference UI');
+  assert.equal(normalizeHelper(helperBefore),normalizeHelper(helperAfter),'R3 must not change other mutation or recovery protocols');
+}
+function assertR3FileScope(base){
+  const paths=execFileSync('git',['diff','--name-only',base,'HEAD'],{encoding:'utf8'}).trim().split('\n').filter(Boolean);
+  for(const path of paths)assert(R3_ALLOWED_FILES.has(path),'Unreviewed R3 file: '+path);
+}
+
 export function assertF1ReviewScope(before, after) {
   assert(after.includes('const U3C1_SCOPED_UI_ENABLED = false;'), 'Restricted UI activation must remain OFF');
   assert.equal(normalizeF1Source(after), normalizeF1Source(before),
@@ -409,9 +434,13 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   } else if(base===R2A_REVIEW_BASE){
     assertR2AReviewScope(before,after);
     assertR2AFileScope(base);
+  } else if(base===R3_REVIEW_BASE){
+    const helperBefore=execFileSync('git',['show',base+':js/kg-quiz-save.js'],{encoding:'utf8',maxBuffer:1024*1024});
+    assertR3ReviewScope(before,after,helperBefore,readFileSync('js/kg-quiz-save.js','utf8'));
+    assertR3FileScope(base);
   } else assertF1ReviewScope(before, after);
   const audioBefore = execFileSync('git', ['show', `${base}:js/kg-audio.js`], {encoding: 'utf8', maxBuffer: 1024 * 1024});
-  if(base===R1A_REVIEW_BASE||base===R1B_REVIEW_BASE||base===R2A_REVIEW_BASE)assert.equal(audioBefore,readFileSync('js/kg-audio.js','utf8'),'R1A/R1B/R2A audio source must be unchanged');
+  if(base===R1A_REVIEW_BASE||base===R1B_REVIEW_BASE||base===R2A_REVIEW_BASE||base===R3_REVIEW_BASE)assert.equal(audioBefore,readFileSync('js/kg-audio.js','utf8'),'R1A/R1B/R2A/R3 audio source must be unchanged');
   assertAudioPreferenceReviewScope(audioBefore, readFileSync('js/kg-audio.js', 'utf8'));
   console.log('F1_REVIEW_SCOPE_PASS: unrelated learner source, restricted UI gate and audio playback/security preserved');
 }

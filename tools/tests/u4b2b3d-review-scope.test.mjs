@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {assertF1ReviewScope,assertAudioPreferenceReviewScope,assertR1ReviewScope,assertR2ReviewScope,assertR1ARuntimeReviewScope,assertR1BRuntimeReviewScope,assertR2AReviewScope} from '../check-f1-review-scope.mjs';
+import {assertF1ReviewScope,assertAudioPreferenceReviewScope,assertR1ReviewScope,assertR2ReviewScope,assertR1ARuntimeReviewScope,assertR1BRuntimeReviewScope,assertR2AReviewScope,assertR3ReviewScope} from '../check-f1-review-scope.mjs';
 
 const source = readFileSync(new URL('../../index.html', import.meta.url), 'utf8');
 const audioSource = readFileSync(new URL('../../js/kg-audio.js', import.meta.url), 'utf8');
@@ -359,5 +359,25 @@ test('R2A admits only normal focus for the shared Tab target and protects every 
   ]){
     assert.notEqual(changed,source);
     assert.throws(()=>assertR2AReviewScope(previous,changed));
+  }
+});
+
+test('R3 admits only preference archive/recovery changes and protects unrelated application and save code',()=>{
+  const helper=readFileSync(new URL('../../js/kg-quiz-save.js',import.meta.url),'utf8');
+  const edited=source.replace('    const preferenceMemory = new Map();','    const preferenceMemory = new Map(); /* R3 review */');
+  const editedHelper=helper.replace('// F2E2d: account-wide, versioned preference events.','// F2E2d: account-wide, versioned preference events. /* R3 review */');
+  assert.notEqual(edited,source);assert.notEqual(editedHelper,helper);
+  assert.doesNotThrow(()=>assertR3ReviewScope(source,edited,helper,editedHelper));
+  for(const marker of ['    function PreferenceRecoveryPanel({ flow }) {','    function AudioControls() {',
+    '    function AuthProvider({ children }) {','    function useLearnerAccess(user) {','    function FlagDialogShell(',
+    '          controls[next].focus();','const U3C1_SCOPED_UI_ENABLED = false;']){
+    const changed=edited.replace(marker,marker+' /* out of scope */');
+    assert.notEqual(changed,edited,marker);
+    assert.throws(()=>assertR3ReviewScope(source,changed,helper,editedHelper));
+  }
+  for(const marker of ['// F2E2e: immutable authored flag selections','const PREFIX=','root.KGRatingSave=']){
+    const changed=editedHelper.replace(marker,marker+' /* out of scope */');
+    assert.notEqual(changed,editedHelper,marker);
+    assert.throws(()=>assertR3ReviewScope(source,edited,helper,changed));
   }
 });

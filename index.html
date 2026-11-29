@@ -539,6 +539,21 @@
     } });
     const preferenceMemory = new Map();
     const preferenceResults = new Map();
+    // Same-page proof remains terminal even if storage subsequently fails.
+    // Only a completed, validated durable archive may enter this set.
+    const terminalPreferenceEvents = new Set();
+    const preferenceIdentity = event => event.ownerId + ':' + event.eventId;
+    const markPreferenceArchived = event => {
+      terminalPreferenceEvents.add(preferenceIdentity(event));
+      preferenceMemory.delete(event.eventId);
+      preferenceResults.delete(event.eventId);
+    };
+    const preferenceTerminal = event => {
+      if (terminalPreferenceEvents.has(preferenceIdentity(event))) return true;
+      if (preferenceSaveStore.archiveStatus(event) !== 'archived') return false;
+      markPreferenceArchived(event);
+      return true;
+    };
     const preferenceRecoveryChanged = () => window.dispatchEvent(new Event('kg-preference-recovery-changed'));
     window.addEventListener('beforeunload', event => {
       if ([...preferenceResults.values()].some(result => result.status === 'storage-error')) {
@@ -572,6 +587,10 @@
         catch (_) { storageError = 'Preference recovery storage could not be read. Existing data has been kept.'; }
         for (const event of preferenceMemory.values()) {
           if (event.ownerId === target.ownerId) records.set(event.eventId, event);
+        }
+        for (const [eventId, event] of records) {
+          try { if (preferenceTerminal(event)) records.delete(eventId); }
+          catch (_) { storageError = 'Preference archive proof could not be read. The original change has been kept.'; }
         }
         const pending = [...records.values()].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
         update(target, { pending, storageError });
@@ -609,6 +628,22 @@
         const target = scopeRef.current;
         if (operation.current || event.ownerId !== target.ownerId || target.policy?.state !== 'restricted' ||
             event.revision !== target.policy.revision) return;
+        try {
+          if (preferenceTerminal(event)) { preferenceRecoveryChanged(); return { status: 'archived', event }; }
+          if (preferenceSaveStore.archiveStatus(event) === 'incomplete') {
+            const result = { status: 'blocked', event, error: {
+              message: 'The archive is retained, but its pending record could not be cleared. Finish archiving the original change.',
+            } };
+            preferenceMemory.set(event.eventId, event);
+            preferenceResults.set(event.eventId, result);
+            update(target, { message: result.error.message });
+            preferenceRecoveryChanged();
+            return result;
+          }
+        } catch (_) {
+          // Unreadable or incomplete proof is not a successful archive.
+          // put()/save() must fail closed, keeping the exact original.
+        }
         const task = { scope: target, eventId: event.eventId };
         operation.current = task;
         preferenceMemory.set(event.eventId, event);
@@ -620,7 +655,27 @@
           preferenceSaveStore.put(event);
           result = await window.KGPreferenceSave.save(options(target), event);
         } catch (error) {
-          result = { status: 'storage-error', event, error: { message: error.message || 'The exact preference change could not be retained on this device.' } };
+          result = { status: error.code === 'KG_PREF_ARCHIVED' ? 'archived'
+              : error.code === 'KG_PREF_ARCHIVE_INCOMPLETE' ? 'blocked' : 'storage-error',
+            event, error: { message: error.message || 'The exact preference change could not be retained on this device.' } };
+        }
+        // A former scope can finish after this exact event was archived in
+        // a new scope or another tab. Never recreate it or adopt its reply.
+        // The helper's archived result also proves the durable terminal state.
+        if (result.status === 'archived') markPreferenceArchived(event);
+        try {
+          if (preferenceTerminal(event)) {
+            if (operation.current === task) {
+              operation.current = null;
+              if (known.current?.scope === target) known.current = null;
+              update(target, { current: null, busy: false, message: 'The original preference change was archived. Refresh preferences to verify current state.' });
+            }
+            preferenceRecoveryChanged();
+            return { status: 'archived', event };
+          }
+        } catch (error) {
+          result = { status: 'storage-error', event,
+            error: { message: error.message || 'Preference archive proof could not be verified. The original change is retained.' } };
         }
         if (result.status === 'saved' || result.status === 'superseded') preferenceMemory.delete(event.eventId);
         else preferenceMemory.set(event.eventId, event);
@@ -679,7 +734,7 @@
         if (operation.current || !live(target) || known.current?.scope !== target) return;
         try {
           preferenceSaveStore.archive(event, known.current.current);
-          preferenceMemory.delete(event.eventId); preferenceResults.delete(event.eventId);
+          markPreferenceArchived(event);
           update(target, { message: 'Outdated preference change archived. You can now make a new change.' });
         } catch (error) { update(target, { message: error.message || 'This preference change could not be archived.' }); }
         preferenceRecoveryChanged();

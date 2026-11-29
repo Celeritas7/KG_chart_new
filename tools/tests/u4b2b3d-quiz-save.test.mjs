@@ -1803,6 +1803,95 @@ test('F2E2d: malformed or mismatched archive proof cannot remove pending recover
   }
 });
 
+
+// R3: terminal archive evidence wins over every asynchronous continuation.
+// These use the real helper/store and the same fictional receipt boundary.
+test('R3 archive during asynchronous auth preflight prevents sending the obsolete event',async()=>{
+  const f=preferenceFixture(),event=await f.make({audio_voice:'m'});
+  const entered=deferred(),release=deferred(),originalAuth=f.client.auth.getSession;
+  let first=true;
+  f.client.auth.getSession=async()=>{
+    if(first){first=false;entered.resolve();await release.promise;}
+    return originalAuth();
+  };
+  const task=f.save(event);await entered.promise;
+  f.state={...f.state,version:1,audio_muted:true};
+  f.store.archive(event,f.state);
+  const archiveKey=PreferenceAPI.archivePrefix+OWNER+':'+event.eventId;
+  const original=f.storage.getItem(archiveKey);
+  assert.equal(f.store.archiveStatus(event),'archived');
+  release.resolve();
+  const result=await task;
+  assert.equal(result.status,'archived');assert.equal(result.current,undefined);
+  assert.equal(preferenceWrites(f).length,0);assert.equal(f.store.list(OWNER).length,0);
+  assert.equal((await f.save(event)).status,'archived');
+  assert.throws(()=>f.store.put(event),error=>error.code==='KG_PREF_ARCHIVED');
+  assert.equal(f.storage.getItem(archiveKey),original);
+});
+
+for(const stage of ['mutation','readback'])test('R3 completed archive is terminal during held '+stage+' reply',async()=>{
+  const f=preferenceFixture(),event=await f.make({audio_voice:'m'});
+  const entered=deferred(),release=deferred();
+  f.faults.push({name:stage==='mutation'?PREF_PATCH:PREF_READ,after:async()=>{entered.resolve();await release.promise;}});
+  const task=f.save(event);await entered.promise;
+  assert.equal(f.state.version,1);
+  f.store.archive(event,f.state);
+  const archiveKey=PreferenceAPI.archivePrefix+OWNER+':'+event.eventId;
+  const archive=f.storage.getItem(archiveKey);
+  release.resolve();
+  const result=await task;
+  assert.equal(result.status,'archived');assert.equal(result.current,undefined);
+  assert.equal(result.receipt,undefined);assert.equal(f.store.list(OWNER).length,0);
+  assert.equal(preferenceWrites(f).length,1,'A sent RPC is not undone or replayed by the archive');
+  assert.equal((await f.save(event)).status,'archived');
+  assert.equal(f.storage.getItem(archiveKey),archive);
+  assert.equal(preferenceWrites(f).length,1);
+});
+
+test('R3 incomplete archive retains the exact pending event, blocks replay and permits explicit cleanup',async()=>{
+  const f=preferenceFixture(),event=await f.make({audio_voice:'m'});
+  f.state={...f.state,version:1};
+  f.storage.failRemove=true;
+  assert.throws(()=>f.store.archive(event,f.state));
+  assert.equal(f.store.archiveStatus(event),'incomplete');
+  assert.deepEqual(copy(f.store.list(OWNER)),[copy(event)]);
+  assert.throws(()=>f.store.put(event),error=>error.code==='KG_PREF_ARCHIVE_INCOMPLETE');
+  const result=await f.save(event);assert.equal(result.status,'blocked');
+  assert.equal(result.error.code,'KG_PREF_ARCHIVE_INCOMPLETE');assert.equal(preferenceWrites(f).length,0);
+  const archiveKey=PreferenceAPI.archivePrefix+OWNER+':'+event.eventId;
+  const archive=f.storage.getItem(archiveKey);
+  f.storage.failRemove=false;
+  f.store.archive(event,f.state);
+  assert.equal(f.store.archiveStatus(event),'archived');assert.equal(f.store.list(OWNER).length,0);
+  assert.equal(f.storage.getItem(archiveKey),archive,'Finishing local cleanup never rewrites the archive evidence');
+});
+
+test('R3 failed archive persistence or unreadable archive proof retains unarchived original recovery',async()=>{
+  const f=preferenceFixture(),event=await f.make({audio_voice:'m'});
+  f.state={...f.state,version:1};
+  f.storage.failSet=true;assert.throws(()=>f.store.archive(event,f.state));f.storage.failSet=false;
+  assert.equal(f.store.archiveStatus(event),'none');
+  const get=f.storage.getItem;
+  f.storage.getItem=key=>{
+    if(key.startsWith(PreferenceAPI.archivePrefix))throw Error('Synthetic archive read failure');
+    return get(key);
+  };
+  const result=await f.save(event);assert.equal(result.status,'storage-error');
+  assert.equal(preferenceWrites(f).length,0);assert.deepEqual(copy(f.store.list(OWNER)),[copy(event)]);
+  f.storage.getItem=get;
+  assert.equal(f.store.archiveStatus(event),'none');
+  f.store.archive(event,f.state);assert.equal(f.store.archiveStatus(event),'archived');
+});
+
+test('R3 archive proof is owner-bound even for the same fictional event ID',async()=>{
+  const f=preferenceFixture(),event=await f.make({audio_voice:'m'});
+  const other={...copy(event),ownerId:OTHER};
+  f.store.put(other);
+  f.state={...f.state,version:1};f.store.archive(event,f.state);
+  assert.equal(f.store.archiveStatus(event),'archived');assert.equal(f.store.archiveStatus(other),'none');
+  assert.deepEqual(copy(f.store.list(OTHER)),[other]);
+});
+
 // F2E2e: invented reports, atomic batch receipts and independent moderator
 // state. Native PostgreSQL CI remains authoritative for the candidate SQL contract.
 const FlagAPI=context.window.KGFlagSave,FLAG_RPC='kg_chart_f2_submit_flags';

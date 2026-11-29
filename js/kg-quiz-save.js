@@ -1067,6 +1067,28 @@
       if(!old||!same(old,e))throw err('The durable original preference event is missing or changed.','KG_PREF_STORAGE','storage-error');
       return old;
     };
+    // A terminal archive is evidence, not merely a key with the right
+    // prefix. A partially completed archive retains its pending original
+    // for explicit cleanup; it cannot be sent as a new mutation.
+    const archiveStatus=e=>{
+      validate(e);
+      const raw=storageTarget.getItem(archiveKey(e));
+      if(raw===null)return 'none';
+      const saved=JSON.parse(raw);
+      if(!exact(saved,['event','observed','archivedAt'])||!same(saved.event,e))
+        throw err('The original event could not be archived.','KG_PREF_STORAGE','storage-error');
+      instant(saved.archivedAt);
+      if(parseState(saved.observed,e,false).version<=e.expectedVersion)
+        throw err('The archive does not preserve a newer verified preference version.','KG_PREF_STORAGE','storage-error');
+      const pending=load(key(e));
+      if(pending&&!same(pending,e))throw invalid();
+      return pending?'incomplete':'archived';
+    };
+    const requireUnarchived=e=>{
+      const status=archiveStatus(e);
+      if(status==='archived')throw err('This preference event is archived.','KG_PREF_ARCHIVED','archived');
+      if(status==='incomplete')throw err('The archive is retained, but its pending record could not be cleared. Finish archiving the original change.','KG_PREF_ARCHIVE_INCOMPLETE','blocked');
+    };
     const list=ownerId=>{
       if(!uuid(ownerId))return [];
       const out=[],p=PREFIX+ownerId+':';
@@ -1085,30 +1107,24 @@
           expectedVersion:b.version,patch:cp(patch),originalState,createdAt:now()}));
       },
       put(e){
-        validate(e);const old=load(key(e));
+        validate(e);requireUnarchived(e);const old=load(key(e));
         if(old){if(!same(old,e))throw invalid();return cp(e);}
-        if(storageTarget.getItem(archiveKey(e))!==null)throw err('This preference event is archived.','KG_PREF_ARCHIVED','blocked');
         // Separate event keys preserve a run that finishes while an audio
         // request is uncertain. The server baseline serializes competing
         // events; none is silently rebased or overwritten locally.
         storageTarget.setItem(key(e),JSON.stringify(e));sameStored(e);return cp(e);
       },
-      list,sameStored,
-      remove(e){sameStored(e);storageTarget.removeItem(key(e));if(storageTarget.getItem(key(e))!==null)throw err('Preference recovery could not be cleared.','KG_PREF_STORAGE','storage-error');},
+      list,sameStored,archiveStatus,requireUnarchived,
+      remove(e){requireUnarchived(e);sameStored(e);storageTarget.removeItem(key(e));if(storageTarget.getItem(key(e))!==null)throw err('Preference recovery could not be cleared.','KG_PREF_STORAGE','storage-error');},
       archive(e,current){
         sameStored(e);const b=parseState(current,e);
         if(b.version<=e.expectedVersion)throw err('The original request may still complete. Retain it or retry it exactly.','KG_PREF_ARCHIVE_UNCERTAIN','blocked');
         const k=archiveKey(e),old=storageTarget.getItem(k);
         if(old!==null&&!same(JSON.parse(old).event,e))throw invalid();
         if(old===null)storageTarget.setItem(k,JSON.stringify({event:cp(e),observed:b,archivedAt:now()}));
-        const saved=JSON.parse(storageTarget.getItem(k));
-        if(!exact(saved,['event','observed','archivedAt'])||!same(saved.event,e))
-          throw err('The original event could not be archived.','KG_PREF_STORAGE','storage-error');
-        instant(saved.archivedAt);
-        if(parseState(saved.observed,e,false).version<=e.expectedVersion)
-          throw err('The archive does not preserve a newer verified preference version.','KG_PREF_STORAGE','storage-error');
+        if(archiveStatus(e)!=='incomplete')throw err('The original event could not be archived.','KG_PREF_STORAGE','storage-error');
         sameStored(e);storageTarget.removeItem(key(e));
-        if(storageTarget.getItem(key(e))!==null)throw err('The archived preference event is still pending on this device.','KG_PREF_STORAGE','storage-error');
+        if(archiveStatus(e)!=='archived')throw err('The archived preference event is still pending on this device.','KG_PREF_STORAGE','storage-error');
       },
     };
   }
@@ -1131,18 +1147,18 @@
     if(auth?.error||auth?.data?.session?.user?.id!==t.ownerId)
       throw err('The signed-in account no longer matches the preference owner.','KG_PREF_OWNER','blocked');
   }
-  async function call(o,t,name,args){
-    await owner(o,t);let result,thrown;
+  async function call(o,t,name,args,guard=()=>{}){
+    await owner(o,t);guard();let result,thrown;
     try{result=await o.client.rpc(name,args);}catch(e){thrown=e;}
-    await owner(o,t);
+    await owner(o,t);guard();
     if(thrown)throw rpcError(thrown);if(result?.error)throw rpcError(result.error);
     if(result?.saveDestination==='device')throw err('A device queue cannot confirm account preferences.','KG_PREF_DEVICE');
     return result?.data;
   }
-  async function read(o,t){
+  async function read(o,t,guard){
     const original=cp(t);
     return parseState(await call(o,original,'kg_chart_f2_my_preferences',{
-      p_expected_revision:original.revision,p_owner_id:original.ownerId}),original);
+      p_expected_revision:original.revision,p_owner_id:original.ownerId},guard),original);
   }
   function receipt(data,e){
     if(!obj(data)||data.owner_id!==e.ownerId||data.permission_revision!==e.revision||data.event_id!==e.eventId||
@@ -1170,14 +1186,25 @@
   async function perform(o,e){
     try{
       validate(e);checkScope(o,e);
-      try{o.store.sameStored(e);}catch(_){throw err('A durable original preference event is required before sending.','KG_PREF_STORAGE','storage-error');}
+      const guard=()=>{
+        try{o.store.requireUnarchived(e);o.store.sameStored(e);}
+        catch(error){
+          if(error?.code==='KG_PREF_ARCHIVED'||error?.code==='KG_PREF_ARCHIVE_INCOMPLETE')throw error;
+          throw err('A durable original preference event is required before sending.','KG_PREF_STORAGE','storage-error');
+        }
+      };
+      guard();
       const ack=receipt(await call(o,e,'kg_chart_f2_patch_preferences',{
         p_expected_revision:e.revision,p_owner_id:e.ownerId,p_event_id:e.eventId,
-        p_expected_version:e.expectedVersion,p_patch:cp(e.patch)}),e);
-      const current=await read(o,e);
+        p_expected_version:e.expectedVersion,p_patch:cp(e.patch)},guard),e);
+      const current=await read(o,e,guard);
+      guard();
       if(current.version<ack.current_version||(current.version===ack.event_version&&!matchesEvent(current,e)))
         throw err('Current preferences do not match the verified event receipt.','KG_PREF_READBACK');
-      try{o.store.remove(e);}catch(_){throw err('Preferences were acknowledged but recovery could not be cleared. Retry the original event.','KG_PREF_STORAGE','storage-error');}
+      try{o.store.remove(e);}catch(error){
+        if(error?.code==='KG_PREF_ARCHIVED'||error?.code==='KG_PREF_ARCHIVE_INCOMPLETE')throw error;
+        throw err('Preferences were acknowledged but recovery could not be cleared. Retry the original event.','KG_PREF_STORAGE','storage-error');
+      }
       return {status:current.version>ack.event_version?'superseded':'saved',event:cp(e),current,receipt:ack};
     }catch(error){return {status:error?.status||'pending',event:cp(e),error:detail(error)};}
   }
