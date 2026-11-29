@@ -4,6 +4,7 @@ import json
 import re
 import runpy
 import sys
+import subprocess
 from pathlib import Path
 
 root = Path(__file__).parent
@@ -68,7 +69,11 @@ def seed(n):
     # Model a historical completion with its original owner and timestamp,
     # not a fabricated evidence receipt. The current completion RPC remains
     # evidence-gated; this is synthetic fixture-owner setup.
-    query(f"INSERT INTO public.kg_chart_topic_completions(user_id,language_code,topic_id,completed_at) VALUES('{uid(n)}','my','food','2026-01-01T00:00:00Z');")
+    # The real completion trigger still requires the active owner claim.
+    # Like the earlier F2E2B historical fixture, retain the fixture-owner
+    # role for historical setup while supplying that verified synthetic UID.
+    claims = who(uid(n)).replace("SET ROLE authenticated;", "")
+    query(claims + f"INSERT INTO public.kg_chart_topic_completions(user_id,language_code,topic_id,completed_at) VALUES('{uid(n)}','my','food','2026-01-01T00:00:00Z');")
     value(who(uid(n)) + f"SELECT public.kg_chart_f2_level_state({r},'my');")
     return r, d
 
@@ -178,4 +183,8 @@ def main(stage):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1])
+    try:
+        main(sys.argv[1])
+    except subprocess.CalledProcessError as error:
+        print(error.stderr, file=sys.stderr)
+        raise
