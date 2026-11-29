@@ -270,7 +270,10 @@ def freeze_managed():
     query(ADMIN + a["publish"](2, EMPTY, email(1)))
     assert snapshot(1)["revision"] == 3 and snapshot(1)["languages"] == []
     draft = quiz_draft()
-    denied(who(1) + recovery["call"](draft, 2), "40001")
+    # The final F2E2b facade denies missing language scope before testing
+    # revisions. Both the old and current revision must fail after revoke.
+    denied(who(1) + recovery["call"](draft, 2), "42501")
+    denied(who(1) + recovery["call"](draft, 3), "42501")
     recovery["verify"](draft)
     assert value(f"SELECT ready FROM {E} WHERE owner_id='{uid(1)}';") == "t"
     print("F3A_MANAGED_DESTRUCTIVE_SHORTCUTS_BLOCKED_NORMAL_F2_GRANTS_HISTORY_PRESERVED_PASS", flush=True)
