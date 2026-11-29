@@ -296,6 +296,46 @@ function assertR1AFileScope(base){
   }
 }
 
+// R1B is independently pinned to the merged R1A checkpoint. It admits
+// recovery ownership and cancellation only, not further auth or queue changes.
+const R1B_REVIEW_BASE='743c87008e6874146e5fa507e61a4eac4477a6e0';
+const R1B_ALLOWED_FILES=new Set([
+  'offline/runtime.js','offline/tests/quiz-save-queue.test.mjs',
+  'tools/check-f1-review-scope.mjs','tools/tests/u4b2b3d-review-scope.test.mjs',
+]);
+
+function normalizeR1BRuntime(input){
+  let source=input;
+  const oldLock='    accountEpoch++;readinessReport=null;heldOutboxReview=null;';
+  const newLock='    accountEpoch++;cancelRecoveryTransactions();readinessReport=null;heldOutboxReview=null;';
+  const oldAt=uniquePosition(source,oldLock,true),newAt=uniquePosition(source,newLock,true);
+  assert((oldAt===-1)!==(newAt===-1),'Missing or duplicate recovery cancellation hook');
+  source=source.replace(newLock,oldLock);
+  const recoveryHelper=uniquePosition(source,'  // R1B: immutable recovery ownership and cancellable IDB transactions.',true);
+  const exportAt=uniquePosition(source,'  async function exportRecovery() {');
+  const importAt=uniquePosition(source,'  async function importRecovery(file) {');
+  const end=uniquePosition(source,'  const esc =');
+  const start=recoveryHelper===-1?exportAt:recoveryHelper;
+  assert(start<=exportAt&&exportAt<importAt&&importAt<end,'Invalid R1B recovery boundary');
+  source=source.slice(0,start)+'  /* reviewed recovery ownership */\n'+source.slice(end);
+  const uiHelper=uniquePosition(source,'    const runRecovery=action=>{',true);
+  const exportUI=uniquePosition(source,"    node.querySelector('#kg-export')?.addEventListener('click',");
+  const importUI=uniquePosition(source,"    node.querySelector('#kg-import')?.addEventListener('change',");
+  const afterUI=uniquePosition(source,"    node.querySelector('#kg-auto')?.addEventListener('change',");
+  const uiStart=uiHelper===-1?exportUI:uiHelper;
+  assert(uiStart<=exportUI&&exportUI<importUI&&importUI<afterUI,'Invalid recovery panel boundary');
+  return source.slice(0,uiStart)+'    /* reviewed recovery error presentation */\n'+source.slice(afterUI);
+}
+export function assertR1BRuntimeReviewScope(before,after){
+  for(const flag of R1A_FLAGS)uniquePosition(after,'const '+flag+' = false;');
+  assert.equal(normalizeR1BRuntime(before),normalizeR1BRuntime(after),
+    'R1B must not change authentication, sync, pack, quiz, outbox or unrelated runtime paths');
+}
+function assertR1BFileScope(base){
+  const paths=execFileSync('git',['diff','--name-only',base,'HEAD'],{encoding:'utf8'}).trim().split('\n').filter(Boolean);
+  for(const path of paths)assert(R1B_ALLOWED_FILES.has(path),'Unreviewed R1B file: '+path);
+}
+
 export function assertF1ReviewScope(before, after) {
   assert(after.includes('const U3C1_SCOPED_UI_ENABLED = false;'), 'Restricted UI activation must remain OFF');
   assert.equal(normalizeF1Source(after), normalizeF1Source(before),
@@ -341,9 +381,14 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     const runtimeBefore=execFileSync('git',['show',base+':offline/runtime.js'],{encoding:'utf8',maxBuffer:1024*1024});
     assertR1ARuntimeReviewScope(runtimeBefore,readFileSync('offline/runtime.js','utf8'));
     assertR1AFileScope(base);
+  } else if(base===R1B_REVIEW_BASE){
+    assert.equal(before,after,'R1B canonical learner source must be unchanged');
+    const runtimeBefore=execFileSync('git',['show',base+':offline/runtime.js'],{encoding:'utf8',maxBuffer:1024*1024});
+    assertR1BRuntimeReviewScope(runtimeBefore,readFileSync('offline/runtime.js','utf8'));
+    assertR1BFileScope(base);
   } else assertF1ReviewScope(before, after);
   const audioBefore = execFileSync('git', ['show', `${base}:js/kg-audio.js`], {encoding: 'utf8', maxBuffer: 1024 * 1024});
-  if(base===R1A_REVIEW_BASE)assert.equal(audioBefore,readFileSync('js/kg-audio.js','utf8'),'R1A audio source must be unchanged');
+  if(base===R1A_REVIEW_BASE||base===R1B_REVIEW_BASE)assert.equal(audioBefore,readFileSync('js/kg-audio.js','utf8'),'R1A/R1B audio source must be unchanged');
   assertAudioPreferenceReviewScope(audioBefore, readFileSync('js/kg-audio.js', 'utf8'));
   console.log('F1_REVIEW_SCOPE_PASS: unrelated learner source, restricted UI gate and audio playback/security preserved');
 }

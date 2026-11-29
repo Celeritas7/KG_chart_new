@@ -81,10 +81,14 @@ async function harness({indexedDB=new IDBFactory(),owner=UID,seed=true,restricte
     ['active:'+owner+':my','fixture-pack'],['pack:fixture-pack',pack],
     ['active-caches:'+owner,[pack.cacheName]],
   ]);
-  const state={rows:{},writes:[],levelCalls:0,exportBlob:null};
-  const live={auth:{getUser:async()=>({data:{user:{id:owner,email}},error:null}),
-    getSession:async()=>({data:{session:{user:{id:owner,email}}},error:null}),
-    signOut:async()=>({error:null}),onAuthStateChange:()=>({data:{subscription:{unsubscribe(){}}}})},
+  const state={rows:{},writes:[],levelCalls:0,exportBlob:null,downloads:[],readHook:null};
+  let sdkOwner=owner,authCallback=()=>{};
+  const emailFor=id=>id===UID?'learner@example.test':'other@example.test';
+  const sdkUser=()=>sdkOwner?{id:sdkOwner,email:emailFor(sdkOwner)}:null;
+  const live={auth:{getUser:async()=>({data:{user:sdkUser()},error:null}),
+    getSession:async()=>({data:{session:sdkOwner?{user:sdkUser()}:null},error:null}),
+    signOut:async()=>{sdkOwner=null;authCallback('SIGNED_OUT',null);return {error:null};},
+    onAuthStateChange:callback=>{authCallback=callback;return {data:{subscription:{unsubscribe(){authCallback=()=>{};}}}};}},
     from:table=>new RemoteQuery(table,state),
     rpc:async name=>{
       if(name==='kg_chart_check_level_up'){state.levelCalls++;return {data:2,error:null};}
@@ -97,10 +101,36 @@ async function harness({indexedDB=new IDBFactory(),owner=UID,seed=true,restricte
     static createObjectURL(blob){state.exportBlob=blob;return 'blob:fixture';}
     static revokeObjectURL(){}
   }
+  // Instrument the actual adapter connection only. The hook runs in the
+  // real IDB request's success event, before the runtime's callback; no
+  // production recovery functions are replaced and no synthetic commit.
+  const observedIDB={open(...args){
+    const req=indexedDB.open(...args);
+    req.addEventListener('success',()=>{
+      const db=req.result,transaction=db.transaction.bind(db);
+      db.transaction=(...args)=>{
+        const tx=transaction(...args),objectStore=tx.objectStore.bind(tx);
+        tx.objectStore=name=>{
+          const store=objectStore(name);
+          for(const method of ['get','getAll']){
+            const read=store[method].bind(store);
+            store[method]=(...args)=>{
+              const request=read(...args);
+              request.addEventListener('success',()=>state.readHook?.({name,method,key:args[0],mode:tx.mode}));
+              return request;
+            };
+          }
+          return store;
+        };
+        return tx;
+      };
+    });
+    return req;
+  }};
   const context={window:{},document:{getElementById:()=>null,addEventListener(){},hidden:false,
-      createElement:()=>({click(){},remove(){}}),body:{appendChild(){}}},
+      createElement:()=>({click(){state.downloads.push(this.download);},remove(){}}),body:{appendChild(){}}},
     navigator:nav,location:{href:'http://localhost/',hash:''},addEventListener(){},
-    BroadcastChannel:class{addEventListener(){}postMessage(){}},indexedDB,
+    BroadcastChannel:class{addEventListener(){}postMessage(){}},indexedDB:observedIDB,
     URL:TestURL,Response,Headers,TextEncoder,Blob,AbortController,crypto:webcrypto,
     setTimeout:(fn,ms)=>{const id=setTimeout(fn,ms);id.unref?.();return id;},clearTimeout,
     fetch:async()=>({ok:false}),console};
@@ -108,7 +138,15 @@ async function harness({indexedDB=new IDBFactory(),owner=UID,seed=true,restricte
   vm.runInNewContext(pictures+'\n'+source,context,{filename:'offline/runtime.js'});
   await context.window.KGOffline.ready;
   const api=context.window.KGOffline,client=api.wrapClient(live);
-  return {indexedDB,client,api,nav,state,pack,
+  client.auth.onAuthStateChange(()=>{});
+  const switchTo=async id=>{
+    nav.onLine=true;
+    sdkOwner=id;
+    authCallback('SIGNED_IN',{user:sdkUser()});
+    await api.afterVerified(sdkUser());
+    assert.equal(api.status().ownerId,id);
+  };
+  return {indexedDB,client,api,nav,state,pack,switchTo,
     rows:table=>read(indexedDB,'kv',`rows:${owner}:${table}`),
     queue:()=>read(indexedDB,'outbox'),checks:()=>read(indexedDB,'kv','quiz-answer-checks:'+owner)};
 }
@@ -281,4 +319,167 @@ test('recovery export and import preserve incomplete-quiz guards without changin
   await assert.rejects(restored.api.importRecovery(new Blob([JSON.stringify(colour)])),/does not match/,
     'Recovery cannot attach an answer guard to a session-only quiz type');
   assert.deepEqual(await restored.checks(),saved.quizAnswerChecks);
+});
+
+
+// R1B: same adapter, IndexedDB transactions and account switch as the app.
+// All identities, queues and records are fictional.
+const RATINGS='kg_chart_user_ratings',PREFS='kg_chart_user_prefs';
+const E1='12121212-1212-4212-8212-121212121212';
+const E2='13131313-1313-4313-8313-131313131313';
+const rate=(id,word,rating)=>({user_id:id,language_code:'my',vocabulary_id:word,rating,updated_at:STAMP});
+const eventFor=(id,ownerId,sequence,row)=>({id,ownerId,sequence,table:RATINGS,kind:'upsert',row,filters:[],at:STAMP,state:'pending'});
+const aRate=rate(UID,'a-only',4),bRate=rate(OTHER,'b-only',2);
+const aEvent=eventFor(E1,UID,7,aRate),bEvent=eventFor(E2,OTHER,3,bRate);
+const aPrefs={user_id:UID,audio_voice:'m'},bPrefs={user_id:OTHER,audio_voice:'f'};
+const rowKeyFor=(id,table)=>'rows:'+id+':'+table;
+const toFile=payload=>new Blob([JSON.stringify(payload)],{type:'application/json'});
+async function seedOwners(h,{includeA=true}={}){
+  const items=[
+    [rowKeyFor(OTHER,RATINGS),[bRate]],[rowKeyFor(OTHER,PREFS),[bPrefs]],
+  ];
+  if(includeA)items.push([rowKeyFor(UID,RATINGS),[aRate]],[rowKeyFor(UID,PREFS),[aPrefs]]);
+  await write(h.indexedDB,'kv',items);
+  await write(h.indexedDB,'outbox',[[null,bEvent],...(includeA?[[null,aEvent]]:[])]);
+}
+async function originalRecovery(){
+  const h=await harness();
+  await seedOwners(h);
+  await h.client.from(SESSIONS).insert(session());
+  await h.api.exportRecovery();
+  return JSON.parse(await h.state.exportBlob.text());
+}
+async function preserved(h,expectedA){
+  assert.deepEqual(await read(h.indexedDB,'kv',rowKeyFor(UID,RATINGS)),expectedA);
+  assert.deepEqual(await read(h.indexedDB,'kv',rowKeyFor(OTHER,RATINGS)),[bRate]);
+  assert.deepEqual(await read(h.indexedDB,'kv',rowKeyFor(OTHER,PREFS)),[bPrefs]);
+  assert.deepEqual(await read(h.indexedDB,'outbox',E2),bEvent);
+  assert.deepEqual(await read(h.indexedDB,'kv','pack:fixture-pack'),h.pack);
+}
+const accountChanged=/Account changed during recovery/;
+
+test('R1B fresh exports retain owner, exact records, event ordering, check keys and filename',async()=>{
+  const h=await harness();await seedOwners(h);
+  await h.client.from(SESSIONS).insert(session());
+  const before=(await h.queue()).filter(e=>e.ownerId===UID).sort((a,b)=>a.sequence-b.sequence);
+  await h.api.exportRecovery();
+  const saved=JSON.parse(await h.state.exportBlob.text());
+  assert.equal(saved.format,'kg-chart-unsynced-recovery');assert.equal(saved.version,1);
+  assert.equal(saved.ownerId,UID);assert.equal(saved.email,'learner@example.test');
+  assert.deepEqual(saved.tables[RATINGS],[aRate]);assert.deepEqual(saved.tables[PREFS],[aPrefs]);
+  assert.deepEqual(saved.outbox,before);assert.deepEqual(saved.quizAnswerChecks,await h.checks());
+  assert.match(h.state.downloads[0],new RegExp('^kg-chart-unsynced-'+UID+'-\\d{4}-\\d{2}-\\d{2}\\.json$'));
+  await h.switchTo(OTHER);await h.api.exportRecovery();
+  const b=JSON.parse(await h.state.exportBlob.text());
+  assert.equal(b.ownerId,OTHER);assert.deepEqual(b.tables[RATINGS],[bRate]);
+  assert.deepEqual(b.tables[PREFS],[bPrefs]);assert.deepEqual(b.outbox,[bEvent]);
+  assert.deepEqual(b.quizAnswerChecks,{});
+  await h.switchTo(UID);await h.api.exportRecovery();
+  const a=JSON.parse(await h.state.exportBlob.text());
+  assert.deepEqual(a.tables,saved.tables);assert.deepEqual(a.outbox,saved.outbox);
+  assert.deepEqual(a.quizAnswerChecks,saved.quizAnswerChecks);
+  await preserved(h,[aRate]);
+});
+
+for(const transition of ['logout','switch','return']){
+  for(const boundary of ['rating','outbox']){
+    test('R1B export '+boundary+' read rejects obsolete '+transition+' without downloading',async()=>{
+      const h=await harness();await seedOwners(h);
+      let changed;
+      h.state.readHook=info=>{
+        if(info.mode!=='readonly'||(boundary==='rating'
+          ?info.name!=='kv'||info.key!==rowKeyFor(UID,RATINGS)
+          :info.name!=='outbox'||info.method!=='getAll'))return;
+        h.state.readHook=null;
+        changed=transition==='logout'?h.client.auth.signOut():h.switchTo(OTHER);
+      };
+      await assert.rejects(h.api.exportRecovery(),accountChanged);
+      assert.ok(changed,'The actual recovery IDB read boundary was reached');
+      await changed;
+      if(transition==='return')await h.switchTo(UID);
+      assert.equal(h.state.downloads.length,0);assert.equal(h.state.exportBlob,null);
+      await preserved(h,[aRate]);
+      assert.deepEqual(await read(h.indexedDB,'outbox',E1),aEvent);
+      if(transition==='return'){
+        await h.api.exportRecovery();
+        const fresh=JSON.parse(await h.state.exportBlob.text());
+        assert.equal(fresh.ownerId,UID);assert.deepEqual(fresh.outbox,[aEvent]);
+      }
+    });
+  }
+  test('R1B import file read rejects obsolete '+transition+' without writing',async()=>{
+    const saved=await originalRecovery(),h=await harness();
+    await seedOwners(h,{includeA:false});
+    let release;
+    const file={size:1,text:()=>new Promise(resolve=>{release=resolve;})};
+    const rejection=assert.rejects(h.api.importRecovery(file),accountChanged);
+    assert.equal(typeof release,'function');
+    if(transition==='logout')await h.client.auth.signOut();
+    else {await h.switchTo(OTHER);if(transition==='return')await h.switchTo(UID);}
+    release(JSON.stringify(saved));await rejection;
+    await preserved(h,undefined);
+    assert.equal(await read(h.indexedDB,'outbox',E1),undefined);
+    assert.equal(await h.rows(SESSIONS),undefined);assert.equal(await h.checks(),undefined);
+    assert.doesNotMatch(h.api.status().progress.phase,/Recovered/);
+    if(transition==='return'){
+      await h.api.importRecovery(toFile(saved));
+      assert.deepEqual(await h.checks(),saved.quizAnswerChecks);
+      await preserved(h,[aRate]);
+    }
+  });
+}
+
+for(const boundary of ['queue','table','checks','nested-session','nested-answer']){
+  test('R1B import rolls back all writes at '+boundary+' transaction callback',async()=>{
+    const saved=await originalRecovery(),h=await harness();await seedOwners(h,{includeA:false});
+    let changed,sessionReads=0,answerReads=0;
+    h.state.readHook=info=>{
+      if(info.mode!=='readwrite')return;
+      if(info.key===rowKeyFor(UID,SESSIONS))sessionReads++;
+      if(info.key===rowKeyFor(UID,ANSWERS))answerReads++;
+      const hit=boundary==='queue'?info.name==='outbox'&&info.key===E1:
+        boundary==='table'?info.key===rowKeyFor(UID,RATINGS):
+        boundary==='checks'?info.key==='quiz-answer-checks:'+UID:
+        boundary==='nested-session'?info.key===rowKeyFor(UID,SESSIONS)&&sessionReads===2:
+        info.key===rowKeyFor(UID,ANSWERS)&&answerReads===2;
+      if(!hit)return;
+      h.state.readHook=null;
+      changed=h.switchTo(OTHER);
+    };
+    await assert.rejects(h.api.importRecovery(toFile(saved)),accountChanged);
+    assert.ok(changed,'The actual transaction callback boundary was reached');
+    await changed;await h.switchTo(UID);
+    await preserved(h,undefined);
+    assert.equal(await h.rows(PREFS),undefined);assert.equal(await h.rows(SESSIONS),undefined);
+    assert.equal(await h.rows(ANSWERS),undefined);assert.equal(await h.checks(),undefined);
+    assert.deepEqual(await h.queue(),[bEvent]);
+    assert.doesNotMatch(h.api.status().progress.phase,/Recovered/);
+    await h.api.importRecovery(toFile(saved));
+    await preserved(h,[aRate]);
+    assert.deepEqual(await h.rows(SESSIONS),saved.tables[SESSIONS]);
+    assert.deepEqual(await h.checks(),saved.quizAnswerChecks);
+    const imported=(await h.queue()).filter(e=>e.ownerId===UID).sort((a,b)=>a.sequence-b.sequence);
+    assert.deepEqual(imported,saved.outbox);
+    await h.api.importRecovery(toFile(saved));
+    assert.deepEqual((await h.queue()).filter(e=>e.ownerId===UID).sort((a,b)=>a.sequence-b.sequence),imported);
+  });
+}
+
+test('R1B durable owner mismatch blocks export and import without touching either owner',async()=>{
+  const saved=await originalRecovery(),h=await harness();await seedOwners(h,{includeA:false});
+  await write(h.indexedDB,'kv',[['active-owner',OTHER]]);
+  await assert.rejects(h.api.exportRecovery(),accountChanged);
+  await assert.rejects(h.api.importRecovery(toFile(saved)),accountChanged);
+  assert.equal(h.state.downloads.length,0);
+  await preserved(h,undefined);assert.deepEqual(await h.queue(),[bEvent]);
+});
+
+test('R1B cross-owner event ID collision aborts the entire recovery transaction',async()=>{
+  const saved=await originalRecovery(),h=await harness();await seedOwners(h,{includeA:false});
+  saved.outbox.push(eventFor(E2,UID,8,aRate));
+  await assert.rejects(h.api.importRecovery(toFile(saved)),/event ID belongs to another account/);
+  await preserved(h,undefined);
+  assert.equal(await h.rows(SESSIONS),undefined);assert.equal(await h.checks(),undefined);
+  assert.deepEqual(await h.queue(),[bEvent]);
+  assert.doesNotMatch(h.api.status().progress.phase,/Recovered/);
 });

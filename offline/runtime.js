@@ -1847,7 +1847,7 @@
   function lockAccount() {
     // Revoke presentation synchronously, before any async storage operation.
     // Persist only the captured owner; never clear a newer active pointer.
-    accountEpoch++;readinessReport=null;heldOutboxReview=null;
+    accountEpoch++;cancelRecoveryTransactions();readinessReport=null;heldOutboxReview=null;
     devicePlatform='';deviceChecks=Object.create(null);
     deviceOfflineEvidence=null;deviceEvidenceWasOffline=false;deviceCheckMessage='';
     cachedAccessRecord=null;accessView={state:'blocked',reason:'signed_out',revision:null};
@@ -2014,42 +2014,123 @@
     worker?.postMessage({type:'KG_OFFLINE_CHECK_SHELL'});
   }
 
+  // R1B: immutable recovery ownership and cancellable IDB transactions.
+  // accountEpoch changes even when a user leaves and returns to the same ID.
+  const recoveryTransactions=new Set();
+  const recoveryChanged=()=>Error('Account changed during recovery. Saved work is retained.');
+  function captureRecovery(message) {
+    if(!currentEnrollment())throw Error(message);
+    const id=owner,email=enrollment.email,epoch=accountEpoch,verifiedEnrollment=enrollment;
+    const check=()=>{
+      if(owner!==id || accountEpoch!==epoch || enrollment!==verifiedEnrollment ||
+         !currentEnrollment() || enrollment.email!==email)throw recoveryChanged();
+    };
+    return Object.freeze({id,email,epoch,lastSync,check,key:table=>`rows:${id}:${table}`});
+  }
+
+  function cancelRecoveryTransactions() {
+    for(const cancel of recoveryTransactions)cancel(recoveryChanged());
+  }
+
+  function recoveryTransaction(scope,mode,task) {
+    return new Promise((resolve,reject)=>{
+      scope.check();
+      const tx=db.transaction(['kv','outbox'],mode);
+      let failure=null,result;
+      const cancel=error=>{
+        failure=failure||error;
+        // If the transaction has already committed, oncomplete still rejects
+        // stale publication. A completed transaction cannot be rolled back.
+        try{tx.abort();}catch(_){}
+      };
+      recoveryTransactions.add(cancel);
+      const onRead=(req,handler)=>{
+        req.onsuccess=()=>{
+          try{scope.check();handler(req.result);}
+          catch(error){cancel(error);}
+        };
+      };
+      tx.onabort=()=>{
+        recoveryTransactions.delete(cancel);
+        reject(failure||tx.error||Error('Recovery transaction was not saved.'));
+      };
+      tx.oncomplete=()=>{
+        recoveryTransactions.delete(cancel);
+        try{if(failure)throw failure;scope.check();resolve(result);}
+        catch(error){reject(error);}
+      };
+      // Check the durable active pointer and enrollment in the same
+      // transaction as the snapshot/merge, not only in memory.
+      try{
+        const kv=tx.objectStore('kv');
+        onRead(kv.get('active-owner'),active=>{
+          if(active!==scope.id)throw recoveryChanged();
+          onRead(kv.get('enroll:'+scope.id),record=>{
+            if(!record || record.id!==scope.id || record.unlocked!==true || record.email!==scope.email)
+              throw recoveryChanged();
+            result=task(tx,onRead);
+          });
+        });
+      }catch(error){cancel(error);}
+    });
+  }
+
   async function exportRecovery() {
-    if(!currentEnrollment()) throw Error('Sign in to export this account’s unsynchronized work.');
-    const tables={};
-    for(const table of PERSONAL_TABLES) tables[table]=await get(accountKey(table))||[];
-    const payload={format:'kg-chart-unsynced-recovery',version:1,exportedAt:now(),ownerId:owner,
-      email:enrollment.email,lastSync,outbox:await outbox(),tables,
-      quizAnswerChecks:await get(quizChecksKey(owner))||{}};
+    const scope=captureRecovery('Sign in to export this account’s unsynchronized work.');
+    const {id,email,key,check}=scope;
+    // One readonly snapshot covers all personal rows, the queue and quiz
+    // checks, with immutable keys. No mixed-owner or mid-write snapshot.
+    const snapshot=await recoveryTransaction(scope,'readonly',(tx,onRead)=>{
+      const kv=tx.objectStore('kv'),data={tables:{},outbox:[],quizAnswerChecks:{}};
+      for(const table of PERSONAL_TABLES)
+        onRead(kv.get(key(table)),rows=>{data.tables[table]=rows||[];});
+      onRead(tx.objectStore('outbox').getAll(),events=>{
+        data.outbox=events.filter(event=>event.ownerId===id)
+          .sort((a,b)=>(a.sequence||0)-(b.sequence||0)||a.at.localeCompare(b.at)||
+            ((a.table===TABLES.sessions?-1:a.table===TABLES.answers?1:0)-(b.table===TABLES.sessions?-1:b.table===TABLES.answers?1:0)));
+      });
+      onRead(kv.get(quizChecksKey(id)),checks=>{data.quizAnswerChecks=checks||{};});
+      return data;
+    });
+    check();
+    const payload={format:'kg-chart-unsynced-recovery',version:1,exportedAt:now(),ownerId:id,
+      email,lastSync:scope.lastSync,outbox:snapshot.outbox,tables:snapshot.tables,
+      quizAnswerChecks:snapshot.quizAnswerChecks};
     const blob=new Blob([JSON.stringify(payload,null,2)],{type:'application/json'});
     const url=URL.createObjectURL(blob);
-    const a=document.createElement('a');a.href=url;a.download=`kg-chart-unsynced-${owner}-${new Date().toISOString().slice(0,10)}.json`;
-    document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);
+    try{
+      check();
+      const a=document.createElement('a');a.href=url;a.download=`kg-chart-unsynced-${id}-${new Date().toISOString().slice(0,10)}.json`;
+      document.body.appendChild(a);
+      try{check();a.click();}finally{a.remove();}
+    }finally{setTimeout(()=>URL.revokeObjectURL(url),30000);}
   }
 
   async function importRecovery(file) {
-    if(!currentEnrollment()) throw Error('Sign in as the original account before importing a recovery file.');
+    const scope=captureRecovery('Sign in as the original account before importing a recovery file.');
+    const {id,email,key,check}=scope;
     if(!file || file.size>25*1048576) throw Error('Select a KG Chart recovery JSON file smaller than 25 MB.');
-    const saved=JSON.parse(await file.text());
-    if(saved.format!=='kg-chart-unsynced-recovery' || saved.version!==1 || saved.ownerId!==owner ||
-      saved.email?.toLowerCase()!==enrollment.email || !Array.isArray(saved.outbox))
+    const text=await file.text();check();
+    const saved=JSON.parse(text);
+    if(saved.format!=='kg-chart-unsynced-recovery' || saved.version!==1 || saved.ownerId!==id ||
+      saved.email?.toLowerCase()!==email || !Array.isArray(saved.outbox))
       throw Error('Recovery account or format does not match this authorized login. Nothing was imported.');
     for(const event of saved.outbox) {
-      if(event.ownerId!==owner || !WRITABLE_TABLES.has(event.table) || !/^[a-f0-9-]{36}$/i.test(event.id) ||
+      if(event.ownerId!==id || !WRITABLE_TABLES.has(event.table) || !/^[a-f0-9-]{36}$/i.test(event.id) ||
         !['insert','upsert','update','delete'].includes(event.kind) || !event.row || typeof event.row!=='object' ||
-        event.row.user_id && event.row.user_id!==owner) throw Error('Recovery contains an invalid account-bound change.');
+        event.row.user_id && event.row.user_id!==id) throw Error('Recovery contains an invalid account-bound change.');
     }
     const tables=Object.entries(saved.tables||{}).filter(([t])=>PERSONAL_TABLES.has(t));
     for(const [table,rows] of tables){
-      if(!Array.isArray(rows) || rows.length>100000 || rows.some(row=>row.user_id && row.user_id!==owner ||
-        table===TABLES.levels && row.email!==enrollment.email)) throw Error('Recovery contains rows for a different account.');
+      if(!Array.isArray(rows) || rows.length>100000 || rows.some(row=>row.user_id && row.user_id!==id ||
+        table===TABLES.levels && row.email!==email)) throw Error('Recovery contains rows for a different account.');
     }
     const savedChecks=saved.quizAnswerChecks||{};
     if(typeof savedChecks!=='object' || Array.isArray(savedChecks) || Object.keys(savedChecks).length>100000)
       throw Error('Recovery quiz checks are invalid. Nothing was imported.');
     const savedSessions=saved.tables?.[TABLES.sessions]||[];
-    for(const [id,check] of Object.entries(savedChecks)) {
-      const session=savedSessions.find(row=>row.id===id && row.user_id===owner);
+    for(const [sessionId,check] of Object.entries(savedChecks)) {
+      const session=savedSessions.find(row=>row.id===sessionId && row.user_id===id);
       if(!check || typeof check!=='object' || Array.isArray(check) ||
         !session || !QUIZ_ANSWER_TYPES.has(session.quiz_type) ||
         !session.language_code || check.language_code!==session.language_code ||
@@ -2059,48 +2140,52 @@
         check.total_questions!==session.total_questions || check.correct_answers!==session.correct_answers)
         throw Error('Recovery quiz check does not match its owned session. Nothing was imported.');
     }
-    let recoveryError=null;
-    await transact(['kv','outbox'],tx=>{
+    check();
+    await recoveryTransaction(scope,'readwrite',(tx,onRead)=>{
       const kv=tx.objectStore('kv'),queue=tx.objectStore('outbox');
       for(const event of saved.outbox) {
-        const req=queue.get(event.id);
-        req.onsuccess=()=>{if(!req.result)queue.put(event);};
+        onRead(queue.get(event.id),existing=>{
+          if(existing && existing.ownerId!==id)
+            throw Error('Recovery event ID belongs to another account. Nothing was imported.');
+          if(!existing)queue.put(event);
+        });
       }
       for(const [table,rows] of tables){
-        const key=accountKey(table),req=kv.get(key);
-        req.onsuccess=()=>{
-          const old=req.result||[],unique=PRIMARY[table]||['id'];
+        const tableKey=key(table);
+        onRead(kv.get(tableKey),oldRows=>{
+          const old=oldRows||[],unique=PRIMARY[table]||['id'];
           const existing=new Set(old.map(r=>rowKey(r,unique)));
-          kv.put([...old,...rows.filter(r=>{const k=rowKey(r,unique);if(existing.has(k))return false;existing.add(k);return true;})],key);
-        };
+          kv.put([...old,...rows.filter(r=>{const k=rowKey(r,unique);if(existing.has(k))return false;existing.add(k);return true;})],tableKey);
+        });
       }
       if(Object.keys(savedChecks).length) {
-        const checksReq=kv.get(quizChecksKey(owner));
-        checksReq.onsuccess=()=>{
+        onRead(kv.get(quizChecksKey(id)),oldChecks=>{
           // These reads follow the table merge writes already queued above.
-          const sessionsReq=kv.get(accountKey(TABLES.sessions));
-          sessionsReq.onsuccess=()=>{
-            const answersReq=kv.get(accountKey(TABLES.answers));
-            answersReq.onsuccess=()=>{
-              const checks=checksReq.result||{};
-              for(const [id,check] of Object.entries(savedChecks)) {
-                const row=(sessionsReq.result||[]).find(row=>row.id===id && row.user_id===owner);
-                if(!row || Object.entries(check).some(([key,value])=>row[key]!==value)) {
-                  recoveryError=Error('Recovery conflicts with a saved quiz session. Nothing was imported.');
-                  tx.abort();return;
-                }
-                if(!checks[id]) checks[id]={...check};
-                if(quizAnswersComplete(checks[id],(answersReq.result||[]).filter(row=>row.session_id===id)))
-                  delete checks[id];
+          onRead(kv.get(key(TABLES.sessions)),sessions=>{
+            onRead(kv.get(key(TABLES.answers)),answers=>{
+              const checks=oldChecks||{};
+              for(const [sessionId,check] of Object.entries(savedChecks)) {
+                const row=(sessions||[]).find(row=>row.id===sessionId && row.user_id===id);
+                if(!row || Object.entries(check).some(([key,value])=>row[key]!==value))
+                  throw Error('Recovery conflicts with a saved quiz session. Nothing was imported.');
+                if(!checks[sessionId]) checks[sessionId]={...check};
+                if(quizAnswersComplete(checks[sessionId],(answers||[]).filter(row=>row.session_id===sessionId)))
+                  delete checks[sessionId];
               }
-              kv.put(checks,quizChecksKey(owner));
-            };
-          };
-        };
+              kv.put(checks,quizChecksKey(id));
+            });
+          });
+        });
       }
-    }).catch(error=>{throw recoveryError||error;});
-    progress.phase=`Recovered ${saved.outbox.length} queued changes for ${enrollment.email}. Verify and synchronize when online.`;
-    await updatePending();
+    });
+    check();
+    // Publish only a count read for the captured owner. Never call the
+    // mutable-owner updatePending() after a recovery await.
+    const events=await request(db.transaction('outbox').objectStore('outbox').getAll());
+    check();
+    pendingCount=events.filter(event=>event.ownerId===id).length;
+    progress.phase=`Recovered ${saved.outbox.length} queued changes for ${email}. Verify and synchronize when online.`;
+    notify();
   }
 
   const esc = value => String(value ?? '').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -2275,8 +2360,15 @@
     node.querySelector('#kg-verify')?.addEventListener('click',()=>verifyOffline().catch(e=>{progress.phase=e.message;notify();}));
     node.querySelector('#kg-report')?.addEventListener('click',exportReadiness);
     node.querySelector('#kg-repair')?.addEventListener('click',()=>window.KGRepairShell?.().catch(e=>{progress.phase=e.message;notify();}));
-    node.querySelector('#kg-export')?.addEventListener('click',()=>exportRecovery().catch(e=>{syncError=humanError(e);notify();}));
-    node.querySelector('#kg-import')?.addEventListener('change',e=>importRecovery(e.target.files?.[0]).catch(err=>{syncError=humanError(err);notify();}));
+    const runRecovery=action=>{
+      const id=owner,epoch=accountEpoch;
+      action().catch(error=>{
+        // An obsolete operation must not update a newer owner's panel.
+        if(owner===id && accountEpoch===epoch){syncError=humanError(error);notify();}
+      });
+    };
+    node.querySelector('#kg-export')?.addEventListener('click',()=>runRecovery(()=>exportRecovery()));
+    node.querySelector('#kg-import')?.addEventListener('change',e=>runRecovery(()=>importRecovery(e.target.files?.[0])));
     node.querySelector('#kg-auto')?.addEventListener('change',e=>{options.autoUpdate=e.target.checked;saveOptions();});
     node.querySelector('#kg-wifi')?.addEventListener('change',e=>{options.wifiOnly=e.target.checked;saveOptions();});
   }

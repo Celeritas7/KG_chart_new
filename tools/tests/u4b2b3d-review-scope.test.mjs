@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {assertF1ReviewScope,assertAudioPreferenceReviewScope,assertR1ReviewScope,assertR2ReviewScope,assertR1ARuntimeReviewScope} from '../check-f1-review-scope.mjs';
+import {assertF1ReviewScope,assertAudioPreferenceReviewScope,assertR1ReviewScope,assertR2ReviewScope,assertR1ARuntimeReviewScope,assertR1BRuntimeReviewScope} from '../check-f1-review-scope.mjs';
 
 const source = readFileSync(new URL('../../index.html', import.meta.url), 'utf8');
 const audioSource = readFileSync(new URL('../../js/kg-audio.js', import.meta.url), 'utf8');
@@ -322,5 +322,23 @@ test('R1A runtime scope admits reviewed authentication changes but rejects unrel
     const changed=runtime.replace(marker,marker+' /* out of scope */');
     assert.notEqual(changed,runtime);
     assert.throws(()=>assertR1ARuntimeReviewScope(runtime,changed));
+  }
+});
+
+test('R1B runtime scope admits recovery isolation but rejects changes to auth, pack, sync and activation',()=>{
+  const runtime=readFileSync(new URL('../../offline/runtime.js',import.meta.url),'utf8');
+  const edited=runtime.replace('  async function exportRecovery() {','  async function exportRecovery() { /* reviewed R1B */');
+  assert.notEqual(edited,runtime);
+  assert.doesNotThrow(()=>assertR1BRuntimeReviewScope(runtime,edited));
+  for(const marker of [
+    '  function wrapClient(client) {','  async function afterVerified(user, isCurrent = () => true) {',
+    '  function lockAccount() {','  async function readMedia(url) {',
+    '  async function doSync() {','  const currentEnrollment = () =>',
+    '  async function downloadPack(','  function tellWorker() {','const U3D1_OFFLINE_ACCESS_ENABLED = false;',
+    "    node.querySelector('#kg-auto')?.addEventListener('change',",
+  ]){
+    const changed=runtime.replace(marker,marker+' /* outside R1B */');
+    assert.notEqual(changed,runtime,marker);
+    assert.throws(()=>assertR1BRuntimeReviewScope(runtime,changed));
   }
 });
