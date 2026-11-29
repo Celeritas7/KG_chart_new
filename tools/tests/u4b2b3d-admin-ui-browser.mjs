@@ -26,11 +26,15 @@ function installFixture(){
   const target=(email,n)=>({email,owner:'22000000-0000-4000-8000-'+String(n).padStart(12,'0'),revision:17,
     mode:'restricted',languages:['my'],topics:['food','animals'],manual:{my:[],ja:['animals'],xx:['retired-topic'],'*':[]},resets:{},
     level:{level:2,unlocked:3,version:4,admin_cutoff_at:null}});
-  let db=JSON.parse(localStorage.getItem(key)||'null')||{actor,isAdmin:true,requests:[],mutations:[],raw:[],faults:[],receipts:{},
+  let db=JSON.parse(localStorage.getItem(key)||'null')||{actor,isAdmin:true,online:true,requests:[],mutations:[],raw:[],faults:[],receipts:{},
     targets:{'alice@example.invalid':target('alice@example.invalid',1),'bob@example.invalid':target('bob@example.invalid',2),
       'learner.name.with.a.very.long.email.address@example.invalid':target('learner.name.with.a.very.long.email.address@example.invalid',3)},
     bypass:{enabled:false,version:5},serial:0,history:{answers:['old-answer'],ratings:['old-rating'],completions:['old-completion']}};
   const persist=()=>localStorage.setItem(key,JSON.stringify(db));persist();
+  // RPCs are fictional and loopback-only. Model their connectivity explicitly:
+  // Docker --network none otherwise makes Chromium's host hint report offline.
+  // The production online guard remains active and is exercised below.
+  Object.defineProperty(navigator,'onLine',{configurable:true,get:()=>db.online!==false});
   const listeners=new Set(),holds=[],waiting=new Map();let serial=0;
   const boundary=(name,value)=>{
     const i=holds.indexOf(name);if(i<0)return Promise.resolve(value);holds.splice(i,1);
@@ -141,6 +145,7 @@ function installFixture(){
     actor:(id,event='SIGNED_IN')=>{db.actor=id;persist();for(const cb of listeners)cb(event,id?{user:{id}}:null);},
     target:(email,patch)=>{Object.assign(db.targets[email],patch);persist();},bypass:patch=>{Object.assign(db.bypass,patch);persist();},
     admin:allowed=>{db.isAdmin=allowed;persist();},tables:value=>{db.tableOverrides=value;persist();},
+    online:value=>{db.online=value===true;persist();window.dispatchEvent(new Event(db.online?'online':'offline'));},
     legacyUnavailable:value=>{db.legacyUnavailable=value;persist();},subscribers:()=>listeners.size};
 }
 
@@ -462,9 +467,26 @@ try{
     assert.equal(Object.values(saved.records)[0],'{invalid');assert.equal((await snap(page)).mutations.length,0);
   });
 
-  await scenario('F2E2g offline controls retain originals without an outbox or raw fallback',async page=>{
-    await prepare(page,'path_reset');await page.evaluate(()=>{window.KGOffline={};});await apply(page);
-    await message(page,/verified online connection/);assert.equal((await snap(page)).mutations.length,0);noRaw(await snap(page));
+  for(const mode of ['offline facade','browser offline'])await scenario('F2E2g '+mode+' blocks dispatch and original recovery until connectivity is restored',async page=>{
+    const draft=await prepare(page,'path_reset'),before=await snap(page);
+    await page.evaluate(mode=>{if(mode==='browser offline')window.__admin.online(false);else window.KGOffline={};},mode);
+    if(mode==='browser offline')assert.equal(await page.evaluate(()=>navigator.onLine),false);
+    await apply(page);await message(page,/verified online connection/);
+    const card=recovery(page).locator('[data-admin-event="'+draft.eventId+'"]');
+    await card.getByRole('button',{name:'Retry original change',exact:true}).click();await message(page,/verified online connection/);
+    let db=await snap(page);assert.equal(db.mutations.length,0);assert.deepEqual(db.requests,before.requests);
+    assert.deepEqual(await originals(page),[draft]);noRaw(db);
+    if(mode==='browser offline'){
+      await page.reload();await page.locator('.nav-item[data-page="topics"]').click();
+      await page.getByRole('button',{name:'↺ Reset a learner',exact:true}).click();
+      await ui(page).getByText(/verified online connection/).waitFor();assert.equal(await recovery(page).count(),0);
+      assert.equal((await snap(page)).mutations.length,0);assert.deepEqual(await originals(page),[draft]);
+      await page.evaluate(()=>window.__admin.online(true));await ui(page).getByRole('button',{name:'Verify administrator',exact:true}).click();
+      await card.waitFor();
+    }else await page.evaluate(()=>{delete window.KGOffline;});
+    await card.getByRole('button',{name:'Retry original change',exact:true}).click();await message(page,/original change is confirmed/);
+    db=await snap(page);assert.equal(db.mutations.length,1);assert.equal(db.mutations[0].p_event_id,draft.eventId);
+    assert.deepEqual(db.mutations[0].p_changes,draft.changes);noRaw(db);
   });
 
   console.log('F2E2G_RENDERED_ADMIN_UI_PASS: '+passed+' scenarios; actual admin HTML and helpers; fictional local clients only');

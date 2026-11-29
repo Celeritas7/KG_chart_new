@@ -145,7 +145,12 @@ lost committed replies, reload, stale revisions, level-version supersession,
 timezone/microsecond chronology, complete batches, authorization failures,
 storage and terminal-marker failures, cross-tab races and account/generation
 fences. The rendered browser harness uses the actual admin HTML and handlers
-with fictional RPCs and blocked external network requests.
+with fictional RPCs and blocked external network requests. Its synthetic
+connectivity state is explicit: a network-isolated Chromium host can report
+`navigator.onLine = false` even though the in-memory fixture is available.
+Online scenarios model that fictional service as available, while a separate
+browser-offline scenario verifies the unchanged production offline guard.
+The CI container still has only loopback and all external requests stay blocked.
 
 The required backend workflow adds the new disposable read fixture and tests
 after all historical fixture tests. Its tests cover verified roles and identity,
@@ -187,7 +192,7 @@ python3 tools/tests/u4b2-ci-trigger-contract.py
 Local verification passed 380 client/source tests (including 57 new controller
 tests and 82 source-scope tests), all six existing U2 interface tests, 108 offline
 tests and four unified artifact tests. The rendered suites passed 277 existing
-learner scenarios, 46 new administrative scenarios and 36 migration/auth
+learner scenarios, 47 new administrative scenarios and 36 migration/auth
 regressions. Both editions/unified builds, the C4A artifact audit, the unconditional
 required-job trigger contract, exact scope guard and syntax/whitespace checks
 also passed. The administrative suite includes keyboard focus, 375px layout,
