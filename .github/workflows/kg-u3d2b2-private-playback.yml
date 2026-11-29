@@ -98,6 +98,8 @@ jobs:
             node tools/check-rv31-admission-scope.mjs "$BASE"
           elif [ "$BASE" = "f970d258e6e3f7a6e5df24e83f5197db0b305db2" ]; then
             node tools/check-rv32-admin-lifecycle-scope.mjs "$BASE"
+          elif [ "$BASE" = "87376f49323818eb72d26055b75a3e76d92df806" ]; then
+            node tools/check-rv33-revocation-scope.mjs "$BASE"
           else
             while IFS= read -r path; do
               case "$path" in
