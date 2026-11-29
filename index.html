@@ -1254,6 +1254,7 @@
       const [topics, setTopics] = useState([]);
       const [loading, setLoading] = useState(true);
       const [loadedFor, setLoadedFor] = useState(null);
+      const [confirmed, setConfirmed] = useState(false);
       const scope = ownerId && languageCode
         ? ownerId + '|' + languageCode + '|' + String(!!meaningsInEnglish) : null;
       const lateConverters = useLateConverters();
@@ -1266,6 +1267,7 @@
         // Even during a fast switch, the previous language's text is hidden.
         setLoading(true);
         setLoadedFor(null);
+        setConfirmed(false);
         setTopics([]);
         lateSeen.current = lateConverters;
 
@@ -1308,6 +1310,7 @@
               }).filter(t => t.translation);
               setTopics(mapped);
             }
+            setConfirmed(!error && Array.isArray(data));
             setLoadedFor(scope);
             setLoading(false);
           });
@@ -1317,6 +1320,7 @@
       return {
         topics: loadedFor === scope ? topics : [],
         loading: !!scope && (loading || loadedFor !== scope),
+        confirmed: !!scope && loadedFor === scope && !loading && confirmed,
       };
     }
 
@@ -1331,6 +1335,7 @@
       const [vocabulary, setVocabulary] = useState([]);
       const [loading, setLoading] = useState(true);
       const [loadedFor, setLoadedFor] = useState(null);
+      const [confirmed, setConfirmed] = useState(false);
       const scope = ownerId && languageCode
         ? ownerId + '|' + languageCode + '|' + String(!!meaningsInEnglish) : null;
       const lateConverters = useLateConverters();
@@ -1343,6 +1348,7 @@
         // Even during a fast switch, the previous language's text is hidden.
         setLoading(true);
         setLoadedFor(null);
+        setConfirmed(false);
         setVocabulary([]);
         lateSeen.current = lateConverters;
 
@@ -1388,6 +1394,7 @@
               }).filter(v => v.translation);
               setVocabulary(mapped);
             }
+            setConfirmed(!error && Array.isArray(data));
             setLoadedFor(scope);
             setLoading(false);
           });
@@ -1397,6 +1404,7 @@
       return {
         vocabulary: loadedFor === scope ? vocabulary : [],
         loading: !!scope && (loading || loadedFor !== scope),
+        confirmed: !!scope && loadedFor === scope && !loading && confirmed,
       };
     }
 
@@ -8494,8 +8502,8 @@
       const selectedView = verified && desiredView === activeView ? activeView : null;
       const meaningName = meaningNameFor(selectedLanguage, meaningsInEnglish);
 
-      const { topics: allTopics, loading: loadingTopics } = useTopics(selectedLanguage, meaningsInEnglish, user?.id);
-      const { vocabulary: allVocabulary, loading: loadingVocab } = useVocabulary(selectedLanguage, meaningsInEnglish, user?.id);
+      const { topics: allTopics, loading: loadingTopics, confirmed: topicsConfirmed } = useTopics(selectedLanguage, meaningsInEnglish, user?.id);
+      const { vocabulary: allVocabulary, loading: loadingVocab, confirmed: vocabularyConfirmed } = useVocabulary(selectedLanguage, meaningsInEnglish, user?.id);
       const priv = usePrivateLessons(user, selectedLanguage);
       const rules = useRules(user, selectedLanguage);
       const topics = useMemo(() => priv.loaded && !priv.error
@@ -8508,6 +8516,13 @@
       const { ratings, ratingsLoaded, updateRating, clearRating, ratingFlow } = useUserRatings(selectedLanguage, policy);
       const path = useLearningPath({ user, languageCode: selectedLanguage, topics, vocabulary, rules, policy });
       const visibleTopics = path.topics;
+      // R4C: the intended topic is a preference, never an authorization cache.
+      // Temporary catalog/private/path gaps do not prove the topic was removed.
+      const scopedTopicSelection = policy?.state === 'restricted';
+      const topicSelectionReady = !scopedTopicSelection || (!loadingLangs &&
+        topicsConfirmed && vocabularyConfirmed && priv.loaded && !priv.error &&
+        !path.loading && !path.error && rules.loaded);
+      const activeTopicVisible = visibleTopics.some(t => t.id === activeTopic);
       const fontClassApp = LANGUAGE_FONTS[selectedLanguage] || 'font-body';
 
       // Repair locally saved preferences when an admin changes visibility.
@@ -8520,8 +8535,11 @@
       }, [verified, loadingLangs, desiredLanguage, desiredView, currentLanguage, activeView, sentencePending]);
       useEffect(() => { if (selectedLanguage) saveToStorage(STORAGE_KEYS.language, selectedLanguage); }, [selectedLanguage]);
       useEffect(() => { if (selectedView) saveToStorage(STORAGE_KEYS.view, selectedView); }, [selectedView]);
-      useEffect(() => { if (verified && selectedLanguage && activeTopic) saveToStorage(STORAGE_KEYS.topic, activeTopic); },
-        [verified, selectedLanguage, activeTopic]);
+      useEffect(() => {
+        if (!verified || !selectedLanguage || !activeTopic) return;
+        if (scopedTopicSelection && (!topicSelectionReady || !access.isCurrent(policy) || !activeTopicVisible)) return;
+        saveToStorage(STORAGE_KEYS.topic, activeTopic);
+      }, [verified, selectedLanguage, activeTopic, scopedTopicSelection, topicSelectionReady, activeTopicVisible, policy]);
       useEffect(() => { saveToStorage(STORAGE_KEYS.showEnglish, showEnglish); }, [showEnglish]);
       useEffect(() => { saveToStorage(MEANING_STORAGE_KEY, meaningsInEnglish); }, [meaningsInEnglish]);
       useEffect(() => { if (selectedLanguage) window.KGAudio.loadManifest(selectedLanguage); }, [selectedLanguage]);
@@ -8529,15 +8547,16 @@
 
       useEffect(() => {
         if (!verified || !selectedLanguage) return;
+        if (scopedTopicSelection && (!topicSelectionReady || !access.isCurrent(policy))) return;
         if (visibleTopics.length > 0) {
-          const savedTopicExists = visibleTopics.some(t => t.id === activeTopic);
-          if (!savedTopicExists) setActiveTopic((visibleTopics.find(t => !t.locked) || visibleTopics[0]).id);
+          if (!activeTopicVisible) setActiveTopic((visibleTopics.find(t => !t.locked) || visibleTopics[0]).id);
         } else if (!loadingTopics && !loadingVocab && activeTopic !== null) {
           setActiveTopic(null);
         }
-      }, [verified, selectedLanguage, visibleTopics, activeTopic, loadingTopics, loadingVocab]);
+      }, [verified, selectedLanguage, visibleTopics, activeTopic, activeTopicVisible,
+          loadingTopics, loadingVocab, scopedTopicSelection, topicSelectionReady, policy]);
 
-      const topicVocabulary = activeTopic ? vocabulary.filter(v => v.topic_id === activeTopic) : [];
+      const topicVocabulary = activeTopic && (!scopedTopicSelection || activeTopicVisible) ? vocabulary.filter(v => v.topic_id === activeTopic) : [];
       const currentTopic = visibleTopics.find(t => t.id === activeTopic);
       const prevPathTopic = currentTopic?.locked
         ? visibleTopics.slice(0, visibleTopics.indexOf(currentTopic)).reverse().find(t => !path.status[t.id]?.empty)
@@ -8629,7 +8648,9 @@
           <CompletionRecoveryPanel flow={path.completionFlow} topics={topics} />
 
           {selectedView === 'chart' && !loadingTopics && visibleTopics.length > 0 && (
-            <TopicNav topics={visibleTopics} activeTopic={activeTopic} onSelect={setActiveTopic} showEnglish={showEnglish} pathStatus={path.enabled ? path.status : null} />
+            <TopicNav topics={visibleTopics} activeTopic={activeTopic} onSelect={id => {
+                if (!scopedTopicSelection || access.isCurrent(policy) && visibleTopics.some(t => t.id === id)) setActiveTopic(id);
+              }} showEnglish={showEnglish} pathStatus={path.enabled ? path.status : null} />
           )}
           </>}
 
