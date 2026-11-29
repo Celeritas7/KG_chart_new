@@ -564,6 +564,52 @@ function assertR4BFileScope(base){
   }
 }
 
+
+// F4 adds only the exact navigation adapter and the two reviewed callsites.
+const F4_REVIEW_BASE='048cee4278e8f052711b047fe7415276bfe3a444';
+const F4_NAVIGATION_EDITS=[
+  [
+    "      // Pending group verification is not a revocation of the saved Quiz view.",
+    "      // F4: navigation shares the rendered scope, but rechecks live authority\n      // at activation in case a refresh has already invalidated the old button.\n      const canNavigateView = view => (!U3C1_SCOPED_UI_ENABLED || access.isCurrent(policy)) &&\n        window.KGLearnerAccess.canView(policy, view, sentenceAccess.isCurrent() ? sentenceAccess : null);\n      // Pending group verification is not a revocation of the saved Quiz view."
+  ],
+  [
+    "activeView={selectedView} onViewChange={view => { if (window.KGLearnerAccess.canView(policy, view)) setActiveView(view); }}",
+    "activeView={selectedView} onViewChange={view => { if (canNavigateView(view)) setActiveView(view); }}"
+  ],
+  [
+    "onGoQuiz={window.KGLearnerAccess.canView(policy, 'quiz') ? () => setActiveView('quiz') : null}",
+    "onGoQuiz={canNavigateView('quiz') ? () => { if (canNavigateView('quiz')) setActiveView('quiz'); } : null}"
+  ]
+];
+const F4_ALLOWED_FILES=new Set([
+  'index.html','tools/tests/u4b2b3d-quiz-ui-browser.mjs',
+  'tools/check-f1-review-scope.mjs','tools/tests/u4b2b3d-review-scope.test.mjs',
+  'docs/U4B2B3D-QUIZ-SAVE-CORRECTION.md',
+]);
+export function assertF4ReviewScope(before,after){
+  assert.equal(sourceFingerprint(before),R4B_REVIEWED_SOURCE_SHA256,
+    'F4 requires the reviewed merged R4B checkpoint');
+  let expected=before;
+  for(const [oldLine,newLine] of F4_NAVIGATION_EDITS){
+    uniquePosition(expected,oldLine);uniquePosition(after,newLine);
+    expected=expected.replace(oldLine,()=>newLine);
+  }
+  uniquePosition(after,'const U3C1_SCOPED_UI_ENABLED = false;');
+  assert.equal(after,expected,'F4 must preserve all source except the exact verified navigation edits');
+}
+export function assertF4ReviewFiles(paths){
+  for(const path of paths)assert(F4_ALLOWED_FILES.has(path),'Unreviewed F4 file: '+path);
+}
+function assertF4FileScope(base){
+  const paths=execFileSync('git',['diff','--name-only',base,'HEAD'],{encoding:'utf8'}).trim().split('\n').filter(Boolean);
+  assertF4ReviewFiles(paths);
+  for(const path of ['js/kg-quiz-save.js','offline/runtime.js','js/kg-audio.js',
+    'js/kg-learner-access.js','js/kg-sentence-access.js','offline/tests/typing-topic.test.mjs']){
+    const original=execFileSync('git',['show',base+':'+path],{encoding:'utf8',maxBuffer:1024*1024});
+    assert.equal(readFileSync(path,'utf8'),original,'F4 must preserve '+path);
+  }
+}
+
 export function assertF1ReviewScope(before, after) {
   assert(after.includes('const U3C1_SCOPED_UI_ENABLED = false;'), 'Restricted UI activation must remain OFF');
   assert.equal(normalizeF1Source(after), normalizeF1Source(before),
@@ -640,6 +686,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     const helperBefore=execFileSync('git',['show',base+':js/kg-quiz-save.js'],{encoding:'utf8',maxBuffer:1024*1024});
     assertR4BReviewScope(before,after,helperBefore,readFileSync('js/kg-quiz-save.js','utf8'));
     assertR4BFileScope(base);
+  } else if(base===F4_REVIEW_BASE){
+    assertF4ReviewScope(before,after);
+    assertF4FileScope(base);
   } else assertF1ReviewScope(before, after);
   const audioBefore = execFileSync('git', ['show', `${base}:js/kg-audio.js`], {encoding: 'utf8', maxBuffer: 1024 * 1024});
   if(base===R1A_REVIEW_BASE||base===R1B_REVIEW_BASE||base===R2A_REVIEW_BASE||base===R3_REVIEW_BASE||base===R2B_REVIEW_BASE)assert.equal(audioBefore,readFileSync('js/kg-audio.js','utf8'),'R1A/R1B/R2A/R3/R2B audio source must be unchanged');

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {execFileSync} from 'node:child_process';
-import {assertF1ReviewScope,assertAudioPreferenceReviewScope,assertR1ReviewScope,assertR2ReviewScope,assertR1ARuntimeReviewScope,assertR1BRuntimeReviewScope,assertR2AReviewScope,assertR3ReviewScope,assertR2BReviewScope,assertR3AReviewScope,assertR4AReviewScope,assertR4AReviewFiles,assertR4ATypingFixtureScope,assertR4BReviewScope,assertR4BReviewFiles} from '../check-f1-review-scope.mjs';
+import {assertF1ReviewScope,assertAudioPreferenceReviewScope,assertR1ReviewScope,assertR2ReviewScope,assertR1ARuntimeReviewScope,assertR1BRuntimeReviewScope,assertR2AReviewScope,assertR3ReviewScope,assertR2BReviewScope,assertR3AReviewScope,assertR4AReviewScope,assertR4AReviewFiles,assertR4ATypingFixtureScope,assertR4BReviewScope,assertR4BReviewFiles,assertF4ReviewScope,assertF4ReviewFiles} from '../check-f1-review-scope.mjs';
 
 // Historical guards retain their original wiring fixtures. R4B has its own
 // independent current-source contract and cannot broaden a prior exception.
@@ -10,7 +10,9 @@ const source = execFileSync('git', ['show', 'a7a4f307a669566a0be5b6c61cb2facfbdf
   {cwd:new URL('../..',import.meta.url),encoding:'utf8',maxBuffer:4*1024*1024});
 const r4aSource = execFileSync('git', ['show', 'be6981437a5c40b6b153f5f17edda94de0ae9c8b:index.html'],
   {cwd:new URL('../..',import.meta.url),encoding:'utf8',maxBuffer:4*1024*1024});
-const r4bSource = readFileSync(new URL('../../index.html', import.meta.url), 'utf8');
+const r4bSource = execFileSync('git', ['show', '048cee4278e8f052711b047fe7415276bfe3a444:index.html'],
+  {cwd:new URL('../..',import.meta.url),encoding:'utf8',maxBuffer:4*1024*1024});
+const f4Source = readFileSync(new URL('../../index.html', import.meta.url), 'utf8');
 const audioSource = readFileSync(new URL('../../js/kg-audio.js', import.meta.url), 'utf8');
 
 test('reviewed F1 recovery and quiz behavior can change without broadening the surrounding source scope', () => {
@@ -730,4 +732,41 @@ test('R4B file scope excludes offline data, helpers, workflows, dependencies, SQ
     '.github/workflows/kg-dual-edition.yml','package.json','package-lock.json',
     'sql/new-migration.sql','supabase/functions/test/index.ts','docs/R4B.md','docs/F4.md'])
     assert.throws(()=>assertR4BReviewFiles(['index.html',path]),path);
+});
+
+test('F4 admits only the exact reviewed navigation changes from merged R4B',()=>{
+  assert.doesNotThrow(()=>assertF4ReviewScope(r4bSource,f4Source));
+  assert.throws(()=>assertF4ReviewScope(r4bSource+'\n',f4Source));
+  assert.throws(()=>assertF4ReviewScope(r4bSource,r4bSource));
+  for(const [before,after] of [["      // Pending group verification is not a revocation of the saved Quiz view.","      // F4: navigation shares the rendered scope, but rechecks live authority\n      // at activation in case a refresh has already invalidated the old button.\n      const canNavigateView = view => (!U3C1_SCOPED_UI_ENABLED || access.isCurrent(policy)) &&\n        window.KGLearnerAccess.canView(policy, view, sentenceAccess.isCurrent() ? sentenceAccess : null);\n      // Pending group verification is not a revocation of the saved Quiz view."],["activeView={selectedView} onViewChange={view => { if (window.KGLearnerAccess.canView(policy, view)) setActiveView(view); }}","activeView={selectedView} onViewChange={view => { if (canNavigateView(view)) setActiveView(view); }}"],["onGoQuiz={window.KGLearnerAccess.canView(policy, 'quiz') ? () => setActiveView('quiz') : null}","onGoQuiz={canNavigateView('quiz') ? () => { if (canNavigateView('quiz')) setActiveView('quiz'); } : null}"]]){
+    const changed=f4Source.replace(after,()=>before);
+    assert.notEqual(changed,f4Source);
+    assert.throws(()=>assertF4ReviewScope(r4bSource,changed));
+  }
+});
+test('F4 rejects removal of current authority, broadening of feature grants, activation and unrelated source changes',()=>{
+  for(const [before,after] of [
+    ['const canNavigateView = view => (!U3C1_SCOPED_UI_ENABLED || access.isCurrent(policy)) &&',
+      'const canNavigateView = view => true &&'],
+    ['view, sentenceAccess.isCurrent() ? sentenceAccess : null);','view, sentenceAccess);'],
+    ["if (canNavigateView('quiz')) setActiveView('quiz');","setActiveView('quiz');"],
+    ['const U3C1_SCOPED_UI_ENABLED = false;','const U3C1_SCOPED_UI_ENABLED = true;'],
+    ['function AuthProvider({ children }) {','function AuthProvider({ children }) { /* outside F4 */'],
+    ['function useSentenceTopicAccess(user, languageCode, policy) {','function useSentenceTopicAccess(user, languageCode, policy) { /* outside F4 */'],
+    ['function SentenceQuizView({','function SentenceQuizView(/* outside F4 */{'],
+  ]){
+    const changed=f4Source.replace(before,()=>after);
+    assert.notEqual(changed,f4Source,before);
+    assert.throws(()=>assertF4ReviewScope(r4bSource,changed),before);
+  }
+});
+test('F4 file boundary preserves every access/save helper, offline runtime, dependency, workflow and SQL file',()=>{
+  assert.doesNotThrow(()=>assertF4ReviewFiles([
+    'index.html','tools/tests/u4b2b3d-quiz-ui-browser.mjs','tools/check-f1-review-scope.mjs',
+    'tools/tests/u4b2b3d-review-scope.test.mjs','docs/U4B2B3D-QUIZ-SAVE-CORRECTION.md',
+  ]));
+  for(const path of ['js/kg-quiz-save.js','js/kg-learner-access.js','js/kg-sentence-access.js','js/kg-audio.js',
+    'offline/runtime.js','offline/tests/typing-topic.test.mjs','package-lock.json','package.json',
+    '.github/workflows/kg-dual-edition.yml','sql/example.sql','docs/F7.md'])
+    assert.throws(()=>assertF4ReviewFiles(['index.html',path]),path);
 });

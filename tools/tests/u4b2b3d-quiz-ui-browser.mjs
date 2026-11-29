@@ -674,6 +674,13 @@ function installFakeClient() {
     state.tables.kg_chart_vocabulary = words.map(w=>({...w,
       ...(initial?.r4aImageAsset?{image_filename:'r4a-protected-fixture.png'}:{}),
       translations:[{language_code:'my',...w.translation},...(initial?.r4bLanguages?[{language_code:'ja',...w.translation}]:[])]}));
+    // F4 alone needs a second non-empty, genuinely locked learning-path topic.
+    if(initial?.f4Locked){
+      state.tables.kg_chart_topics.push({id:'other',sort_order:2,title_english:'Other',icon:'🔒',
+        translations:[{language_code:'my',title_native:'Other',question_native:'Which?',question_english:'Which?'}]});
+      state.tables.kg_chart_vocabulary.push({...state.tables.kg_chart_vocabulary[0],
+        id:'22000000-0000-4000-8000-000000000099',topic_id:'other',english_text:'Other word',display_text:'Other word'});
+    }
     for (const table of ['kg_chart_settings','kg_chart_topic_unlocks','kg_chart_progress_resets','kg_chart_topic_completions']) state.tables[table]=[];
     window.__fakeClient = {...original,
       ...(initial?.r4bRecorder?{functions:{invoke:(name)=>{
@@ -692,9 +699,9 @@ function installFakeClient() {
           topics:[{language_code:'my',topic_id:'food'},
             ...(initial?.r4bMode?[{language_code:'my',topic_id:'other'}]:[]),
             ...(initial?.r4bLanguages?[{language_code:'ja',topic_id:'food'}]:[])],
-          features:state.owner===owner?(initial?.r4bMode?
+          features:state.owner===owner?(initial?.f4Features || (initial?.r4bMode?
             [...(initial.r4bSingleView?[]:['chart','quiz.words']),'quiz.'+initial.r4bMode]:
-            ['chart',initial?.r4aMode==='typing'?'quiz.typing':'quiz.words']):['chart'],
+            ['chart',initial?.r4aMode==='typing'?'quiz.typing':'quiz.words'])):['chart'],
         },error:null});
         if(name==='kg_chart_my_private_lesson_visibility')return request('private',{data:{contract:1,topics:[],groups:[]},error:null});
         if(name==='kg_chart_u3c2_my_sentence_groups')return initial?.r4bMode?request('groups',{data:{
@@ -706,7 +713,8 @@ function installFakeClient() {
         if(name==='kg_chart_f2_my_completion_path')return request('path',{data:{
           owner_id:state.owner,language_code:args?.p_lang||'my',permission_revision:17,reset_at:null,
           bypass:false,unlocks:[],rules:{min_attempts:1,quiz_types:['native_to_image']},
-          topics:[{topic_id:'food',version:0,complete:false,completed_at:null,eligible_at:state.pathEligible}],counts:[]
+          topics:[{topic_id:'food',version:0,complete:false,completed_at:null,eligible_at:state.pathEligible},
+            ...(initial?.f4Locked?[{topic_id:'other',version:0,complete:false,completed_at:null,eligible_at:null}]:[])],counts:[]
         },error:null});
         if(name==='kg_chart_f2_my_preferences')return request('preferences',await original.rpc(name,args));
         if(name==='kg_chart_f2_level_state')return request('level',await original.rpc(name,args));
@@ -1704,6 +1712,116 @@ try {
     await page.evaluate(()=>window.__kgAuth.thaw('groups'));
     await releaseAuth(page,reply,override);
   };
+
+
+  // F4: real Header and LockedTopicPanel, not a substituted navigation
+  // predicate. Only the chosen quiz feature and verified group are granted.
+  const f4Initial=(mode,options={})=>({...r4bInitial(mode),f4Locked:true,
+    f4Features:['chart','quiz.'+mode],
+    local:{...r4bInitial(mode).local,kg_chart_view:'chart',kg_chart_topic:'other',kg_chart_quiz_mode:'words'},
+    ...options});
+  const f4Quiz=page=>page.locator('header').getByRole('button',{name:/Quiz$/});
+  const f4Go=page=>page.getByRole('button',{name:'Go to Quiz →',exact:true});
+  const f4Locked=page=>page.getByRole('heading',{name:/Other is locked/});
+  const f4Mode=(page,mode)=>page.getByRole('button',{name:mode==='sentences'?/^💬\s*Sentences$/:mode==='speak'?/^🗣️\s*Speak$/:/^🔤\s*Words$/});
+  const f4AssertEntered=async(page,mode)=>{
+    await f4Mode(page,mode).waitFor();
+    await page.waitForFunction(mode=>localStorage.getItem('kg_chart_view')==='"quiz"'&&
+      localStorage.getItem('kg_chart_quiz_mode')===JSON.stringify(mode),mode);
+    for(const other of ['words','sentences','speak'].filter(other=>other!==mode))
+      assert.equal(await f4Mode(page,other).count(),0,'Unassigned quiz mode: '+other);
+    for(const label of ['Cards','Progress'])
+      assert.equal(await page.locator('header').getByRole('button',{name:new RegExp(label+'$')}).count(),0);
+    assert.equal(await f4Locked(page).isVisible(),false);
+    if(mode==='sentences')await page.getByRole('button',{name:'Start Quiz (4 sentences)',exact:true}).waitFor();
+    else if(mode==='speak')await page.getByRole('button',{name:/Line by line.*See the meaning/}).waitFor();
+    await r4aNoMutations(page);
+  };
+  const f4AssertBlocked=async page=>{
+    await f4Locked(page).waitFor();
+    assert.equal(await f4Quiz(page).count(),0);
+    assert.equal(await f4Go(page).count(),0);
+    assert.equal((await r4bChoice(page)).view,'"chart"');
+    for(const mode of ['words','sentences','speak'])assert.equal(await f4Mode(page,mode).count(),0);
+    await r4aNoMutations(page);
+  };
+  for(const mode of ['sentences','speak'])for(const entry of ['Header','LockedTopicPanel']){
+    await scenario('F4 actual '+entry+' enters '+mode+' with no word grant','auth',async page=>{
+      await f4Locked(page).waitFor();
+      await f4Quiz(page).waitFor();await f4Go(page).waitFor();
+      const before=await r4aPending(page);
+      await (entry==='Header'?f4Quiz(page):f4Go(page)).click();
+      await f4AssertEntered(page,mode);
+      assert.deepEqual(await r4aPending(page),before);
+      // Ordinary return to Chart remains available, with the same locked topic.
+      await page.locator('header').getByRole('button',{name:/Chart$/}).click();
+      await f4Locked(page).waitFor();
+      assert.equal((await r4bChoice(page)).view,'"chart"');
+    },true,f4Initial(mode));
+  }
+  for(const mode of ['sentences','speak'])for(const kind of ['failure','empty','malformed','unenforced','wrong language']){
+    await scenario('F4 '+mode+' hides both entry points before verification and after '+kind,'auth',async page=>{
+      const group=await held(page,'groups',authA);
+      await f4AssertBlocked(page);
+      const reply=kind==='failure'?{data:null,error:{message:'Fictional group failure'}}:
+        kind==='empty'?r4bMapping([]):
+        kind==='malformed'?r4bMapping([{group_name:'Fictional group',topic_id:'food',inferred:true}]):
+        r4bMapping(undefined,kind==='unenforced'?{server_enforced:false}:{language_code:'ja'});
+      await releaseAuth(page,group,reply);
+      await f4AssertBlocked(page);
+    },true,f4Initial(mode,{authHolds:['groups']}));
+  }
+  await scenario('F4 verified sentence mapping cannot grant Quiz to a Chart/Cards/Progress learner','auth',async page=>{
+    const group=await held(page,'groups',authA);
+    await f4AssertBlocked(page);
+    await releaseAuth(page,group);
+    await f4AssertBlocked(page);
+    for(const label of ['Cards','Progress'])
+      await page.locator('header').getByRole('button',{name:new RegExp(label+'$')}).waitFor();
+  },true,f4Initial('sentences',{f4Features:['chart','cards','progress'],authHolds:['groups']}));
+  for(const entry of ['Header','LockedTopicPanel'])await scenario('F4 '+entry+' cannot use an obsolete click during synchronous refresh','auth',async page=>{
+    await f4Locked(page).waitFor();
+    const button=entry==='Header'?f4Quiz(page):f4Go(page);
+    await button.waitFor();
+    // Dispatch the real refresh and click the old rendered button in the same
+    // task, before relying on React to remove it. No component state is set.
+    await button.evaluate(el=>{
+      window.__kgAuth.freeze('groups');window.__kgAuth.hold('access');
+      window.dispatchEvent(new Event('focus'));el.click();
+    });
+    const main=await held(page,'access',authA);
+    await releaseAuth(page,main);
+    const group=await r4bLatestGroup(page);
+    await r4bRelease(page,group);
+    // Topic loaders may reset the selected topic during main verification.
+    // The real Chart-only topic navigation proves the stale click did not
+    // enter Quiz. Reselect the actual locked topic through the UI afterwards.
+    const lockedTopic=page.locator('button[data-active]').filter({hasText:'Other'});
+    await lockedTopic.waitFor();
+    await page.waitForFunction(()=>localStorage.getItem('kg_chart_view')==='"chart"');
+    assert.equal(await f4Mode(page,'sentences').count(),0,'An obsolete click must not navigate when authority resumes');
+    await lockedTopic.click();
+    await f4Locked(page).waitFor();
+    await (entry==='Header'?f4Quiz(page):f4Go(page)).click();
+    await f4AssertEntered(page,'sentences');
+  },true,f4Initial('sentences'));
+  await scenario('F4 word permission remains navigable when sentence groups are pending and fail','auth',async page=>{
+    const group=await held(page,'groups',authA);
+    await f4Locked(page).waitFor();
+    await f4Quiz(page).click();
+    await f4Mode(page,'words').waitFor();
+    await releaseAuth(page,group,{data:null,error:{message:'Fictional group failure'}});
+    await f4AssertEntered(page,'words');
+  },true,f4Initial('sentences',{f4Features:['chart','quiz.words','quiz.sentences'],authHolds:['groups']}));
+  await scenario('F4 activation-off legacy Header still opens Quiz','auth',async page=>{
+    await f4Locked(page).waitFor();
+    await f4Quiz(page).click();
+    await f4Mode(page,'words').waitFor();
+    await page.waitForFunction(()=>localStorage.getItem('kg_chart_view')==='"quiz"');
+    await page.locator('header').getByRole('button',{name:/Chart$/}).click();
+    await f4Locked(page).waitFor();
+    await r4aNoMutations(page);
+  },false,f4Initial('sentences'));
 
   for(const mode of ['sentences','speak'])for(const trigger of ['focus','online','token']){
     await scenario('R4B real App retains '+mode+' across equivalent '+trigger+' and delayed group verification','auth',async page=>{
