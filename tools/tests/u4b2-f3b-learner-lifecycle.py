@@ -35,7 +35,7 @@ def state(n):
 
 def fingerprint():
     base = a["fingerprint"]()
-    tables = (L, A, ANCHOR)
+    tables = (L, A, ANCHOR, "kg_u4b2b_test_private.f2e2b_path_evidence")
     fields = ", ".join(f"'{t}',(SELECT md5(coalesce(jsonb_agg(to_jsonb(x) ORDER BY to_jsonb(x)::text)::text,'[]')) FROM {t} x)" for t in tables)
     base.update(json.loads(value(f"SELECT jsonb_build_object({fields});")))
     return base
@@ -113,7 +113,7 @@ def privilege_and_guards():
         f"UPDATE {P} SET mode='legacy' WHERE email='{EMAIL}';",
         f"UPDATE {U} SET role='reviewer' WHERE email='{EMAIL}';",
         f"INSERT INTO auth.users VALUES('{uid(90)}','{EMAIL.upper()}',now());",
-        f"TRUNCATE {L};", f"TRUNCATE {A};", f"TRUNCATE {ANCHOR};",
+        f"TRUNCATE {L} CASCADE;", f"TRUNCATE {A};", f"TRUNCATE {ANCHOR} CASCADE;",
     ):
         denied(mutation, "42501")
     query(ADMIN + "BEGIN;" + call(n, r, "revoked") + "ROLLBACK;")

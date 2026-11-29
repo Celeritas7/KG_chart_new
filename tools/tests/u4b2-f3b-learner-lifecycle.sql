@@ -333,6 +333,9 @@ CREATE OR REPLACE FUNCTION public.kg_chart_f2_replace_restricted_grants(
   p_email text,p_languages text[],p_topics jsonb,p_features text[],p_expected_revision bigint
 ) RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog AS $$
 BEGIN
+  IF public.kg_chart_f2_verified_path_admin() IS DISTINCT FROM true THEN
+    RAISE EXCEPTION 'F3B verified administrator required' USING ERRCODE='42501';
+  END IF;
   PERFORM kg_u4b2b_test_private.f2d_lock_shared();
   IF EXISTS(SELECT 1 FROM kg_u4b2b_test_private.f3a_enrollment e
     LEFT JOIN kg_u4b2b_test_private.f3b_lifecycle l ON l.owner_id=e.owner_id
