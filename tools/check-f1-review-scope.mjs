@@ -220,6 +220,82 @@ export function assertR2ReviewScope(before,after) {
   assert.equal(normalizeR2Source(before),normalizeR2Source(after),'R2 must not change unrelated learner source or mutation controllers');
 }
 
+// R1A is pinned to the reviewed offline-auth checkpoint. Canonical learner
+// source, audio, recovery, pack/sync/quiz data paths and activation stay closed.
+const R1A_REVIEW_BASE = '3b593cdc5e293d81e82c1d29583b8bdce50898cf';
+const R1A_WORKFLOWS = [
+  ".github/workflows/kg-u3d1-offline-policy.yml",
+  ".github/workflows/kg-u3d2a-scoped-pack.yml",
+  ".github/workflows/kg-u3d2b1-private-media-stage.yml",
+  ".github/workflows/kg-u3d2b2-private-playback.yml",
+  ".github/workflows/kg-u3d3a-outbox-hold.yml",
+  ".github/workflows/kg-u3d3b-restricted-bundles.yml",
+  ".github/workflows/kg-u3d3c-restricted-sync.yml",
+  ".github/workflows/kg-u4a-device-acceptance.yml"
+];
+const R1A_NEW_FILES = [
+  "docs/R1A-OFFLINE-AUTH-LIFECYCLE.md",
+  "tools/tests/c3b-browser.mjs",
+  "tools/tests/r1a-offline-auth-browser.mjs"
+];
+const R1A_ALLOWED_FILES = new Set([...R1A_NEW_FILES,...R1A_WORKFLOWS,
+  'offline/runtime.js','tools/check-f1-review-scope.mjs','tools/tests/u4b2b3d-review-scope.test.mjs']);
+const R1A_FLAGS=['U3D1_OFFLINE_ACCESS_ENABLED','U3D2_SCOPED_PACK_PREVIEW_ENABLED',
+  'U3D2B1_PRIVATE_MEDIA_STAGE_ENABLED','U3D2B2_PRIVATE_OFFLINE_PLAYBACK_ENABLED',
+  'U3D3A_OUTBOX_HOLD_ENABLED','U3D3B_RESTRICTED_PACKS_ENABLED','U3D3C_RESTRICTED_SYNC_ENABLED'];
+
+function normalizeR1ARuntime(input) {
+  let source=input;
+  const declarations=uniquePosition(source,'  let accountEpoch=0;');
+  const flags=uniquePosition(source,'  // U3D1: OFF by default.');
+  assert(flags>declarations,'Invalid R1A auth generation declaration boundary');
+  source=source.slice(0,declarations)+'  /* reviewed R1A auth generations */\n'+source.slice(flags);
+  for(const name of ['kg_chart_is_allowed','kg_chart_is_admin']){
+    const old="    if(name==='"+name+"')";
+    const next="    if(!navigator.onLine && name==='"+name+"')";
+    const before=uniquePosition(source,old,true),after=uniquePosition(source,next,true);
+    assert((before===-1)!==(after===-1),'Missing or duplicate reviewed local auth RPC');
+    source=source.replace(next,old);
+  }
+  const helpers=uniquePosition(source,'  const callbackPending=()=>',true);
+  const wrap=uniquePosition(source,'  function wrapClient(client) {');
+  const media=uniquePosition(source,'  async function readMedia(url) {');
+  const start=helpers===-1?wrap:helpers;
+  assert(start<=wrap&&wrap<media,'Invalid R1A adapter boundary');
+  source=source.slice(0,start)+'  /* reviewed R1A adapter/enrollment/lock/pack metadata */\n'+source.slice(media);
+  const languages=uniquePosition(source,'  async function listLanguages() {');
+  const settings=uniquePosition(source,'  function openSettings() {');
+  assert(settings>languages,'Invalid R1A owner language metadata boundary');
+  source=source.slice(0,languages)+'  /* reviewed R1A language metadata */\n'+source.slice(settings);
+  const record=uniquePosition(source,"      const record=await get('enroll:'+previous);");
+  const local=uniquePosition(source,'    if(currentEnrollment()) {\n      await loadPacks();');
+  assert(local>record,'Invalid R1A cold-start enrollment boundary');
+  return source.slice(0,record)+'      /* reviewed R1A cold-start enrollment */\n'+source.slice(local);
+}
+
+export function assertR1ARuntimeReviewScope(before,after){
+  for(const flag of R1A_FLAGS)uniquePosition(after,'const '+flag+' = false;');
+  assert.equal(normalizeR1ARuntime(before),normalizeR1ARuntime(after),
+    'R1A must not change recovery, pack or queue protocols, local authorization flags or unrelated runtime paths');
+}
+
+function assertR1AFileScope(base){
+  const paths=execFileSync('git',['diff','--name-only',base,'HEAD'],{encoding:'utf8'}).trim().split('\n').filter(Boolean);
+  for(const path of paths)assert(R1A_ALLOWED_FILES.has(path),'Unreviewed R1A file: '+path);
+  // The legacy workflow path guards may admit these exact reviewed files,
+  // but no permission, trigger, test execution or deny-list changes.
+  for(const path of R1A_WORKFLOWS){
+    const before=execFileSync('git',['show',base+':'+path],{encoding:'utf8'});
+    const lines=before.split('\n');
+    const matches=lines.map((line,i)=>line.includes('offline/runtime.js|')&&line.trimEnd().endsWith(')')?i:-1).filter(i=>i>=0);
+    assert.equal(matches.length,1,'Unexpected workflow scope guard: '+path);
+    const i=matches[0], line=lines[i];
+    const allowed=[...R1A_NEW_FILES,...R1A_WORKFLOWS].filter(file=>!line.split('|').map(x=>x.trim().replace(/\)$/,'')).includes(file));
+    lines[i]=line.slice(0,-1)+'|'+allowed.join('|')+')';
+    assert.equal(readFileSync(path,'utf8'),lines.join('\n'),'R1A workflow may only add exact review paths: '+path);
+  }
+}
+
 export function assertF1ReviewScope(before, after) {
   assert(after.includes('const U3C1_SCOPED_UI_ENABLED = false;'), 'Restricted UI activation must remain OFF');
   assert.equal(normalizeF1Source(after), normalizeF1Source(before),
@@ -260,8 +336,14 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const after = readFileSync('index.html', 'utf8');
   if (base === R1_REVIEW_BASE) assertR1ReviewScope(before, after);
   else if (base === R2_REVIEW_BASE) assertR2ReviewScope(before,after);
-  else assertF1ReviewScope(before, after);
+  else if (base === R1A_REVIEW_BASE) {
+    assert.equal(before,after,'R1A canonical learner source must be unchanged');
+    const runtimeBefore=execFileSync('git',['show',base+':offline/runtime.js'],{encoding:'utf8',maxBuffer:1024*1024});
+    assertR1ARuntimeReviewScope(runtimeBefore,readFileSync('offline/runtime.js','utf8'));
+    assertR1AFileScope(base);
+  } else assertF1ReviewScope(before, after);
   const audioBefore = execFileSync('git', ['show', `${base}:js/kg-audio.js`], {encoding: 'utf8', maxBuffer: 1024 * 1024});
+  if(base===R1A_REVIEW_BASE)assert.equal(audioBefore,readFileSync('js/kg-audio.js','utf8'),'R1A audio source must be unchanged');
   assertAudioPreferenceReviewScope(audioBefore, readFileSync('js/kg-audio.js', 'utf8'));
   console.log('F1_REVIEW_SCOPE_PASS: unrelated learner source, restricted UI gate and audio playback/security preserved');
 }
