@@ -216,6 +216,12 @@ jobs:
           docker exec -i kg-u4b2-test-db psql -X -v ON_ERROR_STOP=1 -U postgres -d kg_u4b2_fixture < tools/tests/u4b2-rv34-pronunciation.sql
           timeout 240s python3 tools/tests/u4b2-rv34-pronunciation.py after
           node --experimental-strip-types --test tools/tests/u4b2-rv34-pronunciation-edge.test.mjs
+      - name: Reproduce and correct RV3-5 receipt revision gaps
+        run: |
+          set -euo pipefail
+          timeout 240s python3 tools/tests/u4b2-rv35-receipt-revisions.py before
+          docker exec -i kg-u4b2-test-db psql -X -v ON_ERROR_STOP=1 -U postgres -d kg_u4b2_fixture < tools/tests/u4b2-rv35-receipt-revisions.sql
+          timeout 240s python3 tools/tests/u4b2-rv35-receipt-revisions.py after
       - name: Destroy synthetic database
         if: always()
         run: docker rm -f kg-u4b2-test-db || true

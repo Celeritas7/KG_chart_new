@@ -858,7 +858,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const after = readFileSync('index.html', 'utf8');
   if(process.argv.includes('--require-f2e2f')) assert.equal(base,F2E2F_REVIEW_BASE,'No pronunciation exception for another base');
   if(process.argv.includes('--require-f2e2g')) assert.equal(base,F2E2G_REVIEW_BASE,'No administrative exception for another base');
-  if(base==='0d7a1dcbe78b141e4647878fcbd99ef5a705facf'){
+  if(base==='b943c81425e6807ac1dc13d0dc54e36eadc0a336'){
+    assert.equal(before,after,'RV3-5 must preserve the entire merged learner source');
+  } else if(base==='0d7a1dcbe78b141e4647878fcbd99ef5a705facf'){
     assert.equal(before,after,'RV3-4 must preserve the entire merged learner source');
   } else if(base==='87376f49323818eb72d26055b75a3e76d92df806'){
     assert.equal(before,after,'RV3-3 must preserve the entire merged learner source');
