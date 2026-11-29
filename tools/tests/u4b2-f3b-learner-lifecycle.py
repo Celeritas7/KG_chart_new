@@ -50,8 +50,8 @@ def unchanged_history(before):
         k: v for k, v in before.items() if k not in allowed}
 
 
-def assert_transition(n, revision, old, new, grants=None):
-    result = json.loads(value(ADMIN + call(n, revision, new, grants)))
+def assert_transition(n, revision, old, new, grants=None, session=""):
+    result = json.loads(value(ADMIN + session + call(n, revision, new, grants)))
     assert result == dict(owner_id=uid(n), email=email(n), actor_id=ADMIN_ID, mode="restricted",
                           previous_state=old, state=new, previous_revision=revision, revision=revision+1), result
     assert rev(n) == revision+1 and state(n) == new
@@ -166,8 +166,25 @@ def lifecycle():
     denied(ADMIN + call(n, r+1, "active", SCOPE), "40001")
     query(ADMIN + "BEGIN;" + call(n, r+2, "active", SCOPE) + "ROLLBACK;")
     assert fingerprint() == stable
-    # Same owner, explicit EMPTY selection: account is restricted, no scope.
-    assert_transition(n, r+2, "revoked", "active", EMPTY)
+    # Exercise the same privileged staged admission failure as F3A, now
+    # with a restored allowlist but before grant/state publication. An
+    # incomplete lifecycle audit cannot commit even as fixture owner.
+    claims = ADMIN.replace("SET ROLE authenticated;", "")
+    staged = (f"UPDATE {a['GATE']} SET epoch=epoch WHERE singleton;"
+              f"INSERT INTO {A}(owner_id,email,actor_id,from_state,to_state,previous_revision,revision,allowlist_row) "
+              f"SELECT owner_id,email,'{ADMIN_ID}','revoked','active',{r+2},{r+3},allowlist_row FROM {A} "
+              f"WHERE owner_id='{uid(n)}' AND revision={r+2};"
+              f"INSERT INTO {U}(id,email,role,name,created_at) OVERRIDING SYSTEM VALUE "
+              f"SELECT k.id,k.email,k.role,k.name,k.created_at FROM {A} intent "
+              f"CROSS JOIN LATERAL jsonb_populate_record(NULL::{U},intent.allowlist_row) k "
+              f"WHERE intent.owner_id='{uid(n)}' AND intent.revision={r+3};")
+    assert value("BEGIN;" + claims + staged + who(n) +
+                 "SELECT public.kg_chart_is_allowed() OR public.kg_chart_u3b2_is_legacy();ROLLBACK;") == "f"
+    denied("BEGIN;" + claims + staged + "COMMIT;", "23514")
+    assert fingerprint() == stable
+    # Same owner, explicit EMPTY selection: restricted, no scope. Use a
+    # different session timezone to check typed metadata equality.
+    assert_transition(n, r+2, "revoked", "active", EMPTY, "SET TIME ZONE 'Asia/Tokyo';")
     assert value(f"SELECT to_jsonb(k) FROM {U} k WHERE email='{email(n)}';") == original
     s = snapshot(n)
     assert s["mode"] == "restricted" and s["revision"] == r+3
@@ -261,7 +278,41 @@ def fresh_and_races():
         denied_scope(n)
     finally:
         clean(waiter, holder)
-    print("F3B_FUTURE_F3A_ENROLLMENT_REVOKER_WRITER_BOTH_ORDERS_CONCURRENT_REGRANT_ROLLBACK_RR_PASS", flush=True)
+    holder = waiter = None
+    try:
+        # Identity editor wins the common gate: an unconfirmed original
+        # account must not be regranted by a waiter with stale identity.
+        holder = start("f3b_confirmation_editor", "BEGIN;" +
+                       f"UPDATE auth.users SET email_confirmed_at=NULL WHERE id='{uid(n)}';" +
+                       "SELECT 'f2_ready';", hold=True)
+        ready(holder)
+        waiter = start("f3b_confirmation_regrant", ADMIN + "BEGIN;" + call(n, 7, "active", SCOPE) + "COMMIT;")
+        wait_blocked("f3b_confirmation_regrant", "f3b_confirmation_editor")
+        finish(holder, "COMMIT;")
+        finish(waiter, state="42501")
+        assert state(n) == "revoked" and rev(n) == 7
+        denied_scope(n)
+        query(f"UPDATE auth.users SET email_confirmed_at=clock_timestamp() WHERE id='{uid(n)}';")
+    finally:
+        clean(waiter, holder)
+    holder = waiter = None
+    try:
+        # An administrator who loses authority while waiting cannot
+        # complete a previously authorized lifecycle request.
+        holder = start("f3b_admin_editor", "BEGIN;" +
+                       f"UPDATE {U} SET role='reviewer' WHERE email='admin@example.invalid';" +
+                       "SELECT 'f2_ready';", hold=True)
+        ready(holder)
+        waiter = start("f3b_demoted_admin", ADMIN + "BEGIN;" + call(n, 7, "active", SCOPE) + "COMMIT;")
+        wait_blocked("f3b_demoted_admin", "f3b_admin_editor")
+        finish(holder, "COMMIT;")
+        finish(waiter, state="42501")
+        assert state(n) == "revoked" and rev(n) == 7
+        denied_scope(n)
+    finally:
+        clean(waiter, holder)
+        query(f"UPDATE {U} SET role='admin' WHERE email='admin@example.invalid';")
+    print("F3B_FUTURE_F3A_ENROLLMENT_REVOKER_WRITER_BOTH_ORDERS_CONCURRENT_REGRANT_ROLLBACK_RR_IDENTITY_ADMIN_PASS", flush=True)
 
 
 def main():

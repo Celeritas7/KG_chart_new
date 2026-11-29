@@ -182,7 +182,10 @@ BEGIN
         JOIN kg_u4b2b_test_private.f3b_lifecycle l ON l.owner_id=a.owner_id
         WHERE a.owner_id=e.owner_id AND a.transaction_id=txid_current()
           AND a.actor_id=auth.uid() AND a.from_state='revoked' AND a.to_state='active'
-          AND l.state='revoked' AND a.allowlist_row=to_jsonb(NEW)))
+          AND l.state='revoked' AND EXISTS (
+            SELECT 1 FROM jsonb_populate_record(NULL::public.kg_chart_users,a.allowlist_row) original
+            WHERE (NEW.id,NEW.email,NEW.role,NEW.name,NEW.created_at) IS NOT DISTINCT FROM
+              (original.id,original.email,original.role,original.name,original.created_at))))
     ) THEN RETURN NEW; END IF;
     RAISE EXCEPTION 'F3B atomic enrollment or exact regrant required' USING ERRCODE='42501';
   END IF;

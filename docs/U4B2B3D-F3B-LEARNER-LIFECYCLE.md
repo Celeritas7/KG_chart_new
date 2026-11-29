@@ -77,7 +77,8 @@ mode bypasses, protected existing profiles, disable/revoke and same-owner
 confirmation, exact metadata and history preservation, failed and empty
 regrant, stale revisions, real RLS and sealed quiz writes, F3A enrollment
 after installation, both writer/revoker orders, concurrent regrant,
-rollback and stale repeatable-read. Exact final-head CI results are required;
+rollback, stale repeatable-read, staged restoration denial, typed timezone-equivalent
+allowlist metadata, and identity/administrator changes during gate waits. Exact final-head CI results are required;
 the candidate does not establish hosted Auth, API, final schema, historical
 migration, offline synchronization or physical-device compatibility.
 
