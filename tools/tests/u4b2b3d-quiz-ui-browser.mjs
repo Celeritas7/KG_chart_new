@@ -1780,6 +1780,7 @@ try {
       await page.locator('header').getByRole('button',{name:new RegExp(label+'$')}).waitFor();
   },true,f4Initial('sentences',{f4Features:['chart','cards','progress'],authHolds:['groups']}));
   for(const entry of ['Header','LockedTopicPanel'])await scenario('F4 '+entry+' cannot use an obsolete click during synchronous refresh','auth',async page=>{
+    await f4Locked(page).waitFor();
     const button=entry==='Header'?f4Quiz(page):f4Go(page);
     await button.waitFor();
     // Dispatch the real refresh and click the old rendered button in the same
@@ -1792,8 +1793,15 @@ try {
     await releaseAuth(page,main);
     const group=await r4bLatestGroup(page);
     await r4bRelease(page,group);
+    // Topic loaders may reset the selected topic during main verification.
+    // The real Chart-only topic navigation proves the stale click did not
+    // enter Quiz. Reselect the actual locked topic through the UI afterwards.
+    const lockedTopic=page.locator('button[data-active]').filter({hasText:'Other'});
+    await lockedTopic.waitFor();
+    await page.waitForFunction(()=>localStorage.getItem('kg_chart_view')==='"chart"');
+    assert.equal(await f4Mode(page,'sentences').count(),0,'An obsolete click must not navigate when authority resumes');
+    await lockedTopic.click();
     await f4Locked(page).waitFor();
-    assert.equal((await r4bChoice(page)).view,'"chart"','An obsolete click must not navigate when authority resumes');
     await (entry==='Header'?f4Quiz(page):f4Go(page)).click();
     await f4AssertEntered(page,'sentences');
   },true,f4Initial('sentences'));
