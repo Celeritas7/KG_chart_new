@@ -1,0 +1,101 @@
+name: F7A temporary dependency resolution and CSS comparison
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/kg-f7a-temporary-audit.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  f7a-audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Fresh baseline npm advisory evidence
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --version
+          npm --version
+          cp package.json "$RUNNER_TEMP/f7a-before-package.json"
+          cp package-lock.json "$RUNNER_TEMP/f7a-before-lock.json"
+          npm audit --package-lock-only --json > "$RUNNER_TEMP/f7a-before-audit.json" || true
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';
+          import assert from 'node:assert/strict';
+          const audit=JSON.parse(fs.readFileSync(process.env.RUNNER_TEMP+'/f7a-before-audit.json','utf8'));
+          assert(!audit.error && audit.metadata && audit.vulnerabilities,'A fresh registry audit is required');
+          console.log('F7A_AUDIT_BEFORE='+JSON.stringify({metadata:audit.metadata,vulnerabilities:audit.vulnerabilities}));
+          NODE
+      - name: Baseline CSS from the reviewed source
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run build:offline
+          npm run build:unified
+          cp dist-offline/assets/app.css "$RUNNER_TEMP/f7a-offline-before.css"
+          cp dist-unified/assets/app.css "$RUNNER_TEMP/f7a-unified-before.css"
+          sha256sum "$RUNNER_TEMP/f7a-offline-before.css" "$RUNNER_TEMP/f7a-unified-before.css"
+      - name: Resolve only reviewed PostCSS patch candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm install --package-lock-only --ignore-scripts --no-audit --no-fund --save-dev --save-exact postcss@8.5.34
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';
+          import assert from 'node:assert/strict';
+          const read=path=>JSON.parse(fs.readFileSync(path,'utf8'));
+          const before=read(process.env.RUNNER_TEMP+'/f7a-before-lock.json');
+          const after=read('package-lock.json');
+          const manifest=read('package.json');
+          const changes=Object.fromEntries([...new Set([...Object.keys(before.packages),...Object.keys(after.packages)])].filter(key=>JSON.stringify(before.packages[key])!==JSON.stringify(after.packages[key])).map(key=>[key,after.packages[key]??null]));
+          const top=Object.fromEntries([...new Set([...Object.keys(before),...Object.keys(after)])].filter(key=>key!=='packages'&&JSON.stringify(before[key])!==JSON.stringify(after[key])).map(key=>[key,after[key]??null]));
+          assert.equal(manifest.devDependencies.postcss,'8.5.34');
+          assert.equal(after.packages['node_modules/postcss'].version,'8.5.34');
+          assert.deepEqual(after.packages['node_modules/ws'],before.packages['node_modules/ws'],'F7B is separate');
+          console.log('F7A_MANIFEST='+JSON.stringify(manifest));
+          console.log('F7A_LOCK_CHANGES='+JSON.stringify(changes));
+          console.log('F7A_LOCK_TOP='+JSON.stringify(top));
+          console.log('F7A_CHANGED_LOCK_KEYS='+JSON.stringify(Object.keys(changes)));
+          NODE
+          git diff --stat -- package.json package-lock.json
+          sha256sum package.json package-lock.json
+      - name: Fresh audit of targeted candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm audit --package-lock-only --json > "$RUNNER_TEMP/f7a-after-audit.json" || true
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';
+          import assert from 'node:assert/strict';
+          const audit=JSON.parse(fs.readFileSync(process.env.RUNNER_TEMP+'/f7a-after-audit.json','utf8'));
+          assert(!audit.error && audit.metadata && audit.vulnerabilities,'A fresh candidate registry audit is required');
+          console.log('F7A_AUDIT_AFTER='+JSON.stringify({metadata:audit.metadata,vulnerabilities:audit.vulnerabilities}));
+          assert(!audit.vulnerabilities.postcss,'Candidate still has PostCSS advisories');
+          NODE
+      - name: Compare compiled CSS byte-for-byte
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run build:online
+          npm run build:offline
+          npm run build:unified
+          sha256sum dist-offline/assets/app.css dist-unified/assets/app.css
+          cmp "$RUNNER_TEMP/f7a-offline-before.css" dist-offline/assets/app.css
+          cmp "$RUNNER_TEMP/f7a-unified-before.css" dist-unified/assets/app.css
+          cmp dist-offline/assets/app.css dist-unified/assets/app.css
+          echo 'F7A_CSS_BYTE_IDENTICAL_PASS'
+          git diff --exit-code -- index.html sw.js manifest.webmanifest js/ offline/ tools/
