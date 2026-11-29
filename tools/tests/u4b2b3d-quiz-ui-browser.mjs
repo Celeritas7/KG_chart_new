@@ -1975,7 +1975,7 @@ try {
     await page.locator('header select').selectOption('ja');
     await page.waitForFunction(()=>localStorage.getItem('kg_chart_language')==='"ja"');
     await r4cAssertSelected(page,'food');
-    await page.getByText('Food JA',{exact:true}).waitFor();
+    await page.locator('main .text-2xl.font-japanese').filter({hasText:/^Food JA$/}).waitFor();
     assert.equal(await r4cNav(page,'Other').count(),0);
     assert.deepEqual(await r4aPending(page),original);
     await r4aNoMutations(page);
