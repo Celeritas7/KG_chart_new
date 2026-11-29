@@ -284,6 +284,38 @@ const SB_KEY='eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZ
 const sb=supabase.createClient(SB_URL,SB_KEY);
 const BUCKET='vocabulary-assets';
 const ADMIN_USER_ID='d469efb7-f9e1-4b49-8b14-75a42b4d22e0';
+const KG_ADMIN_PATH_CONTROLS_ENABLED = false;
+// F2E2g — bounded, source-disabled administrative path controls.
+let adminPathControls=null;
+function openAdminPathControl(operation,input={}){
+  if(!KG_ADMIN_PATH_CONTROLS_ENABLED)return false;
+  showModal('<div id="kg-admin-path-control"></div>');
+  const container=document.getElementById('kg-admin-path-control');
+  try{
+    if(!window.KGAdminPathUI||!window.KGAdminPathControls)throw Error('Verified administrative controls did not load. Refresh before continuing.');
+    if(!adminPathControls)adminPathControls=window.KGAdminPathUI.create({sb,actorId:ADMIN_USER_ID,
+      getCatalog:()=>({users:S.users,languages:S.languages,topics:S.topics,unlocks:S.unlocks}),onClose:closeModal});
+    adminPathControls.open({operation,...input},container);
+  }catch(error){container.textContent=error.message||'Verified administrative controls are unavailable.';}
+  return true;
+}
+function presentAdminPathControls(container){
+  const table=container.querySelector('.data-table');
+  for(const child of [...container.children])if(child!==table)child.remove();
+  for(const button of container.querySelectorAll('button[onclick^="openUnlock("]')){button.disabled=false;button.textContent='Review manual access';}
+  const intro=document.createElement('section');intro.dataset.adminPathIntro='';intro.style.cssText='padding:14px 18px;margin-bottom:18px;border:1px solid var(--border);border-radius:14px';
+  const text=document.createElement('p');text.textContent='Review a targeted path change using verified current state. Learner access and administrator bypass are checked separately.';intro.append(text);
+  for(const [label,operation] of [['Review manual access','manual_unlock'],['Review administrator bypass','admin_bypass']]){
+    const button=document.createElement('button');button.className='btn';button.type='button';button.textContent=label;
+    button.addEventListener('click',()=>openAdminPathControl(operation));intro.append(button);
+  }
+  container.prepend(intro);
+}
+function renderVerifiedLevels(container){
+  container.innerHTML='<p>Choose a learner and language, verify the current level, then review an explicit override.</p><button type="button" class="btn btn-accent" data-admin-open-level>Review learner level</button>';
+  container.querySelector('[data-admin-open-level]').addEventListener('click',()=>openAdminPathControl('level_override'));
+}
+// End F2E2g administrative path controls.
 // "emoji:🌹" filenames: the picture is drawn from the emoji (same as the app), nothing in storage
 const emojiImg=KGShared.emojiImageUrl; // js/kg-shared.js
 const isRemoteImg=fn=>fn.startsWith('http')||fn.startsWith('emoji:');
@@ -323,7 +355,7 @@ function toggleSidebar(){
 }
 
 // Nav
-document.querySelectorAll('.nav-item').forEach(item=>{item.setAttribute('role','button');item.tabIndex=0;item.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();item.click();}});item.addEventListener('click',()=>{document.querySelectorAll('.nav-item').forEach(i=>i.classList.remove('active'));item.classList.add('active');S.page=item.dataset.page;render();
+document.querySelectorAll('.nav-item').forEach(item=>{item.setAttribute('role','button');item.tabIndex=0;item.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();item.click();}});item.addEventListener('click',()=>{if(KG_ADMIN_PATH_CONTROLS_ENABLED)closeModal();document.querySelectorAll('.nav-item').forEach(i=>i.classList.remove('active'));item.classList.add('active');S.page=item.dataset.page;render();
   if(S.page==='flags')loadFlagConverters();
   // Close sidebar on mobile after nav
   document.getElementById('sidebar').classList.remove('open');
@@ -331,8 +363,8 @@ document.querySelectorAll('.nav-item').forEach(item=>{item.setAttribute('role','
 });});
 
 function toast(m,t='success'){const e=document.createElement('div');e.className=`toast ${t}`;e.textContent=m;document.getElementById('toast-root').appendChild(e);setTimeout(()=>e.remove(),3000);}
-function showModal(h){document.getElementById('modal-root').innerHTML=`<div class="modal-overlay" onclick="if(event.target===this)closeModal()"><div class="modal">${h}</div></div>`;}
-function closeModal(){document.getElementById('modal-root').innerHTML='';}
+function showModal(h){if(KG_ADMIN_PATH_CONTROLS_ENABLED)adminPathControls?.close();document.getElementById('modal-root').innerHTML=`<div class="modal-overlay" onclick="if(event.target===this)closeModal()"><div class="modal">${h}</div></div>`;}
+function closeModal(){if(KG_ADMIN_PATH_CONTROLS_ENABLED)adminPathControls?.close();document.getElementById('modal-root').innerHTML='';}
 
 // ===== DATA =====
 async function loadAll(){
@@ -698,11 +730,13 @@ async function delLang(code){if(!confirm(`Delete "${code}"?`))return;const{error
 
 // ===== TOPICS =====
 function renderTopics(el){
+  if(KG_ADMIN_PATH_CONTROLS_ENABLED&&!S.topics.length){el.innerHTML='';presentAdminPathControls(el);return;}
   if(!S.topics.length){el.innerHTML=`<div class="empty-state"><div class="icon">📂</div><p>No topics yet</p></div>`;return;}
   const banner=S.pathReady
     ?`<div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding:14px 18px;margin-bottom:18px;border:1px solid var(--border);border-radius:14px;background:var(--bg-card)"><div style="flex:1;min-width:220px"><div style="font-weight:600">Learning path</div><div style="font-size:13px;color:var(--text-muted)">Topics unlock in sort order. The next opens once every word in the previous topic has been answered once in each of the 6 multiple-choice quiz types (Native → Image, Image → Native, Devanagari → Image, English → Native and both Listen quizzes). Hidden topics are skipped.</div></div><button class="btn ${S.bypass?'btn-accent':''}" onclick="toggleBypass()">${S.bypass?'🔓 Admin bypass: ON':'🔒 Admin bypass: OFF'}</button></div>`
     :`<div style="padding:14px 18px;margin-bottom:18px;border:1px solid var(--border);border-radius:14px;background:var(--warning-dim);color:var(--warning)">Run <b>kg-chart-phase8.sql</b> to enable the learning path (Visible toggle, unlocks, bypass).</div>`;
   el.innerHTML=banner+`<table class="data-table"><thead><tr><th>ID</th><th>Icon</th><th>Image Folder</th><th>Order</th><th>Vocab</th><th>Learners</th><th>Actions</th></tr></thead><tbody>${S.topics.map(t=>{const c=S.vocabulary.filter(v=>v.topic_id===t.id).length;const un=S.unlocks.filter(u=>u.topic_id===t.id).length;return`<tr style="${t.is_hidden?'opacity:0.55':''}"><td class="mono">${t.id}</td><td style="font-size:28px">${t.icon||''}</td><td class="mono">${t.image_folder||''}</td><td class="mono">${t.sort_order??''}</td><td><span class="tag">${c}</span></td><td style="white-space:nowrap"><button class="btn btn-sm" onclick="toggleTopicHidden('${t.id}')" ${S.pathReady?'':'disabled'}>${t.is_hidden?'🙈 Hidden':'👁 Visible'}</button> <button class="btn btn-sm" onclick="openUnlock('${t.id}')" ${S.pathReady?'':'disabled'}>🔓 Unlock${un?' ('+un+')':''}</button></td><td><button class="btn btn-sm" onclick="editTopic('${t.id}')">Edit</button> <button class="btn btn-sm btn-danger" onclick="delTopic('${t.id}')">Del</button></td></tr>`;}).join('')}</tbody></table>`;
+  if(KG_ADMIN_PATH_CONTROLS_ENABLED)presentAdminPathControls(el);
 }
 function editTopic(id){const t=id?S.topics.find(x=>x.id===id):{};const n=!id;showModal(`<h3><span class="accent-dot"></span>${n?'Add Topic':'Edit Topic'}</h3><div class="form-row"><div class="form-group"><label>ID (slug)</label><input id="f-tid" value="${t.id||''}" ${n?'':'readonly style="opacity:0.5"'}></div><div class="form-group"><label>Icon</label><input id="f-ticon" value="${t.icon||''}" placeholder="🍎"></div></div><div class="form-row"><div class="form-group"><label>Image Folder</label><input id="f-tfolder" value="${t.image_folder||''}"></div><div class="form-group"><label>Sort Order</label><input id="f-torder" type="number" value="${t.sort_order??0}"></div></div><div class="form-actions"><button class="btn" onclick="closeModal()">Cancel</button><button class="btn btn-accent" onclick="saveTopic(${n})">Save</button></div>`);}
 async function saveTopic(n){const d={id:document.getElementById('f-tid').value.trim(),icon:document.getElementById('f-ticon').value.trim(),image_folder:document.getElementById('f-tfolder').value.trim(),sort_order:parseInt(document.getElementById('f-torder').value)||0,updated_at:new Date().toISOString()};if(!d.id){toast('ID required','error');return;}if(n)d.created_at=new Date().toISOString();const{error}=n?await sb.from('kg_chart_topics').insert(d):await sb.from('kg_chart_topics').update(d).eq('id',d.id);if(error){toast(error.message,'error');return;}toast(n?'Added':'Updated');closeModal();await loadAll();}
@@ -711,9 +745,9 @@ async function delTopic(id){if(!confirm(`Delete "${id}"?`))return;const{error}=a
 // ===== LEARNING PATH (Phase 8) =====
 function langOptions(sel){return`<option value="*" ${sel==='*'?'selected':''}>All languages</option>`+S.languages.filter(l=>l.is_active).map(l=>`<option value="${l.code}" ${sel===l.code?'selected':''}>${l.flag_emoji||l.flag||''} ${escH(l.name_english||l.english_name||l.code)}</option>`).join('');}
 async function toggleTopicHidden(id){const t=S.topics.find(x=>x.id===id);const{error}=await sb.from('kg_chart_topics').update({is_hidden:!t.is_hidden,updated_at:new Date().toISOString()}).eq('id',id);if(error){toast(error.message,'error');return;}toast(t.is_hidden?'Topic visible':'Topic hidden');await loadAll();}
-async function toggleBypass(){const v=!S.bypass;const{error}=await sb.from('kg_chart_settings').upsert({key:'admin_bypass_lock',value:v,updated_at:new Date().toISOString()});if(error){toast(error.message,'error');return;}toast(v?'Bypass on: you see every topic':'Bypass off: you follow the path');await loadAll();}
+async function toggleBypass(){if(KG_ADMIN_PATH_CONTROLS_ENABLED){openAdminPathControl('admin_bypass');return;}const v=!S.bypass;const{error}=await sb.from('kg_chart_settings').upsert({key:'admin_bypass_lock',value:v,updated_at:new Date().toISOString()});if(error){toast(error.message,'error');return;}toast(v?'Bypass on: you see every topic':'Bypass off: you follow the path');await loadAll();}
 let UNLOCK={topic:'',lang:'*'};
-function openUnlock(topicId){const ex=S.unlocks.find(u=>u.topic_id===topicId);UNLOCK={topic:topicId,lang:ex?ex.language_code:'*'};renderUnlock();}
+function openUnlock(topicId){if(KG_ADMIN_PATH_CONTROLS_ENABLED){openAdminPathControl('manual_unlock',{topicId});return;}const ex=S.unlocks.find(u=>u.topic_id===topicId);UNLOCK={topic:topicId,lang:ex?ex.language_code:'*'};renderUnlock();}
 function renderUnlock(){
   const t=S.topics.find(x=>x.id===UNLOCK.topic);
   const have=new Set(S.unlocks.filter(u=>u.topic_id===UNLOCK.topic&&u.language_code===UNLOCK.lang).map(u=>u.email));
@@ -722,6 +756,7 @@ function renderUnlock(){
   showModal(`<h3><span class="accent-dot"></span>Unlock ${t?.icon||''} ${escH(UNLOCK.topic)}</h3><p style="font-size:13px;color:var(--text-muted);margin-bottom:12px">Ticked learners get this topic open straight away. Topics after it still follow the path.</p><div class="form-group"><label>Language</label><select id="unl-lang" onchange="UNLOCK.lang=this.value;renderUnlock()">${langOptions(UNLOCK.lang)}</select></div><div style="display:grid;gap:6px;max-height:320px;overflow-y:auto;margin:10px 0">${list}</div><div class="form-actions"><button class="btn" onclick="closeModal()">Cancel</button><button class="btn btn-accent" onclick="saveUnlock()">Save</button></div>`);
 }
 async function saveUnlock(){
+  if(KG_ADMIN_PATH_CONTROLS_ENABLED){openAdminPathControl('manual_unlock',{topicId:UNLOCK.topic,languageCode:UNLOCK.lang});return;}
   const want=new Set([...document.querySelectorAll('.unl-cb:checked')].map(c=>c.value.toLowerCase()));
   const have=new Set(S.unlocks.filter(u=>u.topic_id===UNLOCK.topic&&u.language_code===UNLOCK.lang).map(u=>u.email));
   const add=[...want].filter(e=>!have.has(e)).map(email=>({email,topic_id:UNLOCK.topic,language_code:UNLOCK.lang}));
@@ -731,11 +766,13 @@ async function saveUnlock(){
   toast(`Saved (+${add.length} / −${del.length})`);closeModal();await loadAll();
 }
 function openReset(){
+  if(KG_ADMIN_PATH_CONTROLS_ENABLED){openAdminPathControl('path_reset');return;}
   if(!S.pathReady){toast('Run kg-chart-phase8.sql first','error');return;}
   const opts=S.users.filter(u=>u.role!=='reviewer').map(u=>`<option value="${escH(u.email)}">${escH(u.name||u.email)} · ${escH(u.email)}</option>`).join('');
   showModal(`<h3><span class="accent-dot"></span>Reset a learner's path</h3><p style="font-size:13px;color:var(--text-muted);margin-bottom:12px">Re-locks their topics back to the first one. Their quiz history, Quiz Stats and word strength are kept. Only answers after the reset count toward unlocking.</p><div class="form-row"><div class="form-group"><label>Learner</label><select id="rs-email">${opts}</select></div><div class="form-group"><label>Language</label><select id="rs-lang">${langOptions('*')}</select></div></div><div class="form-actions"><button class="btn" onclick="closeModal()">Cancel</button><button class="btn btn-danger" onclick="doReset()">Reset path</button></div>`);
 }
 async function doReset(){
+  if(KG_ADMIN_PATH_CONTROLS_ENABLED){openAdminPathControl('path_reset');return;}
   const email=document.getElementById('rs-email').value.trim().toLowerCase(),language_code=document.getElementById('rs-lang').value;
   if(!email)return;if(!confirm(`Reset ${email}'s learning path (${language_code==='*'?'all languages':language_code})?`))return;
   const{error}=await sb.from('kg_chart_progress_resets').insert({email,language_code});
@@ -1968,6 +2005,7 @@ async function autoScan() {
 // The app unlocks the next level by formula (85% over the last 40 multiple-choice answers); here you can override.
 const LEVEL_NAMES=['','🌱 Easy','🌿 Normal','🌳 Hard','🏔️ Expert'];
 function renderLevels(el){
+  if(KG_ADMIN_PATH_CONTROLS_ENABLED){renderVerifiedLevels(el);return;}
   if(!S.levelsReady){el.innerHTML=`<div class="empty-state"><div class="icon">🎚️</div><p>Run <span class="mono">kg-chart-levels.sql</span> in the Supabase SQL editor, then reload this page.</p></div>`;return;}
   const langs=S.languages.filter(l=>l.is_active);
   const users=S.users.filter(u=>u.role!=='reviewer');
@@ -2035,6 +2073,7 @@ async function resetRules(lc){
 }
 
 async function setLearnerLevel(email,lc,unlocked){
+  if(KG_ADMIN_PATH_CONTROLS_ENABLED){openAdminPathControl('level_override',{email,languageCode:lc,unlocked});return;}
   const r=S.levels.find(x=>x.email===email&&x.language_code===lc);
   const level=Math.min(r?.level||1,unlocked);
   const{error}=await sb.from('kg_chart_user_levels').upsert({email,language_code:lc,unlocked,level,updated_at:new Date().toISOString()});
@@ -2049,6 +2088,8 @@ function renderQuiz(el){
 
 // ===== INIT (handled by checkAdminAuth above) =====
 </script>
+<script src="./js/kg-admin-path-controls.js"></script>
+<script src="./js/kg-admin-path-ui.js"></script>
 <script src="./js/kg-admin-access-core.js"></script>
 <script src="./js/kg-admin-access-ui.js"></script>
 </body>

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {execFileSync} from 'node:child_process';
 import {assertF1ReviewScope,assertAudioPreferenceReviewScope,assertR1ReviewScope,assertR2ReviewScope,assertR1ARuntimeReviewScope,assertR1BRuntimeReviewScope,assertR2AReviewScope,assertR3ReviewScope,assertR2BReviewScope,assertR3AReviewScope,assertR4AReviewScope,assertR4AReviewFiles,assertR4ATypingFixtureScope,assertR4BReviewScope,assertR4BReviewFiles,assertF4ReviewScope,assertF4ReviewFiles,assertR4CReviewScope,assertR4CReviewFiles,assertF2E2fReviewScope,assertF2E2fReviewFiles,assertF2E2fSupportingFiles,F2E2F_COMPAT_WORKFLOWS,F2E2F_REVIEW_BASE} from '../check-f1-review-scope.mjs';
+import {F2E2G_REVIEW_BASE,F2E2G_COMPAT_WORKFLOWS,assertF2E2gReviewFiles,assertF2E2gAdminHTML,assertF2E2gSupportingFiles,f2e2gScopeDispatcher,f2e2gHistoricalTestPrefix,f2e2gWorkflowCompatibility} from '../check-f2e2g-admin-scope.mjs';
 
 // Historical guards retain their original wiring fixtures. R4B has its own
 // independent current-source contract and cannot broaden a prior exception.
@@ -18,7 +19,9 @@ const f4Source = execFileSync('git', ['show', 'd482a4ff107652f314860a7f589a16312
 // a separate contract below and cannot widen the historical assertions.
 const r4cSource = execFileSync('git', ['show', F2E2F_REVIEW_BASE+':index.html'],
   {cwd:new URL('../..',import.meta.url),encoding:'utf8',maxBuffer:4*1024*1024});
-const pronunciationSource = readFileSync(new URL('../../index.html', import.meta.url), 'utf8');
+// Freeze F2E2f at its merged source; administrative integration has its own contract.
+const pronunciationSource = execFileSync('git', ['show', F2E2G_REVIEW_BASE+':index.html'],
+  {cwd:new URL('../..',import.meta.url),encoding:'utf8',maxBuffer:4*1024*1024});
 const audioSource = readFileSync(new URL('../../js/kg-audio.js', import.meta.url), 'utf8');
 
 test('reviewed F1 recovery and quiz behavior can change without broadening the surrounding source scope', () => {
@@ -881,7 +884,8 @@ const readPhaseBefore=path=>{
   return phaseBefore.get(path);
 };
 const readPhaseAfter=path=>{
-  if(!phaseAfter.has(path))phaseAfter.set(path,readFileSync(new URL('../../'+path,import.meta.url),'utf8'));
+  if(!phaseAfter.has(path))phaseAfter.set(path,execFileSync('git',['show',F2E2G_REVIEW_BASE+':'+path],
+    {cwd:new URL('../..',import.meta.url),encoding:'utf8',maxBuffer:4*1024*1024}));
   return phaseAfter.get(path);
 };
 test('F2E2f packaging, real Edge entry and legacy behavior remain exact',()=>{
@@ -926,4 +930,148 @@ test('F2E2f file scope cannot admit migration, dependency, auth, media, outbox o
     'js/kg-quiz-save.js','js/kg-audio.js','js/kg-learner-access.js','package-lock.json',
     '.github/workflows/kg-dual-edition.yml','tools/tests/u4b2-f2d3d2-pronunciation-assessment.sql'])
     assert.throws(()=>assertF2E2fReviewFiles(['index.html',path]),path);
+});
+
+// F2E2g: independent admin-only scope tests; earlier phase assertions remain intact.
+const adminAfter=new Map();
+const readAdminAfter=path=>{
+  if(!adminAfter.has(path))adminAfter.set(path,readFileSync(new URL('../../'+path,import.meta.url),'utf8'));
+  return adminAfter.get(path);
+};
+// The earlier phase's immutable final tree is the administrative baseline.
+const readAdminBefore=readPhaseAfter;
+
+test('F2E2g admits only the four-control integration, new fixture and exact CI compatibility files',()=>{
+  assert.doesNotThrow(()=>assertF2E2gReviewFiles([
+    'kg-chart-admin.html','js/kg-admin-path-controls.js','js/kg-admin-path-ui.js',
+    'tools/check-f2e2g-admin-scope.mjs','tools/check-f1-review-scope.mjs',
+    'tools/tests/u4b2b3d-review-scope.test.mjs','tools/tests/u4b2b3d-admin-controls.test.mjs',
+    'tools/tests/u4b2b3d-admin-ui-browser.mjs','tools/tests/u4b2-f2e2g-admin-controls.sql',
+    'tools/tests/u4b2-f2e2g-admin-controls.py','package.json','.github/workflows/kg-u4b2-backend.yml',
+    'docs/U4B2B3D-F2E2G-ADMIN-CONTROLS.md','docs/U4B2B3D-QUIZ-SAVE-CORRECTION.md',
+    ...F2E2G_COMPAT_WORKFLOWS,
+  ]));
+  for(const path of ['index.html','js/kg-quiz-save.js','js/kg-audio.js','js/kg-pronunciation.js',
+    'js/kg-learner-access.js','js/kg-sentence-access.js','offline/runtime.js','offline/sw.js','sw.js',
+    'sql/new-admin-migration.sql','sql/kg-chart-u2-access-draft.sql',
+    'supabase/functions/kg-pronounce/index.ts','supabase/functions/kg-pronounce/protocol.mjs',
+    'tools/tests/u4b2-f2d3e1-bulk-authorization.sql','tools/tests/u4b2-f2d3e2-admin-path-controls.sql',
+    'tools/tests/u4b2-f2e2b-topic-completion.sql','tools/tests/u4b2b3d-quiz-ui-browser.mjs',
+    'tools/tests/u4b2b3d-pronunciation.test.mjs','tools/build-online.mjs','tools/build-offline.mjs',
+    'package-lock.json','.github/workflows/kg-dual-edition.yml','.github/workflows/kg-u3c1-learner-access.yml',
+    'docs/U4B2B3D-F2E2F-PRONUNCIATION-INTEGRATION.md','js/other-admin.js'])
+    assert.throws(()=>assertF2E2gReviewFiles(['kg-chart-admin.html',path]),path);
+});
+
+test('F2E2g administrative HTML requires the exact merged baseline and finite gated wiring',()=>{
+  const before=readAdminBefore('kg-chart-admin.html'),after=readAdminAfter('kg-chart-admin.html');
+  assert.doesNotThrow(()=>assertF2E2gAdminHTML(before,after));
+  assert.throws(()=>assertF2E2gAdminHTML(before+'\n',after));
+  assert.throws(()=>assertF2E2gAdminHTML(before,before));
+  assert.throws(()=>assertF2E2gAdminHTML(before,after+'\n<script>window.unreviewed=true;</script>\n'));
+  const gate='const KG_ADMIN_PATH_CONTROLS_ENABLED = false;';
+  assert(after.includes(gate));
+  assert.throws(()=>assertF2E2gAdminHTML(before,after.replace(gate,'const KG_ADMIN_PATH_CONTROLS_ENABLED = true;')));
+  assert.throws(()=>assertF2E2gAdminHTML(before,after.replace(gate,'const KG_ADMIN_PATH_CONTROLS_ENABLED = !!localStorage.adminControls;')));
+});
+
+test('F2E2g preserves legacy admin writes, rules, unrelated content controls and complete helper wiring',()=>{
+  const before=readAdminBefore('kg-chart-admin.html'),after=readAdminAfter('kg-chart-admin.html');
+  for(const marker of [
+    "sb.from('kg_chart_topic_unlocks').upsert(add)",
+    "sb.from('kg_chart_progress_resets').insert({email,language_code})",
+    "sb.from('kg_chart_user_levels').upsert({email,language_code:lc,unlocked,level,updated_at:new Date().toISOString()})",
+    "sb.from('kg_chart_settings').upsert({key:'admin_bypass_lock',value:v,updated_at:new Date().toISOString()})",
+    "async function toggleTopicHidden(id){",'function renderLanguages(el){',
+  ]) {
+    assert(after.includes(marker),'Exercise actual protected admin source: '+marker);
+    assert.throws(()=>assertF2E2gAdminHTML(before,after.replace(marker,marker+' /* changed */')),marker);
+  }
+  for(const path of ['kg-admin-path-controls.js','kg-admin-path-ui.js']) {
+    const line=after.split('\n').find(line=>line.includes('<script') && line.includes(path));
+    assert(line,'Both new helper script tags are required');
+    assert.throws(()=>assertF2E2gAdminHTML(before,after.replace(line,'')));
+    assert.throws(()=>assertF2E2gAdminHTML(before,after+'\n'+line));
+  }
+  for(const seam of [
+    "if(KG_ADMIN_PATH_CONTROLS_ENABLED){openAdminPathControl('admin_bypass');return;}",
+    "if(KG_ADMIN_PATH_CONTROLS_ENABLED){openAdminPathControl('manual_unlock',{topicId});return;}",
+    "if(KG_ADMIN_PATH_CONTROLS_ENABLED){openAdminPathControl('path_reset');return;}",
+    "if(KG_ADMIN_PATH_CONTROLS_ENABLED){renderVerifiedLevels(el);return;}",
+    "if(KG_ADMIN_PATH_CONTROLS_ENABLED){openAdminPathControl('level_override',{email,languageCode:lc,unlocked});return;}",
+  ]) {
+    assert(after.includes(seam));
+    assert.throws(()=>assertF2E2gAdminHTML(before,after.replace(seam,'')),seam);
+    assert.throws(()=>assertF2E2gAdminHTML(before,after.replace(seam,seam.replace('return;',''))),seam);
+  }
+});
+
+test('F2E2g supporting contract preserves every existing learner, offline, Edge and SQL fixture file',()=>{
+  assert.doesNotThrow(()=>assertF2E2gSupportingFiles(readAdminBefore,readAdminAfter));
+  for(const path of ['index.html','js/kg-quiz-save.js','js/kg-audio.js','js/kg-pronunciation.js',
+    'js/kg-learner-access.js','js/kg-sentence-access.js','offline/runtime.js','offline/sw.js','sw.js',
+    'supabase/functions/kg-pronounce/router.ts','supabase/functions/kg-pronounce/protocol.mjs',
+    'tools/tests/u4b2-f2d3e1-bulk-authorization.sql','tools/tests/u4b2-f2d3e2-admin-path-controls.sql',
+    'tools/tests/u4b2-f2e2b-topic-completion.sql','tools/tests/u4b2b3d-quiz-ui-browser.mjs',
+    'tools/tests/u4b2b3d-pronunciation.test.mjs','tools/build-online.mjs','tools/build-offline.mjs',
+    'package-lock.json','.github/workflows/kg-dual-edition.yml'])
+    assert.throws(()=>assertF2E2gSupportingFiles(readAdminBefore,p=>readAdminAfter(p)+(p===path?'\n/* unreviewed */\n':'')),path);
+  const record='docs/U4B2B3D-QUIZ-SAVE-CORRECTION.md';
+  assert.throws(()=>assertF2E2gSupportingFiles(readAdminBefore,p=>p===record?readAdminAfter(p).slice(1):readAdminAfter(p)));
+});
+
+test('F2E2g dispatcher and frozen fixtures cannot weaken any historical scope assertion',()=>{
+  const dispatcher='tools/check-f1-review-scope.mjs',tests='tools/tests/u4b2b3d-review-scope.test.mjs';
+  assert.equal(readAdminAfter(dispatcher),f2e2gScopeDispatcher(readAdminBefore(dispatcher)));
+  const marker='\n// F2E2g: independent admin-only scope tests; earlier phase assertions remain intact.\n';
+  const prefix=readAdminAfter(tests).slice(0,readAdminAfter(tests).indexOf(marker));
+  assert.equal(prefix,f2e2gHistoricalTestPrefix(readAdminBefore(tests)));
+  for(const [path,from,to] of [
+    [dispatcher,'export function assertF1ReviewScope(before, after) {','export function assertF1ReviewScope(before, after) { return;'],
+    [dispatcher,"'No pronunciation exception for another base'","'Changed historical branch'"],
+    [tests,"assert.throws(() => assertF1ReviewScope(source, edited)","assert.doesNotThrow(() => assertF1ReviewScope(source, edited)"],
+    [tests,"assert.doesNotThrow(()=>assertF2E2fSupportingFiles(readPhaseBefore,readPhaseAfter));","assert.ok(true);"],
+  ]) {
+    const changed=readAdminAfter(path).replace(from,to);
+    assert.notEqual(changed,readAdminAfter(path),'Exercise an actual earlier assertion: '+from);
+    assert.throws(()=>assertF2E2gSupportingFiles(readAdminBefore,p=>p===path?changed:readAdminAfter(p)),path);
+  }
+});
+
+test('F2E2g CI keeps all triggers, previous tests and filename bans outside its exact base',()=>{
+  for(const path of F2E2G_COMPAT_WORKFLOWS) {
+    assert.equal(readAdminAfter(path),f2e2gWorkflowCompatibility(readAdminBefore(path)));
+    for(const edit of [
+      value=>value.replace('  pull_request:','  pull_request:\n    branches: [disabled]'),
+      value=>value.replace('--require-f2e2g','--require-f2e2f'),
+      value=>value.replace('node --test','node --test --test-name-pattern=none'),
+      value=>value.replace('git diff --name-only','git diff --name-only --diff-filter=A'),
+      value=>value+'\n# unreviewed additional workflow change\n',
+    ]) {
+      const changed=edit(readAdminAfter(path));if(changed===readAdminAfter(path))continue;
+      assert.throws(()=>assertF2E2gSupportingFiles(readAdminBefore,p=>p===path?changed:readAdminAfter(p)),path);
+    }
+  }
+  const backend='.github/workflows/kg-u4b2-backend.yml';
+  for(const edit of [
+    value=>value.replace('  pull_request:','  pull_request:\n    paths: [never-match]'),
+    value=>value.replace('      - name: Verify F2D3E2 administrative learning-path controls','      - if: false\n        name: Verify F2D3E2 administrative learning-path controls'),
+    value=>value.replace('timeout 240s python3 tools/tests/u4b2-f2e2g-admin-controls.py','true # skipped admin fixture'),
+  ]) {
+    const changed=edit(readAdminAfter(backend));assert.notEqual(changed,readAdminAfter(backend));
+    assert.throws(()=>assertF2E2gSupportingFiles(readAdminBefore,p=>p===backend?changed:readAdminAfter(p)));
+  }
+});
+
+test('F2E2g required test scripts are additive and dependency pins remain exact',()=>{
+  for(const edit of [
+    p=>{p.scripts['test:quiz-saving']='npm run test:admin-controls';},
+    p=>{p.scripts['test:quiz-saving-ui']='npm run test:admin-controls-ui';},
+    p=>{p.scripts['test:admin-controls']='true';},
+    p=>{delete p.scripts['test:admin-controls-ui'];},
+    p=>{p.dependencies.react='19.0.0';},
+  ]) {
+    const changed=JSON.parse(readAdminAfter('package.json'));edit(changed);
+    assert.throws(()=>assertF2E2gSupportingFiles(readAdminBefore,p=>p==='package.json'?JSON.stringify(changed):readAdminAfter(p)));
+  }
 });
