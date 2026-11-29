@@ -100,12 +100,40 @@ export type Deps = {
   now?: () => Date;
 };
 
-export async function callAzure(deps: Deps, wav: Uint8Array, locale: string, text: string) {
+// A failed authorization check is not a provider failure. In particular it
+// must not enter the provider retry loop or release a restricted reservation.
+export class PronunciationAuthorizationError extends Error {
+  code: string;
+  constructor(code: unknown = 'unconfirmed') {
+    super('Pronunciation authorization changed or is unconfirmed');
+    this.code = typeof code === 'string' ? code : 'unconfirmed';
+  }
+}
+export type LegacyScope = {
+  p_lang: string; p_text: string; p_vocabulary_id: string | null;
+  p_sentence_id: string | null; p_source: string; p_audio_sha256: string;
+};
+type LegacyCommit = { saved: boolean; used: number; limit: number };
+type LegacyContinuity = {
+  check: (owner: string, scope: LegacyScope) => Promise<void>;
+  commit: (admin: any, owner: string, scope: LegacyScope, result: unknown) => Promise<LegacyCommit>;
+};
+function continuityFailure(error: unknown) {
+  const code = error instanceof PronunciationAuthorizationError ? error.code : 'unconfirmed';
+  if (code === '42501') return fail(403, 'not_allowed', 'Pronunciation access is no longer allowed.');
+  if (code === '40001' || code === '23505') return fail(409, 'reconcile', 'Pronunciation access changed. Check your access before trying again.');
+  if (code === '22023') return fail(400, 'bad_request', 'Pronunciation authorization could not be confirmed.');
+  return fail(503, 'unconfirmed', 'Pronunciation result or authorization is unconfirmed.');
+}
+export async function callAzure(deps: Deps, wav: Uint8Array, locale: string, text: string,
+  beforeAttempt?: () => Promise<void>) {
   const key = deps.env('AZURE_SPEECH_KEY')!, region = deps.env('AZURE_SPEECH_REGION')!;
   const params = { ReferenceText: text, GradingSystem: 'HundredMark', Granularity: 'Word', Dimension: 'Comprehensive', EnableMiscue: 'True' };
   const url = `https://${region}.stt.speech.microsoft.com/speech/recognition/conversation/cognitiveservices/v1?language=${locale}&format=detailed`;
   let last = 'azure';
   for (let attempt = 0; attempt < 2; attempt++) {
+    // Check each dispatch, including the existing internal Azure retry.
+    if (beforeAttempt) await beforeAttempt();
     const ac = new AbortController();
     const timer = setTimeout(() => ac.abort(), AZURE_TIMEOUT_MS);
     try {
@@ -129,7 +157,7 @@ export async function callAzure(deps: Deps, wav: Uint8Array, locale: string, tex
   return { error: last, message: last === 'azure_slow' ? 'Azure is slow right now. Try again.' : 'Azure could not be reached.' };
 }
 
-export function makeHandler(deps: Deps) {
+export function makeHandler(deps: Deps, continuity?: LegacyContinuity) {
   return async (req: Request): Promise<Response> => {
     if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS });
     const configured = !!(deps.env('AZURE_SPEECH_KEY') && deps.env('AZURE_SPEECH_REGION'));
@@ -184,19 +212,43 @@ export function makeHandler(deps: Deps) {
       return fail(403, 'not_allowed', 'This pronunciation content is not allowed for this account.');
     }
 
+    // Only the future scoped router supplies a continuity contract. The
+    // unactivated legacy handler and its existing wire format stay intact.
+    const scope: LegacyScope | null = continuity ? {
+      p_lang: body.lang, p_text: text, p_vocabulary_id: vocabulary_id,
+      p_sentence_id: sentence_id, p_source: source,
+      p_audio_sha256: Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', wav)),
+        b => b.toString(16).padStart(2, '0')).join(''),
+    } : null;
+    const verify = scope && continuity ? () => continuity.check(user.id, scope) : undefined;
+    if (verify) {
+      try { await verify(); } catch (error) { return continuityFailure(error); }
+    }
+
     // 3. daily limit (checks since midnight UTC)
     const admin = deps.adminClient();
-    const { data: lim } = await admin.from('kg_chart_settings').select('value').eq('key', 'pronunciation_daily_limit').maybeSingle();
+    const { data: lim, error: limitError } = await admin.from('kg_chart_settings').select('value').eq('key', 'pronunciation_daily_limit').maybeSingle();
     const limit = Number.isInteger(lim?.value) && lim.value > 0 ? lim.value : DEFAULT_LIMIT;
     const now = deps.now ? deps.now() : new Date();
     const dayStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())).toISOString();
-    const { count } = await admin.from('kg_chart_pronunciation_attempts').select('id', { count: 'exact', head: true })
+    const { count, error: countError } = await admin.from('kg_chart_pronunciation_attempts').select('id', { count: 'exact', head: true })
       .eq('user_id', user.id).gte('created_at', dayStart);
+    if (continuity && (limitError || countError || !Number.isSafeInteger(count) || count < 0)) {
+      return continuityFailure(null);
+    }
     const used = count || 0;
     if (used >= limit) return fail(429, 'limit', `That's ${limit} checks today, the daily limit. More tomorrow.`);
 
     // 4. Azure
-    const az = await callAzure(deps, wav, locale, referenceFor(body.lang, text));
+    let az: Awaited<ReturnType<typeof callAzure>>;
+    try {
+      az = await callAzure(deps, wav, locale, referenceFor(body.lang, text), verify);
+      // Do not return a result (including no speech) from a stale legacy route.
+      if (verify) await verify();
+    } catch (error) {
+      if (continuity) return continuityFailure(error);
+      throw error;
+    }
     if ('error' in az) return fail(az.error === 'azure_slow' ? 503 : 502, az.error!, az.message!);
     const p = parseAzure(az.data);
     if (p.status !== 'Success') return json(200, { ok: false, reason: 'no_speech', message: "Didn't catch that. Try again, a little louder." });
@@ -206,6 +258,18 @@ export function makeHandler(deps: Deps) {
       user_id: user.id, language_code: body.lang, vocabulary_id, sentence_id, source, reference_text: text,
       score: p.score, accuracy: p.accuracy, fluency: p.fluency, completeness: p.completeness, words: p.words,
     };
+    if (scope && continuity) {
+      // A caller-side recheck alone cannot fence a later service-role insert.
+      // The enabled route commits through a guarded database transaction.
+      try {
+        const result = await continuity.commit(admin, user.id, scope, {
+          score: p.score, accuracy: p.accuracy, fluency: p.fluency, completeness: p.completeness, words: p.words,
+        });
+        if (!result.saved) return fail(429, 'limit', 'The pronunciation daily limit has been reached.');
+        return json(200, { ok: true, score: p.score, accuracy: p.accuracy, fluency: p.fluency,
+          completeness: p.completeness, words: p.words, used: result.used, limit: result.limit, saved: true });
+      } catch (error) { return continuityFailure(error); }
+    }
     const { error: insErr } = await admin.from('kg_chart_pronunciation_attempts').insert(row);
     if (insErr) console.error('kg-pronounce: could not save', insErr.message);
     return json(200, { ok: true, score: p.score, accuracy: p.accuracy, fluency: p.fluency, completeness: p.completeness,

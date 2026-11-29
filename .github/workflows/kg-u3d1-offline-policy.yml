@@ -106,6 +106,9 @@ jobs:
             node tools/check-rv32-admin-lifecycle-scope.mjs "$BASE"
           elif [ "$BASE" = "87376f49323818eb72d26055b75a3e76d92df806" ]; then
             node tools/check-rv33-revocation-scope.mjs "$BASE"
+          elif [ "$BASE" = "0d7a1dcbe78b141e4647878fcbd99ef5a705facf" ]; then
+            node tools/check-rv34-pronunciation-scope.mjs "$BASE"
+            RV34_BASELINE="$BASE" node --experimental-strip-types --test tools/tests/u4b2-rv34-pronunciation-edge.test.mjs
           else
             # Explicit allowlist for U3D1 and the separately reviewed U3D2A source-disabled candidate.
             while IFS= read -r path; do

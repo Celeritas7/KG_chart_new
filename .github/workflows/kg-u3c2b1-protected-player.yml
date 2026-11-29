@@ -48,6 +48,8 @@ jobs:
           # F2E2f: validate the entire bounded change before admitting its new Edge route.
           if [ "$BASE" = "c20024981402b90f215b223143a2fe16a08ab8f4" ]; then
             node tools/check-f1-review-scope.mjs "$BASE" --require-f2e2f
+          elif [ "$BASE" = "0d7a1dcbe78b141e4647878fcbd99ef5a705facf" ]; then
+            node tools/check-rv34-pronunciation-scope.mjs "$BASE"
           else
             if grep -Eq '^(sql/|supabase/)' /tmp/u3c2b1-changes.txt; then
               echo 'U3C2B1 must not migrate production or mutate the offline worker'

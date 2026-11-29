@@ -1,7 +1,7 @@
 // F2E2f: the reviewed F2D3D2 reservation/receipt protocol, shared by the real
 // Edge router and historical synthetic candidate tests. No provider or client
 // is constructed here; the router binds verified Auth and the two RPC roles.
-import { checkWav, base64ToBytes, parseAzure, referenceFor, LOCALES, MAX_TEXT, MAX_WAV }
+import { checkWav, base64ToBytes, parseAzure, referenceFor, LOCALES, MAX_TEXT, MAX_WAV, PronunciationAuthorizationError }
   from './core.ts';
 
 const uuid = x => typeof x === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(x);
@@ -85,7 +85,12 @@ export function makePronunciationProtocol({ authenticate, begin, finish, assess 
       if (parsed.status === 'Success' && resultOK(scores)) {
         state = 'saved'; result = scores;
       } else if (['NoMatch', 'InitialSilenceTimeout', 'BabbleTimeout'].includes(parsed.status)) state = 'no_speech';
-    } catch { /* Known provider failure releases a reservation only on confirmed finalization. */ }
+    } catch (error) {
+      // A denied/unconfirmed dispatch is not a known provider failure.
+      // Keep the original pending ticket for its normal recovery/expiry.
+      if (error instanceof PronunciationAuthorizationError) return sqlFailure(error);
+      /* Known provider failure releases a reservation only on confirmed finalization. */
+    }
     let completed;
     try { completed = await finish({ p_owner: user.id, p_expected_revision: body.expected_revision,
       p_request_id: id, p_state: state, p_result: result }); }
