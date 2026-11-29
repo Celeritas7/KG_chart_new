@@ -5,10 +5,13 @@ import {execFileSync} from 'node:child_process';
 const BASE="0d7a1dcbe78b141e4647878fcbd99ef5a705facf";
 const ROOT=new URL('..',import.meta.url);
 const workflows=[".github/workflows/kg-u3d1-offline-policy.yml",".github/workflows/kg-u3d2a-scoped-pack.yml",".github/workflows/kg-u3d2b1-private-media-stage.yml",".github/workflows/kg-u3d2b2-private-playback.yml",".github/workflows/kg-u3d3a-outbox-hold.yml",".github/workflows/kg-u3d3b-restricted-bundles.yml",".github/workflows/kg-u3d3c-restricted-sync.yml",".github/workflows/kg-u4a-device-acceptance.yml"];
+const earlyWorkflows=[".github/workflows/kg-u3c1-learner-access.yml",".github/workflows/kg-u3c2b1-protected-player.yml",".github/workflows/kg-u3c2b2-protected-media.yml"];
+const earlySeam="            node tools/check-f1-review-scope.mjs \"$BASE\" --require-f2e2f\n          else";
+const earlyReplacement="            node tools/check-f1-review-scope.mjs \"$BASE\" --require-f2e2f\n          elif [ \"$BASE\" = \"0d7a1dcbe78b141e4647878fcbd99ef5a705facf\" ]; then\n            node tools/check-rv34-pronunciation-scope.mjs \"$BASE\"\n          else";
 const backend=".github/workflows/kg-u4b2-backend.yml", dispatcher="tools/check-f1-review-scope.mjs";
 const additions=["tools/check-rv34-pronunciation-scope.mjs","tools/tests/u4b2-rv34-pronunciation.sql","tools/tests/u4b2-rv34-pronunciation.py","tools/tests/u4b2-rv34-historical-seed.sql","tools/tests/u4b2-rv34-pronunciation-edge.test.mjs","docs/U4B2B3D-RV3-4-PRONUNCIATION-LIFECYCLE.md"];
 const edgeChanges=["supabase/functions/kg-pronounce/core.ts","supabase/functions/kg-pronounce/router.ts","supabase/functions/kg-pronounce/protocol.mjs","tools/tests/u4b2-f2e2f-pronunciation-edge-route.test.mjs"];
-const expected=[...workflows,backend,dispatcher,...additions,...edgeChanges].sort();
+const expected=[...workflows,...earlyWorkflows,backend,dispatcher,...additions,...edgeChanges].sort();
 function replaceOne(s,from,to){
   assert.equal(s.split(from).length,2,'Expected exactly one reviewed seam: '+from);
   return s.replace(from,()=>to);
@@ -30,6 +33,8 @@ function check(before,after){
   assert.equal(after(backend),replaceOne(replaceOne(before(backend),seedSeam,seedStep+seedSeam),destroy,step+destroy));
   for(const path of workflows)
     assert.equal(after(path),replaceOne(before(path),workflowSeam,path===workflows[0]?workflowWithBaseline:workflowReplacement),'Historical workflow must remain exact: '+path);
+  for(const path of earlyWorkflows)
+    assert.equal(after(path),replaceOne(before(path),earlySeam,earlyReplacement),'Historical early workflow must remain exact: '+path);
 }
 assert.equal(process.argv[2],BASE,'RV3-4 requires exact reviewed main');
 const paths=execFileSync('git',['diff','--no-renames','--name-only',BASE],{cwd:ROOT,encoding:'utf8'}).trim().split('\n').filter(Boolean);
@@ -52,6 +57,6 @@ assert.throws(()=>checkPaths([...expected,'supabase/functions/kg-pronounce/index
 assert.throws(()=>checkPaths(expected.filter(path=>path!==backend)));
 for(const stage of ['before','after'])
   assert.throws(()=>check(before,path=>path===backend?after(path).replace('timeout 240s python3 tools/tests/u4b2-rv34-pronunciation.py '+stage,'true # bypass'):after(path)));
-for(const path of workflows)
+for(const path of [...workflows,...earlyWorkflows])
   assert.throws(()=>check(before,p=>p===path?after(p).replace('  pull_request:','  pull_request:\n    branches: [never]'):after(p)));
 console.log('RV34_SCOPE_PASS: only pronunciation continuity and exact CI integration; prior tests, application and activation preserved');
