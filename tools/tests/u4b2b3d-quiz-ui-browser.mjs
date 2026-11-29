@@ -652,7 +652,7 @@ function installFakeClient() {
         if(name==='kg_chart_u3_my_access_snapshot') return request('access',{data:{
           contract:1,mode:'restricted',revision:17,server_enforced:true,languages:['my'],
           topics:[{language_code:'my',topic_id:'food'}],
-          features:state.owner===owner?['chart','quiz.words']:['chart'],
+          features:state.owner===owner?['chart',initial?.r4aMode==='typing'?'quiz.typing':'quiz.words']:['chart'],
         },error:null});
         if(name==='kg_chart_my_private_lesson_visibility')return {data:{contract:1,topics:[],groups:[]},error:null};
         if(name==='kg_chart_u3c2_my_sentence_groups')return {data:null,error:{message:'No sentence scope'}};
@@ -1157,6 +1157,62 @@ try {
     assert.equal(await page.evaluate(()=>window.__kgAuth.requests().filter(r=>r.kind==='approval').length),1);
     await noRecovery(page);
   },false,{authHolds:[]});
+
+
+  // R4A: actual AuthProvider/AuthGate/AppContent with held access replies.
+  // Forward regressions; the reviewed application is expected to fail.
+  const r4aPending=page=>page.evaluate(()=>Object.fromEntries(
+    Object.keys(localStorage).filter(k=>k.startsWith('kg-chart-quiz-recovery-v1:'))
+      .sort().map(k=>[k,localStorage.getItem(k)])));
+  const r4aRefresh=async(page,trigger)=>{
+    await hold(page,'access');
+    if(trigger==='token')await emit(page,authA,'TOKEN_REFRESHED');
+    else await page.evaluate(type=>window.dispatchEvent(new Event(type)),trigger);
+    return held(page,'access',authA);
+  };
+  for(const trigger of ['focus','online','token']){
+    await scenario('R4A real App retains answered MCQ on equivalent '+trigger+' refresh','auth',async page=>{
+      await verifiedLevel(page);
+      await page.getByRole('button',{name:/^Start Quiz/}).click();
+      const prompt=page.getByText(/^Native [0-3]$/).first();
+      await prompt.waitFor();
+      const native=(await prompt.textContent()).trim();
+      await page.getByRole('button',{name:new RegExp('Word '+native.slice(-1)+'$')}).click();
+      const feedback=page.getByText('✅ Correct!',{exact:true});
+      await feedback.waitFor();
+      const original=await r4aPending(page);
+      assert.equal(Object.keys(original).length,1,'Capture the original answered draft before refresh');
+      const reply=await r4aRefresh(page,trigger);
+      await page.getByText('Verifying learning access...',{exact:true}).waitFor();
+      await page.keyboard.press('Enter');
+      assert.deepEqual(await r4aPending(page),original,'Unverified interaction cannot alter the draft');
+      await noMutations(page);
+      await releaseAuth(page,reply);
+      await feedback.waitFor();
+      assert.equal((await prompt.textContent()).trim(),native);
+      await page.getByText('1 / 4',{exact:true}).waitFor();
+      assert.deepEqual(await r4aPending(page),original,'Same-scope refresh must preserve original session and answers');
+      await noMutations(page);
+      await page.getByRole('button',{name:/^Next Question/}).click();
+      await page.getByText('2 / 4',{exact:true}).waitFor();
+    },true,{r4aMode:'words',local:{kg_chart_view:'quiz',kg_chart_quiz_mode:'words'}});
+    await scenario('R4A real App retains unfinished typing on equivalent '+trigger+' refresh','auth',async page=>{
+      await page.getByText('Personal preferences verified.',{exact:true}).waitFor();
+      await page.getByRole('button',{name:'Start',exact:true}).click();
+      const input=page.getByRole('textbox',{name:'Type here'});
+      await input.fill('Nat');
+      assert.equal(await input.inputValue(),'Nat');
+      const reply=await r4aRefresh(page,trigger);
+      await page.getByText('Verifying learning access...',{exact:true}).waitFor();
+      await page.keyboard.type('X');
+      await noMutations(page);
+      await releaseAuth(page,reply);
+      await input.waitFor();
+      assert.equal(await input.inputValue(),'Nat','Equivalent verification must not discard partial text');
+      await noMutations(page);
+    },true,{r4aMode:'typing',local:{kg_chart_view:'quiz',kg_chart_quiz_mode:'typing',
+      kg_chart_typing:{mode:'copy',source:'words',duration:60,topicId:'all',languageCode:'my'}}});
+  }
 
   for (const kind of ['word', 'sentence']) {
     await scenario(`${kind}: failed session, visible unsaved state, repeated retry clicks`, kind, async page => {
