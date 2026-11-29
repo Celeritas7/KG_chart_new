@@ -156,10 +156,18 @@ administrator revalidation after a wait.
 
 The independent `tools/check-f2e2g-admin-scope.mjs` pins the exact base and complete
 administrative HTML wiring. It checks unchanged learner, Edge, offline, previous
-SQL/test and dependency sources. Earlier F2E2f tests use their immutable merged
+SQL and dependency sources. Earlier F2E2f scope tests use their immutable merged
 fixture. Eight historical workflows add only an exact-base dispatch to this
 whole-change check; their old checks, triggers, full diff logs, tests and
 activation checks remain intact. Required CI jobs stay unconditional.
+
+The first remote build exposed an ambiguous existing pronunciation test locator:
+its saved-status text could match both the final score summary and a transient
+recovery-row message. Exactly seven identical waits now require the complete
+expected `Pronunciation score saved. Score: 95/100.` summary. The scope guard
+admits only those seven replacements and preserves every other byte and
+assertion in the existing browser fixture. No application behavior, test
+scenario, provider-count assertion or production pronunciation source changed.
 
 Commands:
 
@@ -174,8 +182,8 @@ node tools/check-f1-review-scope.mjs 748764c49f1ecaa8bd6b4195fd9645a9e1c587ac --
 python3 tools/tests/u4b2-ci-trigger-contract.py
 ```
 
-Local verification passed 379 client/source tests (including 57 new controller
-tests and 81 source-scope tests), all six existing U2 interface tests, 108 offline
+Local verification passed 380 client/source tests (including 57 new controller
+tests and 82 source-scope tests), all six existing U2 interface tests, 108 offline
 tests and four unified artifact tests. The rendered suites passed 277 existing
 learner scenarios, 46 new administrative scenarios and 36 migration/auth
 regressions. Both editions/unified builds, the C4A artifact audit, the unconditional

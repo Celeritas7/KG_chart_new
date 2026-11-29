@@ -2482,7 +2482,7 @@ try {
         await page.getByRole('button',{name:'Show the line',exact:true}).waitFor();
         assert.equal(await page.locator('[data-pron-result]').count(),0);
         await pronunciationPanel(page).getByRole('button',{name:'Check original result',exact:true}).click();
-        await pronunciationPanel(page).getByText(/Pronunciation score saved\./).waitFor();
+        await pronunciationPanel(page).getByText('Pronunciation score saved. Score: 95/100.',{exact:true}).waitFor();
         const recovered=await snapshot(page);
         assert.equal(recovered.pronunciationRequests.length,2);
         assert.deepEqual(recovered.pronunciationRequests[1],recovered.pronunciationRequests[0]);
@@ -2558,7 +2558,7 @@ try {
     assert.deepEqual(await pendingPronunciation(page),[draft]);
     assert.equal((await snapshot(page)).pronunciationRequests.length,1,'Reload must only offer recovery, never invoke Edge');
     await card.getByRole('button',{name:'Check original result',exact:true}).click();
-    await pronunciationPanel(page).getByText(/Pronunciation score saved\./).waitFor();
+    await pronunciationPanel(page).getByText('Pronunciation score saved. Score: 95/100.',{exact:true}).waitFor();
     db=await snapshot(page);
     assert.equal(db.pronunciationRequests.length,2);assert.deepEqual(db.pronunciationRequests[1],db.pronunciationRequests[0]);
     assert.equal(db.pronunciationProviderCalls,1);assert.equal(db.tables.kg_chart_pronunciation_attempts.length,1);
@@ -2586,7 +2586,7 @@ try {
     assert.ok(db.pronunciationRequests.every(request=>JSON.stringify(request)===JSON.stringify(db.pronunciationRequests[0])));
     assert.equal(db.pronunciationProviderCalls,1);assert.equal(db.pronunciationCallbacks,0);assert.equal(db.pronunciationEvents.length,0);
     await pronunciationPanel(page).getByRole('button',{name:'Check original result',exact:true}).click();
-    await pronunciationPanel(page).getByText(/Pronunciation score saved\./).waitFor();
+    await pronunciationPanel(page).getByText('Pronunciation score saved. Score: 95/100.',{exact:true}).waitFor();
     db=await snapshot(page);assert.equal(db.pronunciationProviderCalls,1);assert.equal(db.pronunciationCallbacks,0);
     assert.deepEqual(await pendingPronunciation(page),[]);assertPronunciationOnly(db);
   },true);
@@ -2618,7 +2618,7 @@ try {
     assert.equal(db.pronunciationCallbacks,0);assert.equal(db.pronunciationEvents.length,0);
     await page.evaluate(id=>window.__kgF1.pronunciationOutcome(id,'saved'),draft.requestId);
     await pronunciationPanel(page).getByRole('button',{name:'Check original result',exact:true}).click();
-    await pronunciationPanel(page).getByText(/Pronunciation score saved\./).waitFor();
+    await pronunciationPanel(page).getByText('Pronunciation score saved. Score: 95/100.',{exact:true}).waitFor();
     db=await snapshot(page);assert.equal(db.pronunciationProviderCalls,1);assert.equal(db.pronunciationRequests.length,3);
     assert.ok(db.pronunciationRequests.every(request=>JSON.stringify(request)===JSON.stringify(db.pronunciationRequests[0])));
     assert.equal(db.pronunciationCallbacks,0);assert.deepEqual(await pendingPronunciation(page),[]);assertPronunciationOnly(db);
@@ -2686,7 +2686,7 @@ try {
     }
     await page.evaluate(()=>window.__restorePronunciationStorage());
     await pronunciationPanel(page).getByRole('button',{name:'Check original result',exact:true}).click();
-    await pronunciationPanel(page).getByText(/Pronunciation score saved\./).waitFor();
+    await pronunciationPanel(page).getByText('Pronunciation score saved. Score: 95/100.',{exact:true}).waitFor();
     db=await snapshot(page);assert.equal(db.pronunciationRequests.length,checkpoint?2:1);
     assert.equal(db.pronunciationProviderCalls,1);assert.equal(db.pronunciationCallbacks,0);
     assert.ok(db.pronunciationRequests.every(request=>request.body.request_id===draft.requestId&&request.body.audio===draft.audio));
@@ -2747,7 +2747,7 @@ try {
       if(kind==='owner'){
         await page.evaluate(()=>window.__kgF1.changeScope({ownerId:'11000000-0000-4000-8000-000000000001'}));
         await pronunciationPanel(page).getByRole('button',{name:'Check original result',exact:true}).click();
-        await pronunciationPanel(page).getByText(/Pronunciation score saved\./).waitFor();
+        await pronunciationPanel(page).getByText('Pronunciation score saved. Score: 95/100.',{exact:true}).waitFor();
         const recovered=await snapshot(page);
         assert.deepEqual(recovered.pronunciationRequests[1],recovered.pronunciationRequests[0]);
         assert.equal(recovered.pronunciationProviderCalls,1);assert.equal(recovered.pronunciationCallbacks,0);
@@ -2830,7 +2830,7 @@ try {
     assert.equal(await page.locator('[data-pron-result]').count(),0);
     await page.evaluate(()=>window.__kgF1.changeScope({policyState:'restricted'}));
     await pronunciationPanel(page).getByRole('button',{name:'Check original result',exact:true}).click();
-    await pronunciationPanel(page).getByText(/Pronunciation score saved\./).waitFor();
+    await pronunciationPanel(page).getByText('Pronunciation score saved. Score: 95/100.',{exact:true}).waitFor();
     const db=await snapshot(page);assert.equal(db.pronunciationRequests.length,1);
     assert.equal(db.pronunciationRequests[0].body.request_id,draft.requestId);assert.equal(db.pronunciationCallbacks,0);
     assertPronunciationOnly(db);

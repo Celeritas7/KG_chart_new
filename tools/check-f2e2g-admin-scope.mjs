@@ -24,6 +24,7 @@ const NEW_FILES=[
 const ALLOWED_FILES=new Set([
   ...NEW_FILES,'kg-chart-admin.html','package.json','tools/check-f1-review-scope.mjs',
   'tools/tests/u4b2b3d-review-scope.test.mjs','.github/workflows/kg-u4b2-backend.yml',
+  'tools/tests/u4b2b3d-quiz-ui-browser.mjs',
   'docs/U4B2B3D-QUIZ-SAVE-CORRECTION.md',...F2E2G_COMPAT_WORKFLOWS,
 ]);
 const TEST_MARKER='\n// F2E2g: independent admin-only scope tests; earlier phase assertions remain intact.\n';
@@ -166,6 +167,18 @@ export function assertF2E2gSupportingFiles(readBefore,readAfter){
   const record='docs/U4B2B3D-QUIZ-SAVE-CORRECTION.md';
   assert(readAfter(record).startsWith(readBefore(record)),
     'The administrative phase record must preserve all earlier decisions and append its own bounded record');
+
+  // Both a saved summary and its transient row can legitimately contain the
+  // old prefix. Pin only the seven exact-summary selectors; retain every
+  // assertion, scenario, fixture value and other byte in the historical suite.
+  const browser='tools/tests/u4b2b3d-quiz-ui-browser.mjs';
+  const browserBefore=readBefore(browser);
+  const oldLocator='pronunciationPanel(page).getByText(/Pronunciation score saved\\./).waitFor()';
+  const exactLocator="pronunciationPanel(page).getByText('Pronunciation score saved. Score: 95/100.',{exact:true}).waitFor()";
+  assert.equal(browserBefore.split(oldLocator).length-1,7,
+    'The reviewed browser fixture must contain exactly seven ambiguous saved-summary selectors');
+  assert.equal(readAfter(browser),browserBefore.replaceAll(oldLocator,exactLocator),
+    'Only all seven exact saved-summary selector corrections may change in the historical browser fixture');
 
   const packageBefore=JSON.parse(readBefore('package.json'));
   packageBefore.scripts['test:admin-controls']='node --test tools/tests/u4b2b3d-admin-controls.test.mjs';

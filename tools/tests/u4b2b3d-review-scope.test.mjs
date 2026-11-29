@@ -947,6 +947,7 @@ test('F2E2g admits only the four-control integration, new fixture and exact CI c
     'tools/check-f2e2g-admin-scope.mjs','tools/check-f1-review-scope.mjs',
     'tools/tests/u4b2b3d-review-scope.test.mjs','tools/tests/u4b2b3d-admin-controls.test.mjs',
     'tools/tests/u4b2b3d-admin-ui-browser.mjs','tools/tests/u4b2-f2e2g-admin-controls.sql',
+    'tools/tests/u4b2b3d-quiz-ui-browser.mjs',
     'tools/tests/u4b2-f2e2g-admin-controls.py','package.json','.github/workflows/kg-u4b2-backend.yml',
     'docs/U4B2B3D-F2E2G-ADMIN-CONTROLS.md','docs/U4B2B3D-QUIZ-SAVE-CORRECTION.md',
     ...F2E2G_COMPAT_WORKFLOWS,
@@ -956,7 +957,7 @@ test('F2E2g admits only the four-control integration, new fixture and exact CI c
     'sql/new-admin-migration.sql','sql/kg-chart-u2-access-draft.sql',
     'supabase/functions/kg-pronounce/index.ts','supabase/functions/kg-pronounce/protocol.mjs',
     'tools/tests/u4b2-f2d3e1-bulk-authorization.sql','tools/tests/u4b2-f2d3e2-admin-path-controls.sql',
-    'tools/tests/u4b2-f2e2b-topic-completion.sql','tools/tests/u4b2b3d-quiz-ui-browser.mjs',
+    'tools/tests/u4b2-f2e2b-topic-completion.sql',
     'tools/tests/u4b2b3d-pronunciation.test.mjs','tools/build-online.mjs','tools/build-offline.mjs',
     'package-lock.json','.github/workflows/kg-dual-edition.yml','.github/workflows/kg-u3c1-learner-access.yml',
     'docs/U4B2B3D-F2E2F-PRONUNCIATION-INTEGRATION.md','js/other-admin.js'])
@@ -1018,6 +1019,28 @@ test('F2E2g supporting contract preserves every existing learner, offline, Edge 
     assert.throws(()=>assertF2E2gSupportingFiles(readAdminBefore,p=>readAdminAfter(p)+(p===path?'\n/* unreviewed */\n':'')),path);
   const record='docs/U4B2B3D-QUIZ-SAVE-CORRECTION.md';
   assert.throws(()=>assertF2E2gSupportingFiles(readAdminBefore,p=>p===record?readAdminAfter(p).slice(1):readAdminAfter(p)));
+});
+
+test('F2E2g browser compatibility permits only all seven exact saved-summary selectors',()=>{
+  const path='tools/tests/u4b2b3d-quiz-ui-browser.mjs';
+  const before=readAdminBefore(path),after=readAdminAfter(path);
+  const oldLocator='pronunciationPanel(page).getByText(/Pronunciation score saved\\./).waitFor()';
+  const exactLocator="pronunciationPanel(page).getByText('Pronunciation score saved. Score: 95/100.',{exact:true}).waitFor()";
+  assert.equal(before.split(oldLocator).length-1,7);
+  assert.equal(after,before.replaceAll(oldLocator,exactLocator));
+  assert.doesNotThrow(()=>assertF2E2gSupportingFiles(readAdminBefore,readAdminAfter));
+  for(const changed of [
+    before,
+    before.replace(oldLocator,exactLocator),
+    after.replace(exactLocator,oldLocator),
+    after.replace(exactLocator,exactLocator.replace('.waitFor()', '.first().waitFor()')),
+    after.replace(exactLocator,"pronunciationPanel(page).getByText('Pronunciation score saved.',{exact:true}).waitFor()"),
+    after.replace('assert.equal(db.pronunciationProviderCalls,1)','assert.equal(db.pronunciationProviderCalls,2)'),
+    after+'\n// unrelated fixture change\n',
+  ]) {
+    assert.notEqual(changed,after,'The negative case must modify the actual browser fixture');
+    assert.throws(()=>assertF2E2gSupportingFiles(readAdminBefore,p=>p===path?changed:readAdminAfter(p)));
+  }
 });
 
 test('F2E2g dispatcher and frozen fixtures cannot weaken any historical scope assertion',()=>{
