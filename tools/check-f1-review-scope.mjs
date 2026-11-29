@@ -686,6 +686,137 @@ export function assertR4CReviewScope(before,after,r4bBaseline){
 }
 export function assertR4CReviewFiles(paths){assertF4ReviewFiles(paths);}
 
+// F2E2f is a new, bounded integration from the merged F7B checkpoint.
+// Historical guards above keep their immutable fixtures and semantics.
+export const F2E2F_REVIEW_BASE='c20024981402b90f215b223143a2fe16a08ab8f4';
+const F2E2F_BASE_SOURCE_SHA256='cd9fef75b4f0a35c10643626488e0228a0d7bb618176245c0944509c3ec4ea75';
+export const F2E2F_COMPAT_WORKFLOWS=[
+  'kg-u3c1-learner-access','kg-u3c2b1-protected-player','kg-u3c2b2-protected-media',
+  'kg-u3d1-offline-policy','kg-u3d2a-scoped-pack','kg-u3d2b1-private-media-stage',
+  'kg-u3d2b2-private-playback','kg-u3d3a-outbox-hold','kg-u3d3b-restricted-bundles',
+  'kg-u3d3c-restricted-sync','kg-u4a-device-acceptance',
+].map(name=>'.github/workflows/'+name+'.yml');
+const F2E2F_ALLOWED_FILES=new Set([
+  'index.html','js/kg-pronunciation.js','tools/build-offline.mjs','package.json',
+  'supabase/functions/kg-pronounce/core.ts','supabase/functions/kg-pronounce/index.ts',
+  'supabase/functions/kg-pronounce/router.ts','supabase/functions/kg-pronounce/protocol.mjs',
+  'tools/tests/u4b2-f2d3d2-pronunciation-edge-candidate.mjs',
+  'tools/tests/u4b2-f2e2f-pronunciation-edge-route.test.mjs','tools/tests/u4b2b3d-pronunciation.test.mjs',
+  'tools/tests/u4b2b3d-quiz-ui-browser.mjs','tools/check-f1-review-scope.mjs',
+  'tools/tests/u4b2b3d-review-scope.test.mjs','.github/workflows/kg-u4b2-backend.yml',
+  'docs/U4B2B3D-QUIZ-SAVE-CORRECTION.md','docs/U4B2B3D-F2E2F-PRONUNCIATION-INTEGRATION.md',
+  ...F2E2F_COMPAT_WORKFLOWS,
+]);
+export function assertF2E2fReviewFiles(paths){
+  for(const path of paths)assert(F2E2F_ALLOWED_FILES.has(path),'Unreviewed F2E2f file: '+path);
+}
+function normalizeF2E2fSource(input,integrated){
+  let source=input;
+  const additions=[
+    ['  <script src="./js/kg-quiz-save.js"></script>\n',
+      '  <script src="./js/kg-pronunciation.js"></script>\n',''],
+    ['          ownerId: user?.id, policy, sentenceScope: sentenceAccess,\n',
+      '          isCurrent: access.isCurrent, epoch: access.epoch,\n','        }}>'],
+    ['          <FlagRecoveryPanel user={user} languageCode={selectedLanguage} policy={policy} />\n',
+      '          <PronunciationRecoveryPanel languageCode={selectedLanguage} />\n',
+      '          <PreferenceRecoveryPanel flow={preferences} />'],
+  ];
+  if(integrated){
+    for(const [before,addition,after] of additions){
+      uniquePosition(source,addition);uniquePosition(source,before+addition+after);
+      source=source.replace(before+addition+after,before+after);
+    }
+    const prior='    // a 0–100 score, accuracy / fluency / completeness and each word\'s result. Only the scores are saved, never audio.\n';
+    const next='    // a 0–100 score, accuracy / fluency / completeness and each word\'s result. The server saves scores, never audio.\n'+
+      '    // Restricted checks retain the exact recording on this device until their original outcome is confirmed.\n';
+    uniquePosition(source,next);source=source.replace(next,prior);
+    const first=uniquePosition(source,'    // F2E2f — exact pronunciation recovery, separate from quiz results and the installed outbox.\n');
+    const last=uniquePosition(source,'    // 🎙️ button + recording + checking + card. Hidden when signed out or the browser can\'t record.\n');
+    assert(last>first,'Invalid F2E2f recovery boundary');
+    source=source.slice(0,first)+source.slice(last);
+  }
+  for(const [first,last] of [
+    ['    function PronounceCheck(','\n    // ---------- pronunciation history (Progress) ----------'],
+    ['    function usePronunciationHistory(','    const dayKey ='],
+  ]){
+    const start=uniquePosition(source,first),end=uniquePosition(source,last);
+    assert(end>start,'Invalid F2E2f existing component boundary');
+    source=source.slice(0,start)+'    /* reviewed F2E2f pronunciation consumer */\n'+source.slice(end);
+  }
+  return source;
+}
+export function assertF2E2fReviewScope(before,after){
+  assert.equal(sourceFingerprint(before),F2E2F_BASE_SOURCE_SHA256,'F2E2f requires merged F7B main');
+  uniquePosition(after,'const U3C1_SCOPED_UI_ENABLED = false;');
+  assert.equal(normalizeF2E2fSource(after,true),normalizeF2E2fSource(before,false),
+    'F2E2f must preserve unrelated learner source, every prior save consumer, recorder conversion and score rendering');
+}
+// Preserve the complete raw diff in workflow logs. Only the obsolete phase
+// filename bans are branched, after a whole-change validator succeeds. Earlier
+// tests, trigger stanzas, activation greps and all other checks remain exact.
+export function f2e2fWorkflowCompatibility(source){
+  const lines=source.split('\n');
+  const positions=lines.flatMap((line,i)=>line.startsWith('          git diff --name-only "$BASE" HEAD | tee ')?[i]:[]);
+  assert.equal(positions.length,1,'Expected one full raw-diff log in a compatibility workflow');
+  const start=positions[0]+1;
+  let end=start;
+  while(end<lines.length && (!lines[end].trim() || lines[end].startsWith('          ')))++end;
+  while(end>start && !lines[end-1].trim())--end;
+  assert(end>start,'Missing historical filename checks');
+  const body=lines.slice(start,end);
+  return [...lines.slice(0,start),
+    '          # F2E2f: validate the entire bounded change before admitting its new Edge route.',
+    `          if [ "$BASE" = "${F2E2F_REVIEW_BASE}" ]; then`,
+    '            node tools/check-f1-review-scope.mjs "$BASE" --require-f2e2f',
+    '          else',...body.map(line=>line?'  '+line:line),'          fi',...lines.slice(end)].join('\n');
+}
+export function assertF2E2fSupportingFiles(readBefore,readAfter){
+  for(const path of ['js/kg-quiz-save.js','js/kg-audio.js','js/kg-learner-access.js','js/kg-sentence-access.js',
+    'offline/runtime.js','offline/sw.js','package-lock.json','.github/workflows/kg-dual-edition.yml',
+    'tools/tests/u4b2-f2d3d2-pronunciation-assessment.sql','tools/tests/u4b2-f2d3d2-pronunciation-edge.test.mjs'])
+    assert.equal(readAfter(path),readBefore(path),'F2E2f must preserve '+path);
+  const core='supabase/functions/kg-pronounce/core.ts';
+  assert.equal(readAfter(core),readBefore(core).replace('async function callAzure(', 'export async function callAzure('),
+    'Legacy handler and Azure behavior may only gain the reviewed export');
+  const entry='supabase/functions/kg-pronounce/index.ts';
+  const oldHeader="// KG Chart 🎙️ pronunciation check: Supabase Edge Function. The logic is in core.ts (tested outside Supabase);\n"+
+    "// this file only wires in the real Supabase clients and Deno's environment.\n";
+  const newHeader="// KG Chart 🎙️ pronunciation check: Supabase Edge Function. router.ts selects\n"+
+    "// the reviewed protocol or the preserved core.ts legacy handler. Scoped routing\n"+
+    "// stays OFF in source; this entry only wires real clients and Deno's environment.\n";
+  assert.equal(readAfter(entry),
+    readBefore(entry).replace(oldHeader,newHeader)
+      .replace("import { makeHandler } from './core.ts';","import { makeRoutedHandler } from './router.ts';")
+      .replace('Deno.serve(makeHandler({','Deno.serve(makeRoutedHandler({'),
+    'Real client configuration must stay exact and cannot inject test activation');
+  const router=readAfter('supabase/functions/kg-pronounce/router.ts');
+  uniquePosition(router,'export const KG_PRONUNCIATION_SCOPED_ROUTING_ENABLED = false;');
+  const build='tools/build-offline.mjs',copy="  ['js/kg-quiz-save.js', 'js/kg-quiz-save.js'],\n";
+  assert.equal(readAfter(build),readBefore(build).replace(copy,copy+"  ['js/kg-pronunciation.js', 'js/kg-pronunciation.js'],\n"),
+    'Offline packaging may only copy the same reviewed pronunciation helper');
+  const packageBefore=JSON.parse(readBefore('package.json'));
+  packageBefore.scripts['test:quiz-saving']+=' tools/tests/u4b2b3d-pronunciation.test.mjs';
+  assert.deepEqual(JSON.parse(readAfter('package.json')),packageBefore,'Only the focused test command may change; no dependency change');
+  const backend='.github/workflows/kg-u4b2-backend.yml';
+  const edgeTest='          node --experimental-strip-types --test tools/tests/u4b2-f2d3d2-pronunciation-edge.test.mjs\n';
+  assert.equal(readAfter(backend),readBefore(backend).replace(edgeTest,
+    edgeTest+'          node --experimental-strip-types --test tools/tests/u4b2-f2e2f-pronunciation-edge-route.test.mjs\n'),
+    'Required database CI must preserve all triggers, jobs and existing tests');
+  for(const path of F2E2F_COMPAT_WORKFLOWS)
+    assert.equal(readAfter(path),f2e2fWorkflowCompatibility(readBefore(path)),
+      'Only exact whole-phase validation may extend historical filename bans: '+path);
+}
+function assertF2E2fFileScope(base){
+  assert.equal(base,F2E2F_REVIEW_BASE,'The pronunciation exception requires its exact reviewed base');
+  // A rename must expose its source deletion as well as its destination;
+  // otherwise an old protected file could hide behind an allowed new path.
+  const paths=execFileSync('git',['diff','--no-renames','--name-only',base],{encoding:'utf8'}).trim().split('\n').filter(Boolean);
+  const untracked=execFileSync('git',['ls-files','--others','--exclude-standard'],{encoding:'utf8'}).trim().split('\n').filter(Boolean);
+  assertF2E2fReviewFiles([...paths,...untracked]);
+  const readBefore=path=>execFileSync('git',['show',base+':'+path],{encoding:'utf8',maxBuffer:4*1024*1024});
+  assertF2E2fSupportingFiles(readBefore,path=>readFileSync(path,'utf8'));
+}
+
 export function assertF1ReviewScope(before, after) {
   assert(after.includes('const U3C1_SCOPED_UI_ENABLED = false;'), 'Restricted UI activation must remain OFF');
   assert.equal(normalizeF1Source(after), normalizeF1Source(before),
@@ -724,7 +855,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const before = execFileSync('git', ['show', `${base}:index.html`], {encoding: 'utf8', maxBuffer: 4 * 1024 * 1024});
   // Pin the exception to this reviewed checkpoint. Other merge bases retain F1.
   const after = readFileSync('index.html', 'utf8');
-  if (base === R1_REVIEW_BASE) assertR1ReviewScope(before, after);
+  if(process.argv.includes('--require-f2e2f')) assert.equal(base,F2E2F_REVIEW_BASE,'No pronunciation exception for another base');
+  if(base===F2E2F_REVIEW_BASE){
+    assertF2E2fReviewScope(before,after);assertF2E2fFileScope(base);
+  } else if (base === R1_REVIEW_BASE) assertR1ReviewScope(before, after);
   else if (base === R2_REVIEW_BASE) assertR2ReviewScope(before,after);
   else if (base === R1A_REVIEW_BASE) {
     assert.equal(before,after,'R1A canonical learner source must be unchanged');

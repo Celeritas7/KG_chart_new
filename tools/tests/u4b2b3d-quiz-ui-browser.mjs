@@ -64,6 +64,8 @@ function installFakeClient() {
     reads: [], levelRequests: [], levelScopes: {}, levelRevisions: {[owner]:17}, mcqReceipts: {},
     preferenceRequests: [], preferenceVersions: {}, preferenceReceipts: {}, typingPermissions: {},
     flagRequests: [], flagReceipts: {}, flagDeniedTargets: [], accessModes: {[owner]:'restricted'},
+    pronunciationRequests: [], pronunciationReceipts: {}, pronunciationProviderCalls: 0,
+    pronunciationCallbacks: 0, pronunciationEvents: [],
     pathRevision:17,pathReset:null,pathVersion:0,pathComplete:false,pathCompletedAt:null,
     pathEligible:'2026-11-27T12:00:00.123456+00:00',pathReceipts:{},pathRequests:[],
     tables: {
@@ -74,6 +76,7 @@ function installFakeClient() {
       kg_chart_user_prefs: [{user_id:owner,audio_voice:'f',audio_muted:false,typing_best:{}}],
       kg_chart_user_levels: [{email: 'fixture@example.invalid', language_code: 'my', level: 1, unlocked: 1}],
       kg_chart_flags: [],
+      kg_chart_pronunciation_attempts: [],
     },
   };
   const assertFixture = (condition, message) => { if (!condition) throw Error(message); };
@@ -207,6 +210,7 @@ function installFakeClient() {
     release: () => { release?.(); release = null; },
     callback: () => { state.callbacks++; persist(); },
     rate: () => { state.ratingCalls++; persist(); },
+    pronunciationResult: () => {state.pronunciationCallbacks++;persist();},
     externalRating: (id,value)=>changeRating(id,value,'2026-11-27T12:00:00Z','2026-11-27T12:00:00Z'),
     setOwner: value => { state.owner=value; persist(); },
     setAccessMode: value => {state.accessModes[state.owner]=value;persist();},
@@ -596,11 +600,107 @@ function installFakeClient() {
       return chain;
     },
   };
+  // F2E2f substitutes only the microphone and HTTP boundary. Immutable requests
+  // and durable recovery use the actual browser helper and component below.
+  const pronunciationScore={score:95,accuracy:95,fluency:95,completeness:95,words:[]};
+  const pronunciationReply=(data,status=200)=>status<300?{data:copy(data),error:null}:
+    {data:null,error:{message:'Synthetic Edge HTTP '+status,context:{json:async()=>copy(data)}}};
+  const savePronunciationRow=receipt=>{
+    if(receipt.outcome!=='saved'||state.tables.kg_chart_pronunciation_attempts.some(row=>row.id===receipt.body.request_id))return;
+    state.tables.kg_chart_pronunciation_attempts.push({id:receipt.body.request_id,user_id:receipt.ownerId,
+      created_at:'2026-11-29T09:00:00.123456Z',language_code:receipt.body.lang,
+      vocabulary_id:receipt.body.vocabulary_id,sentence_id:receipt.body.sentence_id,
+      reference_text:receipt.body.text,source:receipt.body.source,...copy(pronunciationScore)});
+  };
+  api.pronunciationOutcome=(id,outcome)=>{
+    const receipt=state.pronunciationReceipts[id];
+    assertFixture(receipt,'Only an existing fictional assessment may finish');
+    receipt.outcome=outcome;savePronunciationRow(receipt);persist();
+  };
+  window.__fakeClient.functions={async invoke(name,{body}){
+    assertFixture(name==='kg-pronounce','Only the fictional pronunciation boundary is allowed');
+    const ownerId=state.owner;
+    const i=state.faults.findIndex(fault=>fault.table===name),fault=i<0?null:state.faults.splice(i,1)[0];
+    state.pronunciationRequests.push({ownerId,body:copy(body)});persist();
+    if(!body.request_id){
+      // Preserve the activation-off legacy transport contract.
+      assertFixture(Object.keys(body).sort().join(',')==='audio,lang,sentence_id,source,text,vocabulary_id',
+        'Legacy pronunciation must not silently acquire the restricted receipt protocol');
+      state.pronunciationProviderCalls++;persist();
+      return pronunciationReply({ok:true,saved:fault?.mode!=='saved-false',...pronunciationScore});
+    }
+    const draft=window.KGPronunciation.createStore().list(ownerId,body.lang)
+      .find(item=>item.requestId===body.request_id);
+    assertFixture(draft,'Every restricted HTTP request must already have its original durable recording');
+    const original={request_id:draft.requestId,expected_revision:draft.revision,lang:draft.languageCode,
+      text:draft.text,audio:draft.audio,vocabulary_id:draft.vocabularyId,sentence_id:draft.sentenceId,source:draft.source};
+    assertFixture(Object.keys(body).sort().join(',')===Object.keys(original).sort().join(',')&&
+      Object.keys(original).every(key=>body[key]===original[key]),'HTTP must preserve every original recording and scope field');
+    if(!ownerId||!state.permitted)return pronunciationReply({ok:false,reason:'not_allowed'},403);
+    if(body.expected_revision!==(state.levelRevisions[ownerId]||17))return pronunciationReply({ok:false,reason:'reconcile'},409);
+    if(['auth','not_allowed','reconcile','bad_request','unconfirmed','config'].includes(fault?.mode))
+      return pronunciationReply({ok:false,reason:fault.mode},fault.mode==='auth'?401:fault.mode==='not_allowed'?403:503);
+    if(fault?.mode==='fail')return {data:null,error:{message:'Synthetic pronunciation reply unavailable'}};
+    const previous=state.pronunciationReceipts[body.request_id];
+    assertFixture(!previous||previous.ownerId===ownerId&&
+      Object.keys(body).every(key=>previous.body[key]===body[key]),'A request ID can never identify replacement audio or a new owner');
+    if(!previous){
+      const outcome=['pending','expired','limit','no_speech','assessment_failed'].includes(fault?.mode)?fault.mode:'saved';
+      if(!['limit','expired'].includes(outcome))state.pronunciationProviderCalls++;
+      state.pronunciationReceipts[body.request_id]={ownerId,body:copy(body),outcome};
+      savePronunciationRow(state.pronunciationReceipts[body.request_id]);persist();
+    }
+    if(fault?.mode==='hold')await new Promise(resolve=>{release=resolve;});
+    if(fault?.mode==='lost-ack')return {data:null,error:{message:'Synthetic reply lost after confirmed pronunciation commit'}};
+    const receipt=state.pronunciationReceipts[body.request_id];
+    const data=receipt.outcome==='saved'?{ok:true,saved:true,request_id:body.request_id,
+      expected_revision:body.expected_revision,...copy(pronunciationScore),used:1,limit:100}:
+      {ok:false,reason:receipt.outcome,request_id:body.request_id,expected_revision:body.expected_revision};
+    if(fault?.mode==='wrong-id')data.request_id='99000000-0000-4000-8000-000000000001';
+    if(fault?.mode==='wrong-revision')data.expected_revision++;
+    if(fault?.mode==='missing-id')delete data.request_id;
+    if(fault?.mode==='missing-saved')delete data.saved;
+    if(fault?.mode==='saved-false')data.saved=false;
+    if(fault?.mode==='invalid-score')data.score=101;
+    if(fault?.mode==='reason-only')return pronunciationReply({ok:false,reason:'expired'},409);
+    return pronunciationReply(data,data.ok||data.reason==='no_speech'?200:data.reason==='limit'?429:409);
+  }};
+  if(new URLSearchParams(location.search).get('kind')==='pronunciation'){
+    const holds=[],waiting=new Map();let starts=0,stoppedTracks=0;
+    const boundary=(kind,value)=>{
+      const i=holds.indexOf(kind);if(i<0)return Promise.resolve(value);
+      holds.splice(i,1);return new Promise(resolve=>waiting.set(kind,()=>{waiting.delete(kind);resolve(value);}));
+    };
+    api.pronunciationHold=kind=>holds.push(kind);
+    api.pronunciationWaiting=()=>[...waiting.keys()];
+    api.pronunciationRelease=kind=>{assertFixture(waiting.has(kind),'Expected held pronunciation boundary');waiting.get(kind)();};
+    api.pronunciationRecording=()=>({starts,stoppedTracks});
+    window.addEventListener('kg-pron-saved',event=>{state.pronunciationEvents.push(copy(event.detail));persist();});
+    window.__fakeClient.auth.getSession=()=>boundary('session',{data:{session:state.owner?{user:{id:state.owner}}:null},error:null});
+    Object.defineProperty(navigator,'mediaDevices',{configurable:true,value:{getUserMedia:()=>{
+      let stopped=false;
+      return boundary('microphone',{getTracks:()=>[{stop:()=>{if(!stopped){stopped=true;stoppedTracks++;}}}]});
+    }}});
+    window.MediaRecorder=class {
+      constructor(stream){this.stream=stream;this.state='inactive';this.mimeType='audio/webm';}
+      start(){this.state='recording';starts++;}
+      stop(){if(this.state!=='recording')return;this.state='inactive';
+        this.ondataavailable?.({data:new Blob([new Uint8Array([1,2,3])])});this.onstop?.();}
+    };
+    window.AudioContext=class {
+      decodeAudioData(_bytes,resolve,reject){return boundary('decode',{duration:1}).then(value=>{resolve(value);return value;},reject);}
+      close(){}
+    };
+    window.OfflineAudioContext=class {
+      createBufferSource(){return {connect(){},start(){}};}
+      async startRendering(){return {getChannelData:()=>new Float32Array(16000).fill(0.1)};}
+    };
+  }
   // Only the whole-App R1/R4A/R4B route uses these controlled auth/session boundaries.
   // Earlier component fixtures retain their original injected test contexts.
   if (new URLSearchParams(location.search).get('kind') === 'auth') {
     const other = '11000000-0000-4000-8000-000000000002';
-    const holds = [...(initial?.authHolds || [])], requests = [], waiting = new Map(), frozen = new Set();
+    const holds = [...(initial?.authHolds || [])], requests = [], waiting = new Map(), rejecting = new Map(), frozen = new Set();
     const callbacks = new Set();
     let serial = 0, signouts = 0;
     const session = id => id ? {user:{id,email:id === owner ? 'a@example.invalid' : 'b@example.invalid'}} : null;
@@ -615,10 +715,15 @@ function installFakeClient() {
       requests.push(row);
       if (!row.held) return result;
       if (hold >= 0) holds.splice(hold,1);
-      return new Promise(resolve => waiting.set(id, override => {
-        row.released = true;
-        resolve(override === undefined ? result : override);
-      }));
+      return new Promise((resolve,reject) => {
+        waiting.set(id, override => {
+          row.released = true;rejecting.delete(id);
+          resolve(override === undefined ? result : override);
+        });
+        rejecting.set(id,error=>{
+          row.released=true;waiting.delete(id);rejecting.delete(id);reject(error);
+        });
+      });
     };
     if(initial?.r4cChart)r4cCatalogRequest=request;
     window.__kgAuth = {
@@ -628,6 +733,7 @@ function installFakeClient() {
       requests:()=>copy(requests), signouts:()=>signouts,
       subscribers:()=>callbacks.size,
       release:(id,override)=>{const fn=waiting.get(id);assertFixture(fn,'Expected held auth request '+id);waiting.delete(id);fn(override);},
+      reject:(id,message)=>{const fn=rejecting.get(id);assertFixture(fn,'Expected held auth request '+id);fn(new Error(message));},
       seed:()=>{
         const rating = window.KGRatingSave.createStore().make(
           {ownerId:owner,languageCode:'my',vocabularyId:words[0].id,revision:17},
@@ -687,9 +793,9 @@ function installFakeClient() {
     }
     for (const table of ['kg_chart_settings','kg_chart_topic_unlocks','kg_chart_progress_resets','kg_chart_topic_completions']) state.tables[table]=[];
     window.__fakeClient = {...original,
-      ...(initial?.r4bRecorder?{functions:{invoke:(name)=>{
-        assertFixture(name==='kg-pronounce','Only the fictional pronunciation boundary is allowed');
-        return request('assessment',{data:{ok:true,score:95,accuracy:95,fluency:95,completeness:95,words:[],saved:true},error:null});
+      ...(initial?.r4bRecorder?{functions:{invoke:async(name,args)=>{
+        const result=await original.functions.invoke(name,args);
+        return request('assessment',result);
       }}}:{}),
       auth:{
         getSession:()=>request('session',{data:{session:session(state.owner)},error:null}),
@@ -796,6 +902,23 @@ const harness = `
           languageCode={languageCode} user={user} meaningName="English" accessPolicy={policy}/>}
       </KGPreferenceContext.Provider>;
     }
+    function PronunciationFixture({user,languageCode}){
+      const [index,setIndex]=useState(0);
+      const sentence=window.__kgF1Initial?.pronunciationSentence;
+      const target=sentence?window.__kgF1.snapshot().tables.kg_chart_sentences[index]:fixtureWords[index];
+      const rows=usePronunciationHistory(user,languageCode);
+      return <section aria-label="Pronunciation fixture">
+        <div data-pron-history={rows===null?'loading':JSON.stringify(rows.map(row=>row.id))}/>
+        <button onClick={()=>setIndex(value=>(value+1)%fixtureWords.length)}>Change fixture target</button>
+        <div data-pron-component>
+          <PronounceCheck text={sentence?target.native_text:target.translation.native_text}
+            lang={languageCode} fontClass="font-body" vocabularyId={sentence?null:target.id}
+            sentenceId={sentence?target.id:null} source={sentence?'speak_lines':'word'}
+            resource={sentence?sentenceAudioResource(target,languageCode):wordAudioResource(target,languageCode)}
+            label="Check fixture pronunciation" onResult={window.__kgF1.pronunciationResult}/>
+        </div>
+      </section>;
+    }
     function QuizFixture() {
       const [shown, setShown] = useState(true);
       const [identity,setIdentity]=useState({user:fixtureUser,languageCode:'my',revision:17,
@@ -826,6 +949,7 @@ const harness = `
             </div>
             {(kind.startsWith('flags')||kind==='rating-flags')&&<FlagRecoveryPanel user={identity.user}
               languageCode={identity.languageCode} policy={scope?.policy}/>}
+            {kind==='pronunciation'&&<PronunciationRecoveryPanel languageCode={identity.languageCode}/>}
             {shown ? kind === 'word'
               ? <WordQuizView key={identity.user?.id+':'+identity.languageCode} topics={[{ id: 'food', icon: '🍎', translation: { title_native: 'Food' } }]}
                   vocabulary={fixtureWords} poolVocabulary={fixtureWords} ratings={{}}
@@ -839,6 +963,7 @@ const harness = `
               : ['ratings','rating-cards','rating-chart','rating-flags'].includes(kind) ? <RatingFixture policy={scope?.policy}
                   cards={kind==='rating-cards'} chart={kind==='rating-chart'||kind==='rating-flags'} languageCode={identity.languageCode} user={identity.user}/>
               : kind === 'path' ? <PathFixture policy={scope?.policy}/>
+              : kind === 'pronunciation' ? <PronunciationFixture user={identity.user} languageCode={identity.languageCode}/>
               : kind.startsWith('preferences') ? <PreferenceFixture policy={scope?.policy} user={identity.user}
                   languageCode={identity.languageCode} audioOnly={kind==='preferences-audio'}/>
               : kind==='flags-chart' ? <ChartView topic={{id:'food',icon:'🍎',translation:{title_native:'Food'}}}
@@ -874,7 +999,7 @@ const assets = new Map([
   ['/auth-app.js', authCode],
   ['/app.css', canonicalStyles],
 ]);
-for (const filename of ['kg-shared.js', 'kg-learner-access.js', 'kg-sentence-access.js', 'kg-quiz-save.js']) {
+for (const filename of ['kg-shared.js', 'kg-learner-access.js', 'kg-sentence-access.js', 'kg-quiz-save.js', 'kg-pronunciation.js']) {
   assets.set('/' + filename, await readFile(filename==='kg-quiz-save.js'&&process.env.KG_UI_HELPER_SOURCE
     ?process.env.KG_UI_HELPER_SOURCE:'js/' + filename));
 }
@@ -917,6 +1042,7 @@ async function scenario(name, kind, run, restricted = false, initial = null) {
     else if (kind==='speaking') await page.getByRole('button', {name:/Whole paragraph/}).waitFor();
     else if(['ratings','rating-cards','rating-chart','rating-flags'].includes(kind))await page.locator('[data-ratings-loaded="yes"]').waitFor({state:'attached'});
     else if(kind==='path')await page.locator('[data-path-ready="yes"]').waitFor({state:'attached'});
+    else if(kind==='pronunciation')await page.getByRole('button',{name:'Check fixture pronunciation',exact:true}).waitFor();
     else if(kind.startsWith('preferences')){
       if(initial?.policyState==='legacy')await page.getByRole('button',{name:'Change audio voice',exact:true}).waitFor();
       else await page.getByRole('region',{name:'Personal preferences'}).waitFor();
@@ -937,6 +1063,29 @@ async function scenario(name, kind, run, restricted = false, initial = null) {
   } finally { await context.close(); }
 }
 const snapshot = page => page.evaluate(() => window.__kgF1.snapshot());
+const pronunciationPanel=page=>page.locator('[data-pron-recovery]');
+const pronunciationComponent=page=>page.locator('[data-pron-component]');
+const pendingPronunciation=page=>page.evaluate(()=>Object.keys(localStorage)
+  .filter(key=>key.startsWith(window.KGPronunciation.storagePrefix))
+  .map(key=>JSON.parse(localStorage.getItem(key))));
+const pronunciationMarkers=page=>page.evaluate(()=>Object.keys(localStorage)
+  .filter(key=>key.startsWith(window.KGPronunciation.completePrefix)||key.startsWith(window.KGPronunciation.discardPrefix))
+  .map(key=>JSON.parse(localStorage.getItem(key))));
+async function recordPronunciation(page){
+  await pronunciationComponent(page).getByRole('button',{name:'Check fixture pronunciation',exact:true}).click();
+  await pronunciationComponent(page).getByRole('button',{name:/^Stop ·/}).click();
+}
+async function pronunciationSettled(page){
+  await pronunciationComponent(page).getByRole('button',{name:'Checking…',exact:true}).waitFor({state:'hidden'});
+  const panel=pronunciationPanel(page);
+  if(await panel.count())await panel.locator('button:disabled').filter({hasText:'Remove local recording'}).waitFor({state:'hidden'});
+}
+function assertPronunciationOnly(db){
+  assert.deepEqual(db.requests,[],'Pronunciation cannot directly write quiz, progress or history rows');
+  assert.equal(db.levelRequests.length,0);assert.equal(db.ratingRequests.length,0);
+  assert.equal(db.preferenceRequests.length,0);assert.equal(db.flagRequests.length,0);
+  assert.equal(db.tables.kg_chart_quiz_sessions.length,0);assert.equal(db.tables.kg_chart_quiz_answers.length,0);
+}
 const flagRpc='kg_chart_f2_submit_flags';
 const flagDialog=(page,batch=false)=>page.getByRole('dialog',{name:batch?'Batch flags for review':'Flag for review',exact:true});
 const flagRecovery=page=>page.getByRole('region',{name:'Flag recovery',exact:true});
@@ -2294,6 +2443,408 @@ try {
     }
     await r4aNoMutations(page);
   },true,{...r4bInitial('speak'),r4bRecorder:true});
+
+  for(const stage of ['recording','assessment','settled'])await scenario(
+    'F2E2f real App same-owner token refresh retains '+stage+' while fencing old continuations','auth',async page=>{
+      await page.getByRole('button',{name:/^🗣️\s*Speak$/}).click();
+      await page.getByRole('button',{name:/Line by line.*See the meaning/}).click();
+      if(stage==='assessment')await hold(page,'assessment');
+      await page.getByRole('button',{name:'🎙️ Check me',exact:true}).click();
+      await page.getByRole('button',{name:/^Stop ·/}).waitFor();
+      if(stage!=='recording')await page.getByRole('button',{name:/^Stop ·/}).click();
+      const assessment=stage==='assessment'?await held(page,'assessment',authA):null;
+      if(stage==='settled')await page.locator('[data-pron-result]').waitFor();
+      const captured=stage==='settled'?await page.locator('[data-pron-result]').textContent():null;
+      const before=await snapshot(page),raw=await pendingPronunciation(page);
+      const access=await r4bRefresh(page,'token');
+      await page.getByText(/Verifying (learning|sentence) access\.\.\./).waitFor();
+      assert.equal(await page.locator('[data-pron-result]').isVisible(),false,
+        'An unresolved new auth generation cannot expose the settled card');
+      if(assessment)await releaseAuth(page,assessment);
+      assert.equal((await page.evaluate(()=>window.__kgAuth.recording())).published,stage==='settled'?1:0,
+        'Only an already confirmed result may have published before the auth refresh');
+      assert.deepEqual(await pendingPronunciation(page),raw,
+        'An old assessment reply cannot clear the original recording under a newer auth generation');
+      await releaseAuth(page,access);
+      const group=await r4bLatestGroup(page);await r4bRelease(page,group);
+      await page.getByText('Line 1 of 4',{exact:true}).waitFor();
+      assert.deepEqual((await snapshot(page)).pronunciationRequests,before.pronunciationRequests,
+        'Equivalent owner and permission verification never resubmits a recording');
+      if(stage==='recording'){
+        await page.getByRole('button',{name:'Check recording',exact:true}).waitFor();
+        assert.equal((await page.evaluate(()=>window.__kgAuth.recording())).stoppedTracks,1);
+        assert.equal(before.pronunciationRequests.length,0);
+        await page.getByRole('button',{name:'Check recording',exact:true}).click();
+        await page.locator('[data-pron-result]').waitFor();
+        assert.equal((await snapshot(page)).pronunciationRequests.length,1);
+        assert.equal((await page.evaluate(()=>window.__kgAuth.recording())).published,1);
+      }else if(stage==='assessment'){
+        await page.getByRole('button',{name:'Show the line',exact:true}).waitFor();
+        assert.equal(await page.locator('[data-pron-result]').count(),0);
+        await pronunciationPanel(page).getByRole('button',{name:'Check original result',exact:true}).click();
+        await pronunciationPanel(page).getByText(/Pronunciation score saved\./).waitFor();
+        const recovered=await snapshot(page);
+        assert.equal(recovered.pronunciationRequests.length,2);
+        assert.deepEqual(recovered.pronunciationRequests[1],recovered.pronunciationRequests[0]);
+        assert.equal(recovered.pronunciationProviderCalls,1);
+        assert.equal(await page.locator('[data-pron-result]').count(),0);
+        await page.getByRole('button',{name:'Show the line',exact:true}).waitFor();
+      }else{
+        await page.locator('[data-pron-result]').waitFor();
+        assert.equal(await page.locator('[data-pron-result]').textContent(),captured,
+          'Equivalent same-owner auth refresh keeps the settled pronunciation presentation');
+        assert.equal((await page.evaluate(()=>window.__kgAuth.recording())).published,1);
+      }
+      await r4aNoMutations(page);
+    },true,{...r4bInitial('speak'),r4bRecorder:true});
+
+  await scenario('F2E2f real App rejects a late microphone denial without trapping an equivalent resumed scope','auth',async page=>{
+    await page.getByRole('button',{name:/^🗣️\s*Speak$/}).click();
+    await page.getByRole('button',{name:/Line by line.*See the meaning/}).click();
+    await hold(page,'microphone');
+    await page.getByRole('button',{name:'🎙️ Check me',exact:true}).click();
+    const microphone=await held(page,'microphone',authA);
+    const access=await r4bRefresh(page,'token');
+    await releaseAuth(page,access);const group=await r4bLatestGroup(page);await r4bRelease(page,group);
+    await page.getByText('Line 1 of 4',{exact:true}).waitFor();
+    await page.evaluate(id=>window.__kgAuth.reject(id,'Synthetic microphone permission denied'),microphone.id);
+    await page.getByRole('button',{name:'🎙️ Check me',exact:true}).waitFor();
+    assert.equal(await page.getByRole('button',{name:'Allow microphone…',exact:true}).count(),0);
+    assert.equal(await page.getByText(/Microphone not allowed/).count(),0,'An obsolete permission failure cannot publish an error');
+    assert.deepEqual(await page.evaluate(()=>window.__kgAuth.recording()),{starts:0,stoppedTracks:0,published:0});
+    assert.equal((await snapshot(page)).pronunciationRequests.length,0);
+    await page.getByRole('button',{name:'🎙️ Check me',exact:true}).click();
+    await page.getByRole('button',{name:/^Stop ·/}).click();await page.locator('[data-pron-result]').waitFor();
+    assert.equal((await snapshot(page)).pronunciationRequests.length,1);await r4aNoMutations(page);
+  },true,{...r4bInitial('speak'),r4bRecorder:true});
+
+  // F2E2f exercises the real recorder UI, WAV conversion, recovery store and
+  // history hook. The microphone and Edge service use only invented data.
+  for(const sentence of [false,true])await scenario('F2E2f actual '+(sentence?'sentence':'word')+' pronunciation publishes only an exact saved receipt','pronunciation',async page=>{
+    await recordPronunciation(page);
+    await pronunciationComponent(page).locator('[data-pron-result]').waitFor();
+    const db=await snapshot(page),[request]=db.pronunciationRequests;
+    assert.equal(db.pronunciationRequests.length,1);assert.equal(db.pronunciationProviderCalls,1);
+    assert.equal(db.pronunciationCallbacks,1);assert.equal(db.pronunciationEvents.length,1);
+    assert.equal(request.body.expected_revision,17);assert.equal(request.body.lang,'my');
+    assert.equal(request.body.source,sentence?'speak_lines':'word');
+    assert.equal(request.body.text,sentence?'Sentence 0':'Native 0');
+    assert.equal(request.body.vocabulary_id,sentence?null:'22000000-0000-4000-8000-000000000001');
+    assert.equal(request.body.sentence_id,sentence?'33000000-0000-4000-8000-000000000001':null);
+    assert.equal(Buffer.from(request.body.audio,'base64').subarray(0,4).toString(),'RIFF');
+    assert.deepEqual(await pendingPronunciation(page),[]);
+    const [marker]=await pronunciationMarkers(page);
+    assert.equal(marker.requestId,request.body.request_id);assert.equal(marker.status,'saved');
+    assert.ok(!Object.keys(marker).some(key=>['audio','text','score','words','result'].includes(key)),
+      'A completed browser receipt must not retain the raw recording or provider feedback');
+    assert.equal(db.pronunciationEvents[0].id,request.body.request_id);
+    assert.equal(db.pronunciationEvents[0].owner_id,db.owner);
+    assert.equal(db.pronunciationEvents[0].created_at,undefined,'The browser must not invent a server history timestamp');
+    await page.waitForFunction(id=>document.querySelector('[data-pron-history]')?.getAttribute('data-pron-history')===JSON.stringify([id]),request.body.request_id);
+    assertPronunciationOnly(db);
+  },true,{pronunciationSentence:sentence});
+
+  await scenario('F2E2f lost pronunciation reply survives reload and exact explicit recovery without another provider assessment','pronunciation',async page=>{
+    await page.evaluate(()=>window.__kgF1.fault('kg-pronounce','lost-ack'));
+    await recordPronunciation(page);
+    await pronunciationPanel(page).getByRole('button',{name:'Check original result',exact:true}).waitFor();
+    await pronunciationSettled(page);
+    const [draft]=await pendingPronunciation(page);let db=await snapshot(page);
+    assert.equal(db.pronunciationProviderCalls,1);assert.equal(db.pronunciationCallbacks,0);
+    assert.equal(db.pronunciationEvents.length,0);assert.equal(await page.locator('[data-pron-result]').count(),0);
+    await page.reload({waitUntil:'load'});
+    const card=pronunciationPanel(page).locator('[data-pron-request="'+draft.requestId+'"]');
+    await card.getByText('Native 0',{exact:true}).waitFor();
+    assert.deepEqual(await pendingPronunciation(page),[draft]);
+    assert.equal((await snapshot(page)).pronunciationRequests.length,1,'Reload must only offer recovery, never invoke Edge');
+    await card.getByRole('button',{name:'Check original result',exact:true}).click();
+    await pronunciationPanel(page).getByText(/Pronunciation score saved\./).waitFor();
+    db=await snapshot(page);
+    assert.equal(db.pronunciationRequests.length,2);assert.deepEqual(db.pronunciationRequests[1],db.pronunciationRequests[0]);
+    assert.equal(db.pronunciationProviderCalls,1);assert.equal(db.tables.kg_chart_pronunciation_attempts.length,1);
+    assert.equal(db.pronunciationCallbacks,0,'Global recovery cannot complete a later speaking quiz prompt');
+    assert.equal(db.pronunciationEvents.length,1);assert.deepEqual(await pendingPronunciation(page),[]);
+    assert.equal(await pronunciationComponent(page).locator('[data-pron-result]').count(),0);
+    assertPronunciationOnly(db);
+  },true);
+
+  await scenario('F2E2f malformed pronunciation receipts never publish a score or replace the original request','pronunciation',async page=>{
+    const faults=['wrong-id','wrong-revision','missing-id','missing-saved','saved-false','invalid-score','reason-only'];
+    await page.evaluate(mode=>window.__kgF1.fault('kg-pronounce',mode),faults[0]);
+    await recordPronunciation(page);await pronunciationSettled(page);
+    const [draft]=await pendingPronunciation(page);
+    for(const mode of faults.slice(1)){
+      await page.evaluate(mode=>window.__kgF1.fault('kg-pronounce',mode),mode);
+      await pronunciationPanel(page).getByRole('button',{name:'Check original result',exact:true}).click();
+      await pronunciationSettled(page);
+      assert.deepEqual(await pendingPronunciation(page),[draft]);
+      assert.equal(await page.locator('[data-pron-result]').count(),0);
+      assert.deepEqual(await pronunciationMarkers(page),[]);
+    }
+    let db=await snapshot(page);
+    assert.equal(db.pronunciationRequests.length,faults.length);
+    assert.ok(db.pronunciationRequests.every(request=>JSON.stringify(request)===JSON.stringify(db.pronunciationRequests[0])));
+    assert.equal(db.pronunciationProviderCalls,1);assert.equal(db.pronunciationCallbacks,0);assert.equal(db.pronunciationEvents.length,0);
+    await pronunciationPanel(page).getByRole('button',{name:'Check original result',exact:true}).click();
+    await pronunciationPanel(page).getByText(/Pronunciation score saved\./).waitFor();
+    db=await snapshot(page);assert.equal(db.pronunciationProviderCalls,1);assert.equal(db.pronunciationCallbacks,0);
+    assert.deepEqual(await pendingPronunciation(page),[]);assertPronunciationOnly(db);
+  },true);
+
+  for(const [reason,message] of [['auth',/Sign in with the original account/],
+    ['not_allowed',/not currently permitted/],['reconcile',/permission revision needs review/],
+    ['bad_request',/could not accept this original recording/],['unconfirmed',/did not confirm the outcome/],
+    ['config',/temporarily unavailable/]])await scenario('F2E2f reason-only HTTP '+reason+' retains the original without saved feedback','pronunciation',async page=>{
+    await page.evaluate(reason=>window.__kgF1.fault('kg-pronounce',reason),reason);
+    await recordPronunciation(page);
+    await pronunciationPanel(page).getByText(message).waitFor();await pronunciationSettled(page);
+    const [draft]=await pendingPronunciation(page),db=await snapshot(page);
+    assert.ok(draft);assert.equal(db.pronunciationRequests.length,1);assert.equal(db.pronunciationProviderCalls,0);
+    assert.equal(db.pronunciationCallbacks,0);assert.equal(db.pronunciationEvents.length,0);
+    assert.equal(await page.locator('[data-pron-result]').count(),0);assert.deepEqual(await pronunciationMarkers(page),[]);
+    const exported=await flagDownload(page,pronunciationPanel(page).getByRole('button',{name:'Download original check',exact:true}));
+    assert.equal(exported.contract,'kg-pronunciation-recovery-v1');assert.deepEqual(exported.draft,draft);
+    assertPronunciationOnly(db);
+  },true);
+
+  await scenario('F2E2f pending assessment remains exact through repeated explicit checks until its original provider finishes','pronunciation',async page=>{
+    await page.evaluate(()=>window.__kgF1.fault('kg-pronounce','pending'));
+    await recordPronunciation(page);await pronunciationSettled(page);
+    const [draft]=await pendingPronunciation(page);
+    await pronunciationPanel(page).getByRole('button',{name:'Check original result',exact:true}).click();
+    await pronunciationSettled(page);
+    assert.deepEqual(await pendingPronunciation(page),[draft]);
+    let db=await snapshot(page);assert.equal(db.pronunciationProviderCalls,1);assert.equal(db.pronunciationRequests.length,2);
+    assert.equal(db.pronunciationCallbacks,0);assert.equal(db.pronunciationEvents.length,0);
+    await page.evaluate(id=>window.__kgF1.pronunciationOutcome(id,'saved'),draft.requestId);
+    await pronunciationPanel(page).getByRole('button',{name:'Check original result',exact:true}).click();
+    await pronunciationPanel(page).getByText(/Pronunciation score saved\./).waitFor();
+    db=await snapshot(page);assert.equal(db.pronunciationProviderCalls,1);assert.equal(db.pronunciationRequests.length,3);
+    assert.ok(db.pronunciationRequests.every(request=>JSON.stringify(request)===JSON.stringify(db.pronunciationRequests[0])));
+    assert.equal(db.pronunciationCallbacks,0);assert.deepEqual(await pendingPronunciation(page),[]);assertPronunciationOnly(db);
+  },true);
+
+  for(const [reason,message] of [['no_speech',/No speech was detected/],
+    ['assessment_failed',/The assessment failed/],['expired',/original check expired/]])await scenario(
+    'F2E2f identified '+reason+' is terminal without a score and a new recording gets a distinct request','pronunciation',async page=>{
+      await page.evaluate(reason=>window.__kgF1.fault('kg-pronounce',reason),reason);
+      await recordPronunciation(page);
+      await pronunciationComponent(page).getByText(message).waitFor();await pronunciationSettled(page);
+      const db=await snapshot(page),[request]=db.pronunciationRequests;
+      assert.equal(db.pronunciationCallbacks,0);assert.equal(db.pronunciationEvents.length,0);
+      assert.equal(await page.locator('[data-pron-result]').count(),0);assert.deepEqual(await pendingPronunciation(page),[]);
+      const [marker]=await pronunciationMarkers(page);assert.equal(marker.status,reason);assert.equal(marker.requestId,request.body.request_id);
+      assert.ok(!JSON.stringify(marker).includes(request.body.audio));assert.ok(!Object.hasOwn(marker,'text'));
+      await page.reload({waitUntil:'load'});
+      assert.equal((await snapshot(page)).pronunciationRequests.length,1);
+      await recordPronunciation(page);await pronunciationComponent(page).locator('[data-pron-result]').waitFor();
+      const next=await snapshot(page);
+      assert.equal(next.pronunciationRequests.length,2);assert.notEqual(next.pronunciationRequests[1].body.request_id,request.body.request_id);
+      assert.equal(next.pronunciationProviderCalls,reason==='expired'?1:2);assertPronunciationOnly(next);
+    },true);
+
+  await scenario('F2E2f quota response keeps original audio and never turns reload into another assessment','pronunciation',async page=>{
+    await page.evaluate(()=>window.__kgF1.fault('kg-pronounce','limit'));
+    await recordPronunciation(page);
+    await pronunciationPanel(page).getByText(/daily assessment limit was reached/).waitFor();await pronunciationSettled(page);
+    const [draft]=await pendingPronunciation(page);
+    assert.deepEqual(await pronunciationMarkers(page),[]);
+    await page.reload({waitUntil:'load'});
+    await pronunciationPanel(page).getByRole('button',{name:'Check original result',exact:true}).waitFor();
+    assert.deepEqual(await pendingPronunciation(page),[draft]);
+    const db=await snapshot(page);assert.equal(db.pronunciationRequests.length,1);assert.equal(db.pronunciationProviderCalls,0);
+    assert.equal(db.pronunciationCallbacks,0);assert.equal(db.pronunciationEvents.length,0);assertPronunciationOnly(db);
+  },true);
+
+  for(const checkpoint of [false,true])await scenario('F2E2f '+(checkpoint?'receipt checkpoint':'initial recording')+' storage failure remains explicit and recoverable','pronunciation',async page=>{
+    await page.evaluate(checkpoint=>{
+      const original=Storage.prototype.setItem;
+      const prefix=checkpoint?window.KGPronunciation.completePrefix:window.KGPronunciation.storagePrefix;
+      window.__restorePronunciationStorage=()=>{Storage.prototype.setItem=original;};
+      Storage.prototype.setItem=function(key,value){
+        if(String(key).startsWith(prefix))throw new DOMException('Synthetic pronunciation quota','QuotaExceededError');
+        return original.call(this,key,value);
+      };
+    },checkpoint);
+    await recordPronunciation(page);
+    await pronunciationPanel(page).getByText(checkpoint?/Recording recovery could not be verified/:/Nothing was sent/).waitFor();
+    await pronunciationSettled(page);
+    let db=await snapshot(page);assert.equal(db.pronunciationRequests.length,checkpoint?1:0);
+    assert.equal(db.pronunciationCallbacks,0);assert.equal(db.pronunciationEvents.length,0);
+    assert.equal(await page.locator('[data-pron-result]').count(),0);
+    const exported=await flagDownload(page,pronunciationPanel(page).getByRole('button',{name:'Download original check',exact:true}));
+    const draft=exported.draft;
+    assert.deepEqual(await pendingPronunciation(page),checkpoint?[draft]:[]);
+    if(!checkpoint){
+      await page.evaluate(()=>window.dispatchEvent(new StorageEvent('storage',{
+        key:window.KGPronunciation.storagePrefix+'unrelated-record',newValue:null,storageArea:localStorage,
+      })));
+      await pronunciationPanel(page).locator('[data-pron-request="'+draft.requestId+'"]').waitFor();
+      assert.deepEqual((await flagDownload(page,pronunciationPanel(page).getByRole('button',{
+        name:'Download original check',exact:true}))).draft,draft,
+      'An unrelated storage refresh cannot erase a recording whose first durable write failed');
+    }
+    await page.evaluate(()=>window.__restorePronunciationStorage());
+    await pronunciationPanel(page).getByRole('button',{name:'Check original result',exact:true}).click();
+    await pronunciationPanel(page).getByText(/Pronunciation score saved\./).waitFor();
+    db=await snapshot(page);assert.equal(db.pronunciationRequests.length,checkpoint?2:1);
+    assert.equal(db.pronunciationProviderCalls,1);assert.equal(db.pronunciationCallbacks,0);
+    assert.ok(db.pronunciationRequests.every(request=>request.body.request_id===draft.requestId&&request.body.audio===draft.audio));
+    assert.deepEqual(await pendingPronunciation(page),[]);assertPronunciationOnly(db);
+  },true);
+
+  await scenario('F2E2f confirmed marker survives cleanup failure without reconstructing a score after reload','pronunciation',async page=>{
+    await page.evaluate(()=>{
+      const original=Storage.prototype.removeItem;
+      Storage.prototype.removeItem=function(key){
+        if(String(key).startsWith(window.KGPronunciation.storagePrefix))
+          throw new DOMException('Synthetic recording removal failure','QuotaExceededError');
+        return original.call(this,key);
+      };
+    });
+    await recordPronunciation(page);
+    await pronunciationPanel(page).getByText(/Recording recovery could not be verified/).waitFor();
+    await pronunciationSettled(page);
+    const [draft]=await pendingPronunciation(page),[marker]=await pronunciationMarkers(page);
+    assert.equal(marker.requestId,draft.requestId);assert.equal(marker.status,'saved');
+    assert.equal(await page.locator('[data-pron-result]').count(),0);
+    let db=await snapshot(page);assert.equal(db.pronunciationCallbacks,0);assert.equal(db.pronunciationEvents.length,0);
+    await page.reload({waitUntil:'load'});
+    await pronunciationPanel(page).getByRole('button',{name:'Check original result',exact:true}).waitFor();
+    assert.deepEqual(await pendingPronunciation(page),[draft]);
+    assert.equal((await snapshot(page)).pronunciationRequests.length,1,'Listing a saved marker must not replay or remove the original');
+    await pronunciationPanel(page).getByRole('button',{name:'Check original result',exact:true}).click();
+    await pronunciationPanel(page).getByText('Saved earlier. Your pronunciation history has the confirmed result.',{exact:true}).waitFor();
+    db=await snapshot(page);
+    assert.equal(db.pronunciationRequests.length,1);assert.equal(db.pronunciationProviderCalls,1);
+    assert.equal(db.pronunciationCallbacks,0);assert.equal(db.pronunciationEvents.length,1);
+    assert.equal(await page.locator('[data-pron-result]').count(),0);
+    assert.equal(await pronunciationPanel(page).getByText(/Score:/).count(),0,
+      'A compact local marker cannot reconstruct the provider feedback that was already discarded');
+    assert.deepEqual(await pendingPronunciation(page),[]);assertPronunciationOnly(db);
+  },true);
+
+  for(const [kind,patch] of [['owner',{ownerId:'11000000-0000-4000-8000-000000000099'}],
+    ['language',{languageCode:'ja'}],['revision',{revision:18}],['target',null]])await scenario(
+    'F2E2f late assessment after '+kind+' change retains its original request without applying a score','pronunciation',async page=>{
+      await page.evaluate(()=>window.__kgF1.fault('kg-pronounce','hold'));
+      await recordPronunciation(page);
+      await page.waitForFunction(()=>window.__kgF1.snapshot().pronunciationRequests.length===1);
+      const [draft]=await pendingPronunciation(page);
+      if(patch)await page.evaluate(patch=>window.__kgF1.changeScope(patch),patch);
+      else await page.getByRole('button',{name:'Change fixture target',exact:true}).click();
+      await page.evaluate(()=>window.__kgF1.release());await pronunciationSettled(page);
+      const db=await snapshot(page);
+      assert.equal(db.pronunciationRequests.length,1);assert.equal(db.pronunciationProviderCalls,1);
+      assert.equal(db.pronunciationCallbacks,0);assert.equal(db.pronunciationEvents.length,0);
+      assert.equal(await page.locator('[data-pron-result]').count(),0);assert.deepEqual(await pendingPronunciation(page),[draft]);
+      if(kind==='owner'||kind==='language')assert.equal(await pronunciationPanel(page).count(),0,
+        'Another account or language cannot reveal the original reference text or recording');
+      if(kind==='revision'){
+        await pronunciationPanel(page).getByText(/Permissions changed/).waitFor();
+        assert.equal(await pronunciationPanel(page).getByRole('button',{name:'Check original result',exact:true}).isDisabled(),true);
+      }
+      if(kind==='owner'){
+        await page.evaluate(()=>window.__kgF1.changeScope({ownerId:'11000000-0000-4000-8000-000000000001'}));
+        await pronunciationPanel(page).getByRole('button',{name:'Check original result',exact:true}).click();
+        await pronunciationPanel(page).getByText(/Pronunciation score saved\./).waitFor();
+        const recovered=await snapshot(page);
+        assert.deepEqual(recovered.pronunciationRequests[1],recovered.pronunciationRequests[0]);
+        assert.equal(recovered.pronunciationProviderCalls,1);assert.equal(recovered.pronunciationCallbacks,0);
+      }
+      assertPronunciationOnly(db);
+    },true);
+
+  for(const boundary of ['microphone','decode','session'])await scenario(
+    'F2E2f late '+boundary+' cannot send an earlier owner recording','pronunciation',async page=>{
+      await page.evaluate(kind=>window.__kgF1.pronunciationHold(kind),boundary);
+      await pronunciationComponent(page).getByRole('button',{name:'Check fixture pronunciation',exact:true}).click();
+      if(boundary!=='microphone')await pronunciationComponent(page).getByRole('button',{name:/^Stop ·/}).click();
+      await page.waitForFunction(kind=>window.__kgF1.pronunciationWaiting().includes(kind),boundary);
+      const original=await pendingPronunciation(page);
+      await page.evaluate(()=>window.__kgF1.changeScope({ownerId:'11000000-0000-4000-8000-000000000099'}));
+      await page.evaluate(kind=>window.__kgF1.pronunciationRelease(kind),boundary);
+      await pronunciationSettled(page);
+      await page.waitForFunction(()=>window.__kgF1.pronunciationRecording().stoppedTracks===1);
+      const db=await snapshot(page);
+      assert.equal(db.pronunciationRequests.length,0);assert.equal(db.pronunciationProviderCalls,0);
+      assert.equal(db.pronunciationCallbacks,0);assert.equal(db.pronunciationEvents.length,0);
+      assert.equal(await page.locator('[data-pron-result]').count(),0);assert.deepEqual(await pendingPronunciation(page),original);
+      assert.equal(await pronunciationPanel(page).count(),0);assertPronunciationOnly(db);
+    },true);
+
+  await scenario('F2E2f explicit local discard survives reload and never resubmits a removed recording','pronunciation',async page=>{
+    await page.evaluate(()=>window.__kgF1.fault('kg-pronounce','lost-ack'));
+    await recordPronunciation(page);await pronunciationSettled(page);
+    const [draft]=await pendingPronunciation(page);
+    await pronunciationPanel(page).getByRole('button',{name:'Remove local recording',exact:true}).click();
+    await pronunciationPanel(page).getByText(/local recording was removed/).first().waitFor();
+    assert.deepEqual(await pendingPronunciation(page),[]);
+    const [marker]=await pronunciationMarkers(page);assert.equal(marker.status,'discarded');assert.equal(marker.requestId,draft.requestId);
+    assert.ok(!Object.hasOwn(marker,'audio'));assert.ok(!Object.hasOwn(marker,'text'));
+    await page.reload({waitUntil:'load'});
+    assert.equal(await pronunciationPanel(page).count(),0);
+    const db=await snapshot(page);assert.equal(db.pronunciationRequests.length,1);assert.equal(db.pronunciationProviderCalls,1);
+    assert.equal(db.pronunciationCallbacks,0);assert.equal(db.pronunciationEvents.length,0);
+    assert.equal(db.tables.kg_chart_pronunciation_attempts.length,1,'Removing local bytes does not claim to undo an already saved server assessment');
+    assertPronunciationOnly(db);
+  },true);
+
+  for(const outcome of ['saved','discarded'])await scenario(
+    'F2E2f another tab '+outcome+' removes phantom recovery without reviving a prior pronunciation callback','pronunciation',async page=>{
+      await page.evaluate(()=>window.__kgF1.fault('kg-pronounce','lost-ack'));
+      await recordPronunciation(page);await pronunciationSettled(page);
+      const [draft]=await pendingPronunciation(page);
+      const other=await page.context().newPage(),errors=[];
+      other.on('pageerror',error=>errors.push(error.message));
+      try{
+        await other.goto(page.url(),{waitUntil:'load'});
+        const card=pronunciationPanel(other).locator('[data-pron-request="'+draft.requestId+'"]');
+        await card.getByText('Native 0',{exact:true}).waitFor();
+        assert.equal((await snapshot(other)).pronunciationRequests.length,1,'Opening another tab only lists the pending original');
+        await card.getByRole('button',{name:outcome==='saved'?'Check original result':'Remove local recording',exact:true}).click();
+        await pronunciationPanel(other).getByText(outcome==='saved'?/Pronunciation score saved\./:/local recording was removed/).first().waitFor();
+        await pronunciationPanel(page).locator('[data-pron-request="'+draft.requestId+'"]').waitFor({state:'hidden'});
+        await pronunciationComponent(page).getByRole('button',{name:'Check original result',exact:true}).waitFor({state:'hidden'});
+        assert.equal(await page.locator('[data-pron-result]').count(),0,'A second tab cannot suggest a score for the original component');
+        const first=await snapshot(page),second=await snapshot(other);
+        assert.equal(first.pronunciationRequests.length,1);assert.equal(first.pronunciationCallbacks,0);
+        assert.equal(first.pronunciationEvents.length,0,'Storage reconciliation alone cannot publish a saved-score event');
+        assert.equal(second.pronunciationRequests.length,outcome==='saved'?2:1);
+        assert.equal(second.pronunciationProviderCalls,1);assert.equal(second.pronunciationCallbacks,0);
+        assert.deepEqual(await pendingPronunciation(page),[]);
+        const [marker]=await pronunciationMarkers(page);assert.equal(marker.requestId,draft.requestId);assert.equal(marker.status,outcome);
+        assert.ok(!Object.hasOwn(marker,'audio'));assert.ok(!Object.hasOwn(marker,'text'));
+        assertPronunciationOnly(first);assertPronunciationOnly(second);assert.deepEqual(errors,[]);
+      }finally{await other.close();}
+    },true);
+
+  await scenario('F2E2f offline facade and unknown authority cannot assess or queue a restricted recording','pronunciation',async page=>{
+    await page.evaluate(()=>{window.KGOffline={client:window.__fakeClient};});
+    await recordPronunciation(page);
+    await pronunciationPanel(page).getByText(/requires verified online assessment/).waitFor();await pronunciationSettled(page);
+    const [draft]=await pendingPronunciation(page);
+    assert.equal((await snapshot(page)).pronunciationRequests.length,0);
+    await page.evaluate(()=>{delete window.KGOffline;window.__kgF1.changeScope({policyState:'unknown'});});
+    assert.equal(await pronunciationPanel(page).count(),0);
+    assert.equal(await page.locator('[data-pron-result]').count(),0);
+    await page.evaluate(()=>window.__kgF1.changeScope({policyState:'restricted'}));
+    await pronunciationPanel(page).getByRole('button',{name:'Check original result',exact:true}).click();
+    await pronunciationPanel(page).getByText(/Pronunciation score saved\./).waitFor();
+    const db=await snapshot(page);assert.equal(db.pronunciationRequests.length,1);
+    assert.equal(db.pronunciationRequests[0].body.request_id,draft.requestId);assert.equal(db.pronunciationCallbacks,0);
+    assertPronunciationOnly(db);
+  },true);
+
+  await scenario('F2E2f activation-off legacy pronunciation retains its original transport and feedback','pronunciation',async page=>{
+    await recordPronunciation(page);await pronunciationComponent(page).locator('[data-pron-result]').waitFor();
+    const db=await snapshot(page),[request]=db.pronunciationRequests;
+    assert.equal(db.pronunciationRequests.length,1);assert.equal(db.pronunciationProviderCalls,1);
+    assert.equal(request.body.request_id,undefined);assert.equal(request.body.expected_revision,undefined);
+    assert.equal(db.pronunciationCallbacks,1);assert.deepEqual(await pendingPronunciation(page),[]);
+    assert.deepEqual(await pronunciationMarkers(page),[]);assert.equal(await pronunciationPanel(page).count(),0);
+    assertPronunciationOnly(db);
+  },false,{policyState:'legacy'});
 
   for (const kind of ['word', 'sentence']) {
     await scenario(`${kind}: failed session, visible unsaved state, repeated retry clicks`, kind, async page => {

@@ -87,6 +87,7 @@
   <script src="./js/kg-learner-access.js"></script>
   <script src="./js/kg-sentence-access.js"></script>
   <script src="./js/kg-quiz-save.js"></script>
+  <script src="./js/kg-pronunciation.js"></script>
   <script type="text/babel">
     const { useState, useEffect, useCallback, useMemo, createContext, useContext } = React;
 
@@ -5794,7 +5795,8 @@
     // 🎙️ PRONUNCIATION CHECK (Edge Function kg-pronounce → Azure pronunciation assessment; docs/pronunciation-design.md)
     // ==========================================
     // Record on the phone, turn it into a 16 kHz mono WAV here (Azure's format), send it with the text; get back
-    // a 0–100 score, accuracy / fluency / completeness and each word's result. Only the scores are saved, never audio.
+    // a 0–100 score, accuracy / fluency / completeness and each word's result. The server saves scores, never audio.
+    // Restricted checks retain the exact recording on this device until their original outcome is confirmed.
     const PRON_MAX_SECONDS = 15;
     const PRON_SUGGEST_RIGHT = 70; // Speak line by line: at or above this, "✓ I said it right" is suggested
     const PRON_NOTICE_KEY = 'kg_chart_pron_notice_seen';
@@ -5882,167 +5884,453 @@
       );
     }
 
+    // F2E2f — exact pronunciation recovery, separate from quiz results and the installed outbox.
+    const pronunciationStore = window.KGPronunciation.createStore({ storage: {
+      get length() { return window.localStorage.length; },
+      key: i => window.localStorage.key(i), getItem: key => window.localStorage.getItem(key),
+      setItem: (key, value) => window.localStorage.setItem(key, value),
+      removeItem: key => window.localStorage.removeItem(key),
+    } });
+    const pronunciationMemory = new Map(), pronunciationTasks = new Map(), pronunciationResults = new Map();
+    const pronunciationPublished = new Set();
+    const pronunciationChanged = () => window.dispatchEvent(new Event('kg-pron-recovery-changed'));
+    const pronunciationTerminal = result => ['saved', 'no_speech', 'assessment_failed', 'expired', 'discarded'].includes(result?.status);
+    const pronunciationSummary = ({ status, error, result, recovered, reason }) => ({ status, error, result, recovered, reason });
+    const pronunciationMessage = result => result?.error?.message || ({
+      saved: result?.result ? 'Pronunciation score saved.' : 'Saved earlier. Your pronunciation history has the confirmed result.',
+      no_speech: 'No speech was detected. No score was saved. You can make a new recording.',
+      assessment_failed: 'The assessment failed. No score was saved. You can make a new recording.',
+      expired: 'This original check expired and cannot run again. You can make a new recording.',
+      discarded: 'The local recording was removed. A check already sent may still finish on the server.',
+      limit: 'The daily pronunciation limit is in use. Keep this recording and check its original result later.',
+      pending: 'The original check is not confirmed. Its exact recording is kept on this device for an explicit retry.',
+      checking: 'Checking the original request…',
+    }[result?.status] || 'The original check is retained. Reconnect and check its result.');
+    window.addEventListener('beforeunload', event => {
+      if ([...pronunciationResults.values()].some(value => value.status === 'storage-error')) {
+        event.preventDefault(); event.returnValue = '';
+      }
+    });
+
+    function usePronunciationRecovery(languageCode) {
+      const auth = useAuth(), media = useContext(KGMediaScopeContext);
+      const policy = media ? (media.ownerId === auth.user?.id ? media.policy : null)
+        : !U3C1_SCOPED_UI_ENABLED ? U3C1_LEGACY_POLICY : null;
+      const mounted = React.useRef(true), live = React.useRef(null);
+      const identity = JSON.stringify([auth.user?.id, auth.authGeneration, languageCode,
+        kgStudyPolicyKey(policy), media?.epoch?.()]);
+      const scope = live.current?.identity === identity ? live.current.scope
+        : { ownerId: auth.user?.id, languageCode, policy, identity };
+      live.current = { identity, scope, auth, media };
+      const current = (token = scope) => {
+        const now = live.current;
+        return mounted.current && now.scope === token && !!token.ownerId &&
+          ['legacy', 'restricted'].includes(token.policy?.state) &&
+          (!now.auth.isCurrentAuth || now.auth.isCurrentAuth(token.ownerId, now.auth.authGeneration)) &&
+          (!now.media?.isCurrent || now.media.isCurrent(token.policy));
+      };
+      const [view, setView] = useState({ scope, pending: [], storageError: '', last: null });
+      const update = (token, patch) => {
+        if (current(token)) setView(old => ({ ...(old.scope === token ? old : {
+          scope: token, pending: [], storageError: '', last: null,
+        }), ...patch }));
+      };
+      const refreshSerial = React.useRef(0);
+      const refresh = async () => {
+        const token = live.current.scope, call = ++refreshSerial.current, records = new Map();
+        const guard = () => { if (!current(token) || call !== refreshSerial.current) throw Error('Obsolete recovery refresh.'); };
+        let storageError = '', readable = false;
+        if (token.policy?.state === 'restricted' && current(token)) {
+          try {
+            for (const draft of pronunciationStore.list(token.ownerId, token.languageCode)) records.set(draft.requestId, draft);
+            readable = true;
+          } catch (_) { storageError = 'Pronunciation recovery could not be read. Existing recordings have been kept.'; }
+          for (const draft of [...pronunciationMemory.values()]) {
+            if (draft.ownerId !== token.ownerId || draft.languageCode !== token.languageCode) continue;
+            if (!records.has(draft.requestId) && readable && !pronunciationTasks.has(draft.requestId)) {
+              try {
+                // Raw absence alone is not completion: an initial storage failure
+                // also has only a memory copy. Require exact terminal evidence.
+                const marker = await pronunciationStore.completed(draft, guard); guard();
+                if (marker) {
+                  const raw = pronunciationStore.list(token.ownerId, token.languageCode)
+                    .find(item => item.requestId === draft.requestId);
+                  guard();
+                  if (raw) records.set(raw.requestId, raw);
+                  else {
+                    if (pronunciationMemory.get(draft.requestId) === draft) pronunciationMemory.delete(draft.requestId);
+                    pronunciationResults.set(draft.requestId, { status: marker.status, recovered: true });
+                    continue;
+                  }
+                }
+              } catch (_) {
+                if (!current(token) || call !== refreshSerial.current) return;
+                storageError = 'The original recording could not be reconciled with device recovery. It has been kept.';
+              }
+            }
+            records.set(draft.requestId, draft);
+          }
+        }
+        if (current(token) && call === refreshSerial.current) update(token, { pending: [...records.values()], storageError });
+      };
+      const progress = draft => pronunciationResults.get(draft.requestId) || { status: 'pending', draft };
+      const author = fields => {
+        const token = live.current.scope;
+        if (!current(token) || token.policy?.state !== 'restricted') throw Error('Verify your learning access before checking pronunciation.');
+        const draft = pronunciationStore.make({ ownerId: token.ownerId, languageCode: token.languageCode,
+          revision: token.policy.revision }, fields);
+        pronunciationMemory.set(draft.requestId, draft);
+        let retained = true;
+        try {
+          // An unreadable store must not be bypassed by authoring new work.
+          pronunciationStore.list(token.ownerId, token.languageCode);
+          pronunciationStore.put(draft);
+          pronunciationResults.set(draft.requestId, { status: 'pending' });
+        } catch (_) {
+          retained = false;
+          pronunciationResults.set(draft.requestId, { status: 'storage-error', error: {
+            message: 'This recording could not be kept safely on this device. Nothing was sent. Keep this page open and retry, or download the original check.',
+          } });
+        }
+        pronunciationChanged();
+        return { draft, retained };
+      };
+      const retry = (draft, guard = () => true) => {
+        const token = live.current.scope;
+        const allowed = () => current(token) && guard() && token.policy?.state === 'restricted' &&
+          token.ownerId === draft.ownerId && token.languageCode === draft.languageCode && token.policy.revision === draft.revision;
+        if (!allowed()) return Promise.resolve({ status: 'blocked', draft, error: {
+          message: 'The original account, language or permission revision is no longer current. The recording is retained without changing its request.',
+        } });
+        if (pronunciationTasks.has(draft.requestId)) return Promise.resolve({ status: 'pending', draft, error: {
+          message: 'This original check is already in progress. Wait for its result before retrying.',
+        } });
+        pronunciationMemory.set(draft.requestId, draft);
+        pronunciationResults.set(draft.requestId, { status: 'checking' });
+        const task = (async () => {
+          let outcome;
+          try {
+            pronunciationStore.put(draft);
+            outcome = await window.KGPronunciation.save({ client: supabase, store: pronunciationStore,
+              getScope: () => allowed() ? token : null, offlineClient: window.KGOffline?.client === supabase,
+            }, draft);
+          } catch (_) {
+            outcome = { status: 'storage-error', draft, error: {
+              message: 'The original check could not be stored or read safely. Keep this page open and retry, or download the original check.',
+            } };
+          }
+          if (pronunciationTerminal(outcome)) pronunciationMemory.delete(draft.requestId);
+          pronunciationResults.set(draft.requestId, pronunciationSummary(outcome));
+          if (allowed()) {
+            update(token, { last: pronunciationSummary(outcome) });
+            if (outcome.status === 'saved' && !pronunciationPublished.has(draft.requestId)) {
+              pronunciationPublished.add(draft.requestId);
+              // The receipt has no server timestamp. Reload owner-filtered history
+              // instead of inventing a row or turning feedback into quiz evidence.
+              window.dispatchEvent(new CustomEvent(PRON_EVENT, { detail: { refresh: true,
+                id: draft.requestId, owner_id: draft.ownerId, language_code: draft.languageCode,
+                permission_revision: draft.revision } }));
+            }
+          }
+          return outcome;
+        })().finally(() => {
+          if (pronunciationTasks.get(draft.requestId) === task) pronunciationTasks.delete(draft.requestId);
+          pronunciationChanged();
+        });
+        pronunciationTasks.set(draft.requestId, task);
+        pronunciationChanged();
+        return task;
+      };
+      const remove = draft => {
+        const token = live.current.scope;
+        if (!current(token) || token.ownerId !== draft.ownerId || token.languageCode !== draft.languageCode || pronunciationTasks.has(draft.requestId)) return;
+        const guard = () => { if (!current(token)) throw Error('The recording owner or scope changed.'); };
+        const task = (async () => {
+          let outcome;
+          try {
+            await pronunciationStore.discard(draft, guard);
+            pronunciationMemory.delete(draft.requestId);
+            outcome = { status: 'discarded' };
+          } catch (_) { outcome = { status: 'storage-error', error: {
+            message: 'The local recording could not be removed safely. It remains available for recovery.',
+          } }; }
+          pronunciationResults.set(draft.requestId, outcome);
+          update(token, { last: outcome });
+          return outcome;
+        })().finally(() => {
+          if (pronunciationTasks.get(draft.requestId) === task) pronunciationTasks.delete(draft.requestId);
+          pronunciationChanged();
+        });
+        pronunciationTasks.set(draft.requestId, task); pronunciationChanged();
+        return task;
+      };
+      const download = draft => {
+        const token = live.current.scope;
+        if (!current(token) || token.ownerId !== draft.ownerId || token.languageCode !== draft.languageCode) return;
+        const url = URL.createObjectURL(new Blob([JSON.stringify({ contract: 'kg-pronunciation-recovery-v1', draft }, null, 2)],
+          { type: 'application/json' })), link = document.createElement('a');
+        link.href = url; link.download = `kg-pronunciation-${draft.requestId}.json`; link.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      };
+      React.useLayoutEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+      useEffect(() => {
+        refresh();
+        window.addEventListener('storage', refresh);
+        window.addEventListener('kg-pron-recovery-changed', refresh);
+        return () => {
+          window.removeEventListener('storage', refresh);
+          window.removeEventListener('kg-pron-recovery-changed', refresh);
+        };
+      }, [scope]);
+      return { ...(view.scope === scope ? view : { pending: [], storageError: '', last: null }),
+        scope, current, author, retry, remove, download, progress,
+        busy: draft => pronunciationTasks.has(draft.requestId) };
+    }
+
+    function PronunciationRecoveryPanel({ languageCode }) {
+      const flow = usePronunciationRecovery(languageCode);
+      if (flow.scope.policy?.state !== 'restricted' || !flow.current() ||
+          !(flow.pending.length || flow.storageError || flow.last)) return null;
+      return <section data-pron-recovery aria-label="Pronunciation recovery" className="max-w-6xl mx-auto m-4 p-4 bg-amber-50 border border-amber-200 rounded-xl">
+        <h2 className="font-bold text-gray-800">Pronunciation recovery</h2>
+        <p className="text-sm text-gray-700 mt-1">Unconfirmed recordings stay on this device. Checking an original result reuses that recording and request. Removing a local recording cannot cancel a check already sent.</p>
+        {flow.storageError && <p role="alert" className="text-sm text-red-700 mt-2">{flow.storageError}</p>}
+        {flow.last && <p role="status" className="text-sm font-medium mt-2">{pronunciationMessage(flow.last)}
+          {flow.last.status === 'saved' && flow.last.result && ` Score: ${flow.last.result.score}/100.`}</p>}
+        {flow.pending.map(draft => {
+          const result = flow.progress(draft), busy = flow.busy(draft);
+          const sameRevision = flow.scope.policy.revision === draft.revision;
+          return <article key={draft.requestId} data-pron-request={draft.requestId} className="mt-3 p-3 bg-white border border-amber-200 rounded-lg">
+            <p className="font-medium break-words">{draft.text}</p>
+            <p className="text-xs text-gray-600">{draft.source === 'word' ? 'Word' : 'Sentence'} check · original permission revision {draft.revision}</p>
+            <p role="status" className="text-sm mt-1">{sameRevision ? pronunciationMessage(result)
+              : 'Permissions changed. This original recording is held for review and cannot be retried under a different revision.'}</p>
+            <div className="flex flex-wrap gap-2 mt-2">
+              <button disabled={busy || !sameRevision} onClick={() => flow.retry(draft)} className="px-3 py-2 rounded-lg bg-jade-700 text-white disabled:opacity-50">Check original result</button>
+              <button disabled={busy} onClick={() => flow.remove(draft)} className="px-3 py-2 rounded-lg border disabled:opacity-50">Remove local recording</button>
+              <button onClick={() => flow.download(draft)} className="px-3 py-2 rounded-lg border">Download original check</button>
+            </div>
+          </article>;
+        })}
+      </section>;
+    }
+
     // 🎙️ button + recording + checking + card. Hidden when signed out or the browser can't record.
     function PronounceCheck({ text, lang, fontClass, vocabularyId, sentenceId, source = 'word', voice, resource, label = '🎙️ Say it', compact = false, onResult, activity = null }) {
       const { user } = useAuth();
-      const [state, setState] = useState('idle'); // idle | recording | checking | result | error | retained
-      const [result, setResult] = useState(null);
-      const [message, setMessage] = useState('');
+      const flow = usePronunciationRecovery(lang);
+      const [state, setState] = useState('idle');
+      const [result, setResult] = useState(null), [message, setMessage] = useState('');
       const [secs, setSecs] = useState(0);
-      const recRef = React.useRef(null);
-      const timers = React.useRef([]);
-      const alive = React.useRef(true);
+      const recRef = React.useRef(null), timers = React.useRef([]), alive = React.useRef(true);
       const work = React.useRef(null), live = React.useRef(null);
-      live.current = { activity, key: JSON.stringify([user?.id, text, lang, vocabularyId, sentenceId, source]) };
+      // Presentation identity survives equivalent same-owner verification;
+      // flow.scope and the activity ticket still invalidate every old continuation.
+      live.current = { activity, flow, key: JSON.stringify([user?.id, text, lang, vocabularyId, sentenceId, source]) };
       const owns = attempt => alive.current && !!attempt && work.current === attempt && attempt.key === live.current.key;
-      const current = attempt => alive.current && (live.current.activity
-        ? live.current.activity.current(attempt?.ticket) && (!attempt || owns(attempt)) : !attempt?.guarded);
-      const [noticeSeen, setNoticeSeen] = useState(() => { try { return localStorage.getItem(PRON_NOTICE_KEY) === '1'; } catch (e) { return true; } });
-      const clearTimers = () => { timers.current.forEach(t => clearInterval(t)); timers.current = []; };
-      const hold = attempt => {
-        if (!attempt?.guarded || !owns(attempt) || attempt.settled) return;
-        if (!attempt.interrupted) {
-          attempt.interrupted = true;
-          clearTimers();
-          if (attempt.rec && attempt.rec.state !== 'inactive') attempt.rec.stop();
-          attempt.stream?.getTracks().forEach(t => t.stop());
+      const current = attempt => alive.current && live.current.flow.current(attempt?.scope || live.current.flow.scope) &&
+        (!live.current.activity || live.current.activity.current(attempt?.ticket)) && (!attempt || owns(attempt));
+      const authority = () => kgStudyPolicyKey(live.current.flow.scope.policy);
+      const [noticeSeen, setNoticeSeen] = useState(() => { try { return localStorage.getItem(PRON_NOTICE_KEY) === '1'; } catch (_) { return true; } });
+      const clearTimers = () => { timers.current.forEach(clearInterval); timers.current = []; };
+      const releaseRecording = attempt => {
+        if (!attempt) return;
+        if (attempt.rec) {
+          attempt.rec.onstop = null; attempt.rec.ondataavailable = null;
+          if (recRef.current === attempt.rec) recRef.current = null;
         }
-        // Final recorder bytes are local recovery, never permission to assess.
+        attempt.rec = null; attempt.stream = null; attempt.blob = null; attempt.draft = null;
+      };
+      const hold = attempt => {
+        if (!owns(attempt) || attempt.settled) return;
+        if (!attempt.interrupted) {
+          attempt.interrupted = true; clearTimers();
+          if (attempt.rec && attempt.rec.state !== 'inactive') attempt.rec.stop();
+          attempt.stream?.getTracks().forEach(track => track.stop());
+        }
         if (attempt.blob && !attempt.retained) {
           attempt.retained = true;
-          setMessage(attempt.submitted ? 'The earlier check was already sent. Its result will not be applied after the access refresh.' : '');
-          setState('retained');
+          setMessage(attempt.draft ? 'The original check is retained. Check its result explicitly after access is verified.'
+            : attempt.submitted ? 'The earlier check was already sent. Its result will not be applied after the access refresh.' : '');
+          setState(attempt.draft ? 'pending' : 'retained');
         }
       };
-      useEffect(() => () => {
-        alive.current = false; clearTimers();
-        const r = recRef.current;
-        if (live.current.activity || work.current?.guarded) {
-          work.current = null;
-          if (r) { r.onstop = null; if (r.state !== 'inactive') r.stop(); r.stream?.getTracks().forEach(t => t.stop()); }
-        } else if (r && r.state === 'recording') { r.onstop = null; r.stop(); r.stream?.getTracks().forEach(t => t.stop()); }
+      useEffect(() => {
+        alive.current = true;
+        return () => {
+          alive.current = false; clearTimers(); work.current = null;
+          const recorder = recRef.current;
+          if (recorder) {
+            recorder.onstop = null;
+            if (recorder.state !== 'inactive') recorder.stop();
+            recorder.stream?.getTracks().forEach(track => track.stop());
+          }
+        };
       }, []);
       React.useLayoutEffect(() => {
-        if (!activity && !work.current?.guarded) return;
         const attempt = work.current;
         if (attempt && attempt.key !== live.current.key) {
           work.current = null; clearTimers();
           if (attempt.rec) { attempt.rec.onstop = null; if (attempt.rec.state !== 'inactive') attempt.rec.stop(); }
-          attempt.stream?.getTracks().forEach(t => t.stop());
+          attempt.stream?.getTracks().forEach(track => track.stop());
           setState('idle'); setResult(null); setMessage('');
         } else if (attempt && !current(attempt)) hold(attempt);
-      });
-      // A new word / line starts fresh
-      useEffect(() => { setState('idle'); setResult(null); setMessage(''); }, [text]);
-      if (!user || !text || !pronCanRecord()) return null;
-
-      const finish = async (blob, attempt) => {
-        if (!alive.current) return;
-        if (activity) {
-          if (!owns(attempt)) return;
-          attempt.blob = blob;
-          if (attempt.interrupted || !current(attempt)) { hold(attempt); return; }
+        // A recovery panel or another tab can terminalize this same request.
+        // Release page-local bytes too; it cannot drive this view's suggestion.
+        if (attempt?.draft && !pronunciationTasks.has(attempt.draft.requestId)) {
+          const outcome = pronunciationResults.get(attempt.draft.requestId);
+          if (pronunciationTerminal(outcome)) {
+            attempt.settled = true; releaseRecording(attempt);
+            if (owns(attempt)) {
+              setMessage(pronunciationMessage({ ...outcome, result: undefined }));
+              setState(outcome.status === 'saved' ? 'confirmed' : 'error');
+            }
+          }
         }
+      });
+      if (!user || !text || !pronCanRecord()) return null;
+      const restricted = flow.scope.policy?.state === 'restricted';
+      const newAttempt = extra => ({ key: live.current.key, scope: flow.scope, authority: authority(),
+        ticket: live.current.activity?.capture(), ...extra });
+      const present = (attempt, receipt) => {
+        if (!current(attempt)) { hold(attempt); return; }
+        attempt.settled = true; releaseRecording(attempt); setResult(receipt); setState('result'); setMessage('');
+        try { localStorage.setItem(PRON_NOTICE_KEY, '1'); } catch (_) {}
+        setNoticeSeen(true);
+        // Only the exact committed restricted receipt reaches this callback.
+        // The consumer may suggest a manual judgment; it still owns quiz saving.
+        try { onResult?.(receipt); } catch (_) {}
+      };
+      const apply = (attempt, outcome) => {
+        if (!current(attempt)) { hold(attempt); return; }
+        if (outcome.status === 'saved' && outcome.result) { present(attempt, outcome.result); return; }
+        setMessage(pronunciationMessage(outcome)); setResult(null);
+        attempt.settled = pronunciationTerminal(outcome);
+        if (attempt.settled) releaseRecording(attempt);
+        setState(outcome.status === 'saved' ? 'confirmed' : attempt.settled ? 'error' : 'pending');
+      };
+      const finish = async (blob, attempt) => {
+        if (!owns(attempt)) return;
+        attempt.blob = blob;
+        if (attempt.interrupted || !current(attempt)) { hold(attempt); return; }
         setState('checking');
         try {
           const wav = await recordingToWav16k(blob);
-          if (activity && !current(attempt)) { hold(attempt); return; }
-          if (wav.seconds < 0.5) throw Object.assign(new Error('short'), { msg: 'That was too short. Hold the button a little longer.' });
-          if (wav.peak < 0.02) throw Object.assign(new Error('quiet'), { msg: "Didn't hear anything. Check the microphone and try again." });
-          if (activity) attempt.submitted = true;
-          const r = await checkPronunciation({ text, lang, wavB64: wav.b64, vocabularyId, sentenceId, source });
-          if (!alive.current) return;
-          if (activity && !current(attempt)) { hold(attempt); return; }
-          if (activity) attempt.settled = true;
-          if (r.ok) {
-            setResult(r); setState('result');
-            if (r.saved !== false) window.dispatchEvent(new CustomEvent(PRON_EVENT, { detail: {
-              id: 'new-' + Date.now(), created_at: new Date().toISOString(), language_code: lang, vocabulary_id: vocabularyId || null,
-              sentence_id: vocabularyId ? null : (sentenceId || null), reference_text: text, score: r.score, source } }));
-            try { localStorage.setItem(PRON_NOTICE_KEY, '1'); } catch (e) {}
-            setNoticeSeen(true);
-            if (onResult) onResult(r);
-          } else { setMessage(r.message || 'Something went wrong. Try again.'); setState('error'); }
-        } catch (e) {
-          if (!alive.current) return;
-          if (activity && !current(attempt)) { hold(attempt); return; }
-          if (activity) attempt.settled = true;
-          setMessage(e.msg || "Couldn't read the recording. Try again."); setState('error');
+          if (!current(attempt)) { hold(attempt); return; }
+          if (wav.seconds < 0.5) throw Object.assign(Error('short'), { msg: 'That was too short. Hold the button a little longer.' });
+          if (wav.peak < 0.02) throw Object.assign(Error('quiet'), { msg: "Didn't hear anything. Check the microphone and try again." });
+          if (attempt.scope.policy.state === 'restricted') {
+            const prepared = flow.author({ text, vocabularyId: vocabularyId || null,
+              sentenceId: sentenceId || null, source, audio: wav.b64 });
+            attempt.draft = prepared.draft;
+            if (!prepared.retained) { apply(attempt, flow.progress(prepared.draft)); return; }
+            if (!current(attempt)) { hold(attempt); return; }
+            attempt.submitted = true;
+            apply(attempt, await flow.retry(prepared.draft, () => current(attempt)));
+          } else if (attempt.scope.policy.state === 'legacy') {
+            attempt.submitted = true;
+            const receipt = await checkPronunciation({ text, lang, wavB64: wav.b64, vocabularyId, sentenceId, source });
+            if (!current(attempt)) { hold(attempt); return; }
+            if (receipt.ok) {
+              if (receipt.saved !== false) window.dispatchEvent(new CustomEvent(PRON_EVENT, { detail: {
+                id: 'new-' + Date.now(), owner_id: attempt.scope.ownerId, created_at: new Date().toISOString(),
+                language_code: lang, vocabulary_id: vocabularyId || null, sentence_id: vocabularyId ? null : (sentenceId || null),
+                reference_text: text, score: receipt.score, source } }));
+              present(attempt, receipt);
+            } else {
+              attempt.settled = true; setMessage(receipt.message || 'Something went wrong. Try again.'); setState('error');
+            }
+          }
+        } catch (error) {
+          if (!current(attempt)) { hold(attempt); return; }
+          attempt.settled = true;
+          setMessage(error.msg || error.message || "Couldn't read the recording. Try again."); setState('error');
         }
       };
       const start = async () => {
-        if (activity && !current()) return;
-        const attempt = { guarded: !!activity, key: live.current.key, ticket: live.current.activity?.capture() };
-        work.current = attempt;
-        window.KGAudio.stop();
-        setMessage(''); setResult(null);
+        if (!current() || work.current?.opening && current(work.current)) return;
+        const attempt = newAttempt({ opening: true }); work.current = attempt;
+        window.KGAudio.stop(); setMessage(''); setResult(null); setState('permission');
         let stream;
         try { stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } }); }
-        catch (e) {
-          if (activity && !current(attempt)) return;
-          if (activity) attempt.settled = true;
+        catch (_) {
+          if (!current(attempt)) {
+            if (owns(attempt)) { attempt.opening = false; attempt.settled = true; setState('idle'); }
+            return;
+          }
+          attempt.opening = false; attempt.settled = true;
           setMessage('Microphone not allowed. Allow it in the browser settings to check your pronunciation.'); setState('error'); return;
         }
-        if (!alive.current || activity && !current(attempt)) { stream.getTracks().forEach(t => t.stop()); return; }
+        attempt.opening = false;
+        if (!current(attempt)) {
+          stream.getTracks().forEach(track => track.stop());
+          if (owns(attempt)) { attempt.settled = true; setState('idle'); }
+          return;
+        }
         const rec = new MediaRecorder(stream), chunks = [];
-        rec.stream = stream;
-        attempt.rec = rec; attempt.stream = stream;
-        rec.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
+        rec.stream = stream; attempt.rec = rec; attempt.stream = stream;
+        rec.ondataavailable = event => { if (event.data?.size) chunks.push(event.data); };
         rec.onstop = () => {
-          if (activity && !owns(attempt)) { stream.getTracks().forEach(t => t.stop()); return; }
-          clearTimers(); stream.getTracks().forEach(t => t.stop());
-          finish(new Blob(chunks, { type: rec.mimeType || 'audio/webm' }), attempt);
+          clearTimers(); stream.getTracks().forEach(track => track.stop());
+          if (owns(attempt)) finish(new Blob(chunks, { type: rec.mimeType || 'audio/webm' }), attempt);
         };
-        recRef.current = rec;
-        rec.start();
-        setSecs(0); setState('recording');
-        const t0 = Date.now();
+        recRef.current = rec; rec.start(); setSecs(0); setState('recording');
+        const started = Date.now();
         timers.current.push(setInterval(() => {
-          if (activity && !current(attempt)) { hold(attempt); return; }
-          const s = (Date.now() - t0) / 1000;
-          setSecs(Math.floor(s));
-          if (s >= PRON_MAX_SECONDS && rec.state === 'recording') rec.stop();
+          if (!current(attempt)) { hold(attempt); return; }
+          const elapsed = (Date.now() - started) / 1000; setSecs(Math.floor(elapsed));
+          if (elapsed >= PRON_MAX_SECONDS && rec.state === 'recording') rec.stop();
         }, 250));
       };
       const stop = () => {
-        if (activity && !current(work.current)) { hold(work.current); return; }
-        const r = recRef.current; if (r && r.state === 'recording') r.stop();
+        if (!current(work.current)) { hold(work.current); return; }
+        if (recRef.current?.state === 'recording') recRef.current.stop();
       };
       const again = () => {
-        if (activity && !current()) return;
-        if (activity) work.current = null;
-        setState('idle'); setResult(null); setMessage('');
+        if (!current()) return;
+        work.current = null; setState('idle'); setResult(null); setMessage('');
       };
       const checkRetained = () => {
         const saved = work.current;
-        if (!activity || !current() || !owns(saved) || !saved.blob || saved.submitted) return;
-        const attempt = { guarded: true, key: saved.key, ticket: live.current.activity.capture(), blob: saved.blob };
-        work.current = attempt;
-        setMessage('');
+        if (!current() || !owns(saved) || !saved.blob || saved.submitted || saved.draft || saved.authority !== authority()) return;
+        const attempt = newAttempt({ blob: saved.blob }); work.current = attempt; setMessage('');
         finish(attempt.blob, attempt);
       };
-
+      const retryOriginal = async () => {
+        const saved = work.current;
+        if (!current() || !owns(saved) || !saved.draft || flow.busy(saved.draft)) return;
+        const attempt = newAttempt({ blob: saved.blob, draft: saved.draft, submitted: true });
+        work.current = attempt; setState('checking');
+        apply(attempt, await flow.retry(attempt.draft, () => current(attempt)));
+      };
       const btn = compact ? 'h-11 px-4 text-base' : 'w-full py-3';
+      const enabled = current();
+      const canRetain = work.current?.blob && !work.current.submitted && !work.current.draft && work.current.authority === authority();
+      const buttonClass = `${btn} rounded-full font-bold border-2 border-jade-600 text-jade-700 bg-white hover:bg-jade-50 disabled:opacity-50`;
       return (
-        <div className={compact ? (state === 'result' || state === 'error' || state === 'retained' ? 'basis-full' : '') : 'w-full'}>
-          {state === 'retained' ? (
-            <>
-              {work.current?.blob && !work.current.submitted && <button onClick={checkRetained} className={`${btn} rounded-full font-bold border-2 border-jade-600 text-jade-700 bg-white hover:bg-jade-50`}>Check recording</button>}
-              <button onClick={start} className={`${btn} rounded-full font-bold border-2 border-gray-200 text-gray-700 bg-white hover:bg-gray-50`}>Record again</button>
-              <p role="status" className="text-sm text-gray-600 mt-2">Your recording is kept on this page.{message ? ' ' + message : ''}</p>
-            </>
-          ) : state === 'recording' ? (
+        <div className={compact ? (['result', 'error', 'retained', 'pending', 'confirmed'].includes(state) ? 'basis-full' : '') : 'w-full'}>
+          {state === 'retained' || state === 'pending' ? <>
+            {state === 'retained' && canRetain && <button disabled={!enabled} onClick={checkRetained} className={buttonClass}>Check recording</button>}
+            {state === 'pending' && work.current?.draft && <button
+              disabled={!enabled || flow.busy(work.current.draft) || flow.scope.policy?.revision !== work.current.draft.revision}
+              onClick={retryOriginal} className={buttonClass}>Check original result</button>}
+            <button disabled={!enabled} onClick={start} className={`${btn} rounded-full font-bold border-2 border-gray-200 text-gray-700 bg-white hover:bg-gray-50 disabled:opacity-50`}>Record again</button>
+            <p role="status" className="text-sm text-gray-600 mt-2">{state === 'retained' ? 'Your recording is kept on this page. ' : ''}{message}</p>
+          </> : state === 'recording' ? (
             <button onClick={stop} className={`${btn} rounded-full font-bold bg-red-500 text-white hover:bg-red-600 inline-flex items-center justify-center gap-2`}>
               <span className="w-2.5 h-2.5 rounded-full bg-white animate-pulse" /> Stop · {secs}s
             </button>
-          ) : state === 'checking' ? (
-            <button disabled className={`${btn} rounded-full font-bold bg-gray-100 text-gray-500 inline-flex items-center justify-center gap-2`}>Checking…</button>
-          ) : state !== 'result' ? (
-            <button onClick={start} className={`${btn} rounded-full font-bold border-2 border-jade-600 text-jade-700 bg-white hover:bg-jade-50 inline-flex items-center justify-center gap-2`}>{label}</button>
-          ) : null}
-          {state === 'idle' && !noticeSeen && <p className="text-[11px] text-gray-400 mt-1">Your recording is sent to Microsoft Azure to be checked and is not saved.</p>}
+          ) : state === 'checking' || state === 'permission' ? (
+            <button disabled className={`${btn} rounded-full font-bold bg-gray-100 text-gray-500 inline-flex items-center justify-center gap-2`}>{state === 'permission' ? 'Allow microphone…' : 'Checking…'}</button>
+          ) : state !== 'result' ? <button disabled={!enabled} onClick={start} className={buttonClass}>{label}</button> : null}
+          {state === 'idle' && (restricted || !noticeSeen) && <p className="text-[11px] text-gray-500 mt-1">{restricted
+            ? 'Your recording is sent to Microsoft Azure for assessment. An unconfirmed recording is kept on this device for recovery, then removed after confirmation. The server saves scores, not audio.'
+            : 'Your recording is sent to Microsoft Azure to be checked and is not saved.'}</p>}
+          {!enabled && <p role="status" className="text-sm text-gray-600 mt-2">Verify your learning access before checking pronunciation.</p>}
           {state === 'error' && <p role="alert" className="text-sm text-red-600 mt-2">{message}</p>}
-          {state === 'result' && result && <div className="mt-2"><PronResult result={result} text={text} lang={lang} fontClass={fontClass} voice={voice} resource={resource} onAgain={again} /></div>}
+          {state === 'confirmed' && <p role="status" className="text-sm text-gray-700 mt-2">{message}</p>}
+          {state === 'result' && result && enabled && work.current?.authority === authority() &&
+            <div className="mt-2"><PronResult result={result} text={text} lang={lang} fontClass={fontClass} voice={voice} resource={resource} onAgain={again} /></div>}
         </div>
       );
     }
@@ -6052,25 +6340,45 @@
     const pronTone = (score) => (score >= 80 ? 'bg-green-100 text-green-800' : score >= 60 ? 'bg-amber-100 text-amber-800' : 'bg-red-100 text-red-800');
     // The learner's own checks for one language, newest first (RLS: own rows only). null while loading.
     function usePronunciationHistory(user, languageCode) {
-      const [rows, setRows] = useState(null);
-      const uid = user?.id || null; // the id, not the object: a new user object for the same person must not reload (and drop new rows)
+      const { authGeneration, isCurrentAuth } = useAuth(), media = useContext(KGMediaScopeContext);
+      const uid = user?.id || null;
+      const policy = media ? (media.ownerId === uid ? media.policy : null)
+        : !U3C1_SCOPED_UI_ENABLED ? U3C1_LEGACY_POLICY : null;
+      const identity = JSON.stringify([uid, authGeneration, languageCode, kgStudyPolicyKey(policy), media?.epoch?.()]);
+      const live = React.useRef(null);
+      const token = live.current?.identity === identity ? live.current.token : {};
+      live.current = { identity, token, policy, media, uid, authGeneration, isCurrentAuth };
+      const [view, setView] = useState({ token, rows: null });
       useEffect(() => {
-        if (!uid || !languageCode) { setRows([]); return; }
-        let cancelled = false;
-        setRows(null);
-        supabase.from('kg_chart_pronunciation_attempts')
-          .select('id, created_at, language_code, vocabulary_id, sentence_id, reference_text, score, source')
-          .eq('user_id', uid).eq('language_code', languageCode)
-          .order('created_at', { ascending: false }).limit(500)
-          .then(({ data, error }) => { if (!cancelled) setRows(error ? [] : (data || [])); });
-        return () => { cancelled = true; };
-      }, [uid, languageCode]);
-      useEffect(() => {
-        const add = (e) => { const r = e.detail; if (r && r.language_code === languageCode) setRows(rs => [r, ...(rs || [])]); };
-        window.addEventListener(PRON_EVENT, add);
-        return () => window.removeEventListener(PRON_EVENT, add);
-      }, [languageCode]);
-      return rows;
+        let cancelled = false, sequence = 0;
+        const current = () => !cancelled && live.current.token === token && !!uid && !!languageCode &&
+          ['legacy', 'restricted'].includes(policy?.state) &&
+          (!isCurrentAuth || isCurrentAuth(uid, authGeneration)) && (!media?.isCurrent || media.isCurrent(policy));
+        if (!current()) { setView({ token, rows: [] }); return; }
+        const reload = async () => {
+          const call = ++sequence;
+          try {
+            const { data, error } = await supabase.from('kg_chart_pronunciation_attempts')
+              .select('id, created_at, language_code, vocabulary_id, sentence_id, reference_text, score, source')
+              .eq('user_id', uid).eq('language_code', languageCode)
+              .order('created_at', { ascending: false }).limit(500);
+            if (current() && call === sequence) setView({ token, rows: error ? [] : (data || []) });
+          } catch (_) { if (current() && call === sequence) setView({ token, rows: [] }); }
+        };
+        setView({ token, rows: null }); reload();
+        const saved = event => {
+          const row = event.detail;
+          if (!current() || !row || row.owner_id !== uid || row.language_code !== languageCode) return;
+          if (row.refresh) {
+            if (policy.state === 'restricted' && row.permission_revision === policy.revision) reload();
+          } else if (policy.state === 'legacy') {
+            setView(old => ({ token, rows: [row, ...(old.token === token ? old.rows || [] : []).filter(item => item.id !== row.id)] }));
+          }
+        };
+        window.addEventListener(PRON_EVENT, saved);
+        return () => { cancelled = true; ++sequence; window.removeEventListener(PRON_EVENT, saved); };
+      }, [token]);
+      return view.token === token ? view.rows : null;
     }
     const dayKey = (d) => `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
     const shortWhen = (iso) => {
@@ -8632,6 +8940,7 @@
         <RulesContext.Provider value={rules}>
         <KGMediaScopeContext.Provider value={{
           ownerId: user?.id, policy, sentenceScope: sentenceAccess,
+          isCurrent: access.isCurrent, epoch: access.epoch,
         }}>
         <div className="min-h-screen bg-gray-50">
           {screen}
@@ -8642,6 +8951,7 @@
             meaning={MEANING_LANGS[selectedLanguage] || null} meaningsInEnglish={meaningsInEnglish} onToggleMeanings={setMeaningsInEnglish} />
 
           <FlagRecoveryPanel user={user} languageCode={selectedLanguage} policy={policy} />
+          <PronunciationRecoveryPanel languageCode={selectedLanguage} />
           <PreferenceRecoveryPanel flow={preferences} />
           <PictureDownloads vocabulary={vocabulary} loading={loadingVocab || !priv.loaded} />
           <RatingRecoveryPanel flow={ratingFlow} vocabulary={vocabulary} />

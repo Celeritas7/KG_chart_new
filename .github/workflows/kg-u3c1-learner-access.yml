@@ -37,23 +37,28 @@ jobs:
           set -euo pipefail
           BASE=$(git merge-base origin/main HEAD)
           git diff --name-only "$BASE" HEAD | tee /tmp/u3c-changes.txt
-          if grep -Eq '^(supabase/)' /tmp/u3c-changes.txt; then
-            echo 'U3C1/C2 must not alter Edge, offline service worker or Storage.'
-            exit 1
-          fi
-          # Permit ONLY the separately reviewed source-disabled U3D1 offline
-          # policy bridge. Re-run its contract tests if this runtime is edited.
-          if grep -Fxq 'offline/runtime.js' /tmp/u3c-changes.txt; then
-            grep -Fq 'const U3D1_OFFLINE_ACCESS_ENABLED = false;' offline/runtime.js
-            node --test tools/tests/u3d1-offline-policy.test.mjs
-          fi
-          if grep -Fxq 'offline/sw.js' /tmp/u3c-changes.txt; then
-            grep -Fq 'const U3D2B2_PRIVATE_OFFLINE_PLAYBACK_ENABLED = false;' offline/runtime.js
-            node --test tools/tests/u3d2b2-private-playback.test.mjs
-          fi
-          if grep '^sql/' /tmp/u3c-changes.txt | grep -Ev '^sql/kg-chart-u3c2-sentence-topic-mapping[.]sql$'; then
-            echo 'Only the reviewed U3C2 sentence mapping SQL is allowed in this stage.'
-            exit 1
+          # F2E2f: validate the entire bounded change before admitting its new Edge route.
+          if [ "$BASE" = "c20024981402b90f215b223143a2fe16a08ab8f4" ]; then
+            node tools/check-f1-review-scope.mjs "$BASE" --require-f2e2f
+          else
+            if grep -Eq '^(supabase/)' /tmp/u3c-changes.txt; then
+              echo 'U3C1/C2 must not alter Edge, offline service worker or Storage.'
+              exit 1
+            fi
+            # Permit ONLY the separately reviewed source-disabled U3D1 offline
+            # policy bridge. Re-run its contract tests if this runtime is edited.
+            if grep -Fxq 'offline/runtime.js' /tmp/u3c-changes.txt; then
+              grep -Fq 'const U3D1_OFFLINE_ACCESS_ENABLED = false;' offline/runtime.js
+              node --test tools/tests/u3d1-offline-policy.test.mjs
+            fi
+            if grep -Fxq 'offline/sw.js' /tmp/u3c-changes.txt; then
+              grep -Fq 'const U3D2B2_PRIVATE_OFFLINE_PLAYBACK_ENABLED = false;' offline/runtime.js
+              node --test tools/tests/u3d2b2-private-playback.test.mjs
+            fi
+            if grep '^sql/' /tmp/u3c-changes.txt | grep -Ev '^sql/kg-chart-u3c2-sentence-topic-mapping[.]sql$'; then
+              echo 'Only the reviewed U3C2 sentence mapping SQL is allowed in this stage.'
+              exit 1
+            fi
           fi
 
 # Passing these tests does NOT activate production access enforcement.

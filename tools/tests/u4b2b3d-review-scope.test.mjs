@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {execFileSync} from 'node:child_process';
-import {assertF1ReviewScope,assertAudioPreferenceReviewScope,assertR1ReviewScope,assertR2ReviewScope,assertR1ARuntimeReviewScope,assertR1BRuntimeReviewScope,assertR2AReviewScope,assertR3ReviewScope,assertR2BReviewScope,assertR3AReviewScope,assertR4AReviewScope,assertR4AReviewFiles,assertR4ATypingFixtureScope,assertR4BReviewScope,assertR4BReviewFiles,assertF4ReviewScope,assertF4ReviewFiles,assertR4CReviewScope,assertR4CReviewFiles} from '../check-f1-review-scope.mjs';
+import {assertF1ReviewScope,assertAudioPreferenceReviewScope,assertR1ReviewScope,assertR2ReviewScope,assertR1ARuntimeReviewScope,assertR1BRuntimeReviewScope,assertR2AReviewScope,assertR3ReviewScope,assertR2BReviewScope,assertR3AReviewScope,assertR4AReviewScope,assertR4AReviewFiles,assertR4ATypingFixtureScope,assertR4BReviewScope,assertR4BReviewFiles,assertF4ReviewScope,assertF4ReviewFiles,assertR4CReviewScope,assertR4CReviewFiles,assertF2E2fReviewScope,assertF2E2fReviewFiles,assertF2E2fSupportingFiles,F2E2F_COMPAT_WORKFLOWS,F2E2F_REVIEW_BASE} from '../check-f1-review-scope.mjs';
 
 // Historical guards retain their original wiring fixtures. R4B has its own
 // independent current-source contract and cannot broaden a prior exception.
@@ -14,7 +14,11 @@ const r4bSource = execFileSync('git', ['show', '048cee4278e8f052711b047fe7415276
   {cwd:new URL('../..',import.meta.url),encoding:'utf8',maxBuffer:4*1024*1024});
 const f4Source = execFileSync('git', ['show', 'd482a4ff107652f314860a7f589a1631262433a5:index.html'],
   {cwd:new URL('../..',import.meta.url),encoding:'utf8',maxBuffer:4*1024*1024});
-const r4cSource = readFileSync(new URL('../../index.html', import.meta.url), 'utf8');
+// Freeze R4C at its reviewed merged source; the new pronunciation phase has
+// a separate contract below and cannot widen the historical assertions.
+const r4cSource = execFileSync('git', ['show', F2E2F_REVIEW_BASE+':index.html'],
+  {cwd:new URL('../..',import.meta.url),encoding:'utf8',maxBuffer:4*1024*1024});
+const pronunciationSource = readFileSync(new URL('../../index.html', import.meta.url), 'utf8');
 const audioSource = readFileSync(new URL('../../js/kg-audio.js', import.meta.url), 'utf8');
 
 test('reviewed F1 recovery and quiz behavior can change without broadening the surrounding source scope', () => {
@@ -807,4 +811,119 @@ test('R4C file scope is limited to the five reviewed files',()=>{
     'offline/runtime.js','offline/tests/typing-topic.test.mjs','package.json','package-lock.json',
     '.github/workflows/kg-dual-edition.yml','sql/example.sql','docs/F7.md'])
     assert.throws(()=>assertR4CReviewFiles(['index.html',path]),path);
+});
+
+
+// F2E2f proves only its new exact source boundaries. Old phase fixtures above
+// keep rejecting pronunciation changes; none of their assertions are relaxed.
+test('F2E2f admits pronunciation consumers and exact wiring from merged F7B only',()=>{
+  assert.doesNotThrow(()=>assertF2E2fReviewScope(r4cSource,pronunciationSource));
+  assert.throws(()=>assertF2E2fReviewScope(r4cSource+'\n',pronunciationSource));
+  assert.throws(()=>assertF2E2fReviewScope(r4cSource,r4cSource));
+  for(const marker of ['    function usePronunciationRecovery(', '    function PronounceCheck(',
+    '    function usePronunciationHistory(']){
+    const changed=pronunciationSource.replace(marker,marker+'/* bounded pronunciation change */');
+    assert.notEqual(changed,pronunciationSource);
+    assert.doesNotThrow(()=>assertF2E2fReviewScope(r4cSource,changed));
+  }
+});
+
+test('F2E2f preserves auth, prior save consumers, media conversion, score presentation and activation',()=>{
+  for(const [before,after] of [
+    ['const U3C1_SCOPED_UI_ENABLED = false;','const U3C1_SCOPED_UI_ENABLED = true;'],
+    ['    function AuthProvider({ children }) {','    function AuthProvider({ children }) { /* changed */'],
+    ['    function useLearnerAccess(user) {','    function useLearnerAccess(user) { /* changed */'],
+    ['    function useSentenceTopicAccess(','    function useSentenceTopicAccess(/* changed */'],
+    ['    function Header({','    function Header(/* changed */{'],
+    ['    function WordQuizView(','    function WordQuizView(/* changed */'],
+    ['    function TypingView(','    function TypingView(/* changed */'],
+    ['    function SpeakView(','    function SpeakView(/* changed */'],
+    ['    function SayItView(','    function SayItView(/* changed */'],
+    ['    function useFlagSubmission(','    function useFlagSubmission(/* changed */'],
+    ['    function usePersonalPreferences(','    function usePersonalPreferences(/* changed */'],
+    ['    function useUserRatings(','    function useUserRatings(/* changed */'],
+    ['    function useLearningPath(','    function useLearningPath(/* changed */'],
+    ['const PRON_MAX_SECONDS = 15;','const PRON_MAX_SECONDS = 30;'],
+    ['const PRON_SUGGEST_RIGHT = 70;','const PRON_SUGGEST_RIGHT = 30;'],
+    ['    async function recordingToWav16k(','    async function recordingToWav16k(/* changed */'],
+    ['    async function checkPronunciation(','    async function checkPronunciation(/* changed */'],
+    ['    function PronResult(','    function PronResult(/* changed */'],
+    ['    function PronunciationCard(','    function PronunciationCard(/* changed */'],
+  ]){
+    const changed=pronunciationSource.replace(before,after);
+    assert.notEqual(changed,pronunciationSource,before);
+    assert.throws(()=>assertF2E2fReviewScope(r4cSource,changed),before);
+  }
+});
+
+test('F2E2f integration boundaries reject missing duplicate moved and partial wiring',()=>{
+  for(const marker of [
+    '    // F2E2f — exact pronunciation recovery, separate from quiz results and the installed outbox.\n',
+    '    // 🎙️ button + recording + checking + card. Hidden when signed out or the browser can\'t record.\n',
+    '    function PronounceCheck(', '    function usePronunciationHistory(', '    const dayKey =',
+    '  <script src="./js/kg-pronunciation.js"></script>\n',
+    '          isCurrent: access.isCurrent, epoch: access.epoch,\n',
+    '          <PronunciationRecoveryPanel languageCode={selectedLanguage} />\n',
+  ]){
+    assert.ok(pronunciationSource.includes(marker));
+    assert.throws(()=>assertF2E2fReviewScope(r4cSource,pronunciationSource.replace(marker,'')),marker);
+    assert.throws(()=>assertF2E2fReviewScope(r4cSource,pronunciationSource+'\n'+marker),marker);
+  }
+  const panel='          <PronunciationRecoveryPanel languageCode={selectedLanguage} />\n';
+  const moved=pronunciationSource.replace(panel,'').replace('          <PictureDownloads vocabulary=',panel+'          <PictureDownloads vocabulary=');
+  assert.throws(()=>assertF2E2fReviewScope(r4cSource,moved));
+});
+
+const phaseBefore=new Map(),phaseAfter=new Map();
+const readPhaseBefore=path=>{
+  if(!phaseBefore.has(path))phaseBefore.set(path,execFileSync('git',['show',F2E2F_REVIEW_BASE+':'+path],
+    {cwd:new URL('../..',import.meta.url),encoding:'utf8',maxBuffer:4*1024*1024}));
+  return phaseBefore.get(path);
+};
+const readPhaseAfter=path=>{
+  if(!phaseAfter.has(path))phaseAfter.set(path,readFileSync(new URL('../../'+path,import.meta.url),'utf8'));
+  return phaseAfter.get(path);
+};
+test('F2E2f packaging, real Edge entry and legacy behavior remain exact',()=>{
+  assert.doesNotThrow(()=>assertF2E2fSupportingFiles(readPhaseBefore,readPhaseAfter));
+  for(const path of ['js/kg-quiz-save.js','js/kg-audio.js','offline/runtime.js','offline/sw.js',
+    'package-lock.json','.github/workflows/kg-dual-edition.yml',
+    'tools/tests/u4b2-f2d3d2-pronunciation-assessment.sql','tools/tests/u4b2-f2d3d2-pronunciation-edge.test.mjs',
+    'supabase/functions/kg-pronounce/core.ts','supabase/functions/kg-pronounce/index.ts',
+    'tools/build-offline.mjs']){
+    assert.throws(()=>assertF2E2fSupportingFiles(readPhaseBefore,p=>readPhaseAfter(p)+(p===path?'\n/* unreviewed mutation */\n':'')),path);
+  }
+  const router='supabase/functions/kg-pronounce/router.ts';
+  const entry='supabase/functions/kg-pronounce/index.ts';
+  assert.throws(()=>assertF2E2fSupportingFiles(readPhaseBefore,p=>p===entry?
+    'globalThis.__unreviewedEntryEffect = true;\n'+readPhaseAfter(p):readPhaseAfter(p)),
+    'Executable code before the entry imports must not escape the wiring guard');
+  assert.throws(()=>assertF2E2fSupportingFiles(readPhaseBefore,p=>p===router?
+    readPhaseAfter(p).replace('KG_PRONUNCIATION_SCOPED_ROUTING_ENABLED = false','KG_PRONUNCIATION_SCOPED_ROUTING_ENABLED = true'):readPhaseAfter(p)));
+  const changed=JSON.parse(readPhaseAfter('package.json'));changed.dependencies.react='19.0.0';
+  assert.throws(()=>assertF2E2fSupportingFiles(readPhaseBefore,p=>p==='package.json'?JSON.stringify(changed):readPhaseAfter(p)));
+});
+
+test('F2E2f CI compatibility keeps full diff logs, all triggers, tests and nonphase guards',()=>{
+  for(const path of [...F2E2F_COMPAT_WORKFLOWS,'.github/workflows/kg-u4b2-backend.yml']){
+    for(const mutate of [
+      text=>text.replace('  pull_request:','  pull_request:\n    branches: [disabled]'),
+      text=>text.replace('node --test','node --test --test-name-pattern=none'),
+      text=>text+'\n# additional unreviewed workflow change\n',
+    ]){
+      const changed=mutate(readPhaseAfter(path));
+      if(changed===readPhaseAfter(path))continue;
+      assert.throws(()=>assertF2E2fSupportingFiles(readPhaseBefore,p=>p===path?changed:readPhaseAfter(p)),path);
+    }
+  }
+});
+
+test('F2E2f file scope cannot admit migration, dependency, auth, media, outbox or unrelated Edge edits',()=>{
+  assert.doesNotThrow(()=>assertF2E2fReviewFiles(['index.html','js/kg-pronunciation.js',
+    'supabase/functions/kg-pronounce/router.ts',...F2E2F_COMPAT_WORKFLOWS]));
+  for(const path of ['sql/new-migration.sql','supabase/functions/kg-private-media/index.ts',
+    'supabase/functions/kg-pronounce/extra.ts','offline/runtime.js','offline/sw.js',
+    'js/kg-quiz-save.js','js/kg-audio.js','js/kg-learner-access.js','package-lock.json',
+    '.github/workflows/kg-dual-edition.yml','tools/tests/u4b2-f2d3d2-pronunciation-assessment.sql'])
+    assert.throws(()=>assertF2E2fReviewFiles(['index.html',path]),path);
 });

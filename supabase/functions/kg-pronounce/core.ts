@@ -100,7 +100,7 @@ export type Deps = {
   now?: () => Date;
 };
 
-async function callAzure(deps: Deps, wav: Uint8Array, locale: string, text: string) {
+export async function callAzure(deps: Deps, wav: Uint8Array, locale: string, text: string) {
   const key = deps.env('AZURE_SPEECH_KEY')!, region = deps.env('AZURE_SPEECH_REGION')!;
   const params = { ReferenceText: text, GradingSystem: 'HundredMark', Granularity: 'Word', Dimension: 'Comprehensive', EnableMiscue: 'True' };
   const url = `https://${region}.stt.speech.microsoft.com/speech/recognition/conversation/cognitiveservices/v1?language=${locale}&format=detailed`;
