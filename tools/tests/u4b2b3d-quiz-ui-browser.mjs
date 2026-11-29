@@ -2373,6 +2373,139 @@ try {
     assert.deepEqual(writes[1].args.p_patch,{audio_voice:'m'});
   },true);
 
+  // R3 exercises the real preference hook. A held former-scope reply
+  // can arrive after the current scope has explicitly archived its event.
+  const r3ArchiveButton=page=>preferenceRegion(page).getByRole('button',{name:'Archive outdated preference change',exact:true});
+  const r3Retry=page=>preferenceRegion(page).getByRole('button',{name:'Retry exact preference change',exact:true});
+  const r3ObserveSave=page=>page.evaluate(()=>{
+    const original=window.KGPreferenceSave.save;
+    window.__r3Settled=[];
+    window.KGPreferenceSave.save=(...args)=>original(...args).then(result=>{
+      window.__r3Settled.push({status:result.status,eventId:args[1].eventId});
+      return result;
+    });
+  });
+  const r3ArchiveRecords=page=>page.evaluate(()=>Object.keys(localStorage)
+    .filter(key=>key.startsWith(window.KGPreferenceSave.archivePrefix))
+    .map(key=>JSON.parse(localStorage.getItem(key))));
+  const r3ReturnToOwner=async page=>{
+    await page.evaluate(()=>window.__kgF1.changeScope({ownerId:'11000000-0000-4000-8000-000000000099'}));
+    await preferencesReady(page,'f',true);
+    await page.evaluate(()=>window.__kgF1.changeScope({ownerId:'11000000-0000-4000-8000-000000000001'}));
+    await preferencesReady(page,'m',false);
+  };
+  const r3Release=async(page,eventId)=>{
+    await page.evaluate(()=>window.__kgF1.release());
+    await page.waitForFunction(id=>window.__r3Settled.some(result=>result.eventId===id),eventId);
+    // Let the real React continuation and synchronous recovery event finish.
+    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+  };
+  for(const stage of ['patch','readback'])await scenario('R3 archived event stays terminal after held '+stage+' reply and A to B to A','preferences-audio',async page=>{
+    await preferencesReady(page);await r3ObserveSave(page);
+    await page.evaluate(name=>window.__kgF1.fault(name,'hold'),preferencePatchRpc);
+    await audioVoice(page).click();
+    await page.waitForFunction(name=>window.__kgF1.snapshot().preferenceRequests.some(request=>request.name===name),preferencePatchRpc);
+    const [original]=await pendingPreferences(page);assert.ok(original);
+    if(stage==='readback'){
+      await page.evaluate(name=>window.__kgF1.fault(name,'hold'),preferenceReadRpc);
+      await page.evaluate(()=>window.__kgF1.release());
+      await page.waitForFunction(name=>window.__kgF1.snapshot().preferenceRequests.filter(request=>request.name===name).length===2,preferenceReadRpc);
+    }
+    await r3ReturnToOwner(page);
+    await r3ArchiveButton(page).click();
+    await preferenceRegion(page).getByText('Outdated preference change archived. You can now make a new change.',{exact:true}).waitFor();
+    const archives=await r3ArchiveRecords(page);
+    assert.equal(archives.length,1);assert.deepEqual(archives[0].event,original);
+    assert.deepEqual(await pendingPreferences(page),[]);
+    if(stage==='patch')await page.evaluate(()=>{
+      // A successfully verified archive must remain terminal even while
+      // storage temporarily becomes unreadable to the old callback.
+      const get=Storage.prototype.getItem;
+      window.__r3RestoreRead=()=>{Storage.prototype.getItem=get;};
+      Storage.prototype.getItem=function(key){
+        if(String(key).startsWith(window.KGPreferenceSave.archivePrefix))throw Error('Synthetic archive read failure');
+        return get.call(this,key);
+      };
+    });
+    await r3Release(page,original.eventId);
+    if(stage==='patch')await page.evaluate(()=>window.__r3RestoreRead());
+    assert.deepEqual(await pendingPreferences(page),[]);
+    assert.deepEqual(await r3ArchiveRecords(page),archives);
+    assert.equal(await r3Retry(page).count(),0,'No ghost recovery record may return from the old scope');
+    assert.equal(await audioVoice(page).isDisabled(),false);
+    assert.equal(preferenceCalls(await snapshot(page),preferencePatchRpc).length,1);
+    await audioMute(page).click();
+    await preferenceRegion(page).getByText('Preference change confirmed.',{exact:true}).waitFor();
+    const writes=preferenceCalls(await snapshot(page),preferencePatchRpc);
+    assert.equal(writes.length,2);assert.notEqual(writes[1].args.p_event_id,original.eventId);
+    assert.equal(writes[1].args.p_expected_version,1);assert.deepEqual(writes[1].args.p_patch,{audio_muted:true});
+  },true,{otherPreferences:{audio_voice:'f',audio_muted:true}});
+
+  for(const failure of ['write','cleanup'])await scenario('R3 failed archive '+failure+' retains the original and remains recoverable after stale reply','preferences-audio',async page=>{
+    await preferencesReady(page);await r3ObserveSave(page);
+    await page.evaluate(name=>window.__kgF1.fault(name,'hold'),preferencePatchRpc);
+    await audioVoice(page).click();
+    await page.waitForFunction(name=>window.__kgF1.snapshot().preferenceRequests.some(request=>request.name===name),preferencePatchRpc);
+    const [original]=await pendingPreferences(page);assert.ok(original);
+    await r3ReturnToOwner(page);
+    await page.evaluate(failure=>{
+      const method=failure==='write'?'setItem':'removeItem',original=Storage.prototype[method];
+      const prefix=failure==='write'?window.KGPreferenceSave.archivePrefix:window.KGPreferenceSave.storagePrefix;
+      window.__r3RestoreArchive=()=>{Storage.prototype[method]=original;};
+      Storage.prototype[method]=function(key,...args){
+        if(String(key).startsWith(prefix))throw Error('Synthetic archive '+failure+' failure');
+        return original.call(this,key,...args);
+      };
+    },failure);
+    await r3ArchiveButton(page).click();
+    await preferenceRegion(page).getByText('Synthetic archive '+failure+' failure',{exact:true}).waitFor();
+    await page.evaluate(()=>window.__r3RestoreArchive());
+    assert.deepEqual(await pendingPreferences(page),[original]);
+    const archive=await r3ArchiveRecords(page);
+    assert.equal(archive.length,failure==='cleanup'?1:0);
+    await r3Release(page,original.eventId);
+    assert.deepEqual(await pendingPreferences(page),[original]);
+    await r3Retry(page).waitFor();
+    assert.equal(await audioVoice(page).isDisabled(),true);
+    assert.equal(preferenceCalls(await snapshot(page),preferencePatchRpc).length,1);
+    if(failure==='cleanup'){
+      await r3Retry(page).click();
+      await preferenceRegion(page).getByText(/Finish archiving the original change/).first().waitFor();
+      assert.equal(preferenceCalls(await snapshot(page),preferencePatchRpc).length,1,'An incomplete archive cannot be replayed');
+    }
+    await r3ArchiveButton(page).click();
+    await preferenceRegion(page).getByText('Outdated preference change archived. You can now make a new change.',{exact:true}).waitFor();
+    assert.equal(await r3Retry(page).count(),0);assert.deepEqual(await pendingPreferences(page),[]);
+    const complete=await r3ArchiveRecords(page);
+    assert.equal(complete.length,1);assert.deepEqual(complete[0].event,original);
+    if(failure==='cleanup')assert.deepEqual(complete,archive);
+    assert.equal(await audioVoice(page).isDisabled(),false);
+  },true,{otherPreferences:{audio_voice:'f',audio_muted:true}});
+
+  await scenario('R3 another storage view archives an in-flight event without ghost recovery or stale state adoption','preferences-audio',async page=>{
+    await preferencesReady(page);await r3ObserveSave(page);
+    await page.evaluate(name=>window.__kgF1.fault(name,'hold'),preferencePatchRpc);
+    await audioVoice(page).click();
+    await page.waitForFunction(name=>window.__kgF1.snapshot().preferenceRequests.some(request=>request.name===name),preferencePatchRpc);
+    const [event]=await pendingPreferences(page);
+    await page.evaluate(event=>{
+      const independent=window.KGPreferenceSave.createStore(),db=window.__kgF1.snapshot();
+      const row=db.tables.kg_chart_user_prefs.find(row=>row.user_id===event.ownerId);
+      independent.archive(event,{owner_id:event.ownerId,permission_revision:event.revision,version:db.preferenceVersions[event.ownerId],
+        audio_voice:row.audio_voice,audio_muted:row.audio_muted,typing_best:row.typing_best});
+      window.dispatchEvent(new StorageEvent('storage',{key:window.KGPreferenceSave.archivePrefix+event.ownerId+':'+event.eventId}));
+    },event);
+    await r3Retry(page).waitFor({state:'detached'});
+    await r3Release(page,event.eventId);
+    assert.deepEqual(await pendingPreferences(page),[]);
+    assert.equal(await r3Retry(page).count(),0);
+    assert.equal(await preferenceRegion(page).getByText('Preference change confirmed.',{exact:true}).count(),0);
+    assert.equal(preferenceCalls(await snapshot(page),preferencePatchRpc).length,1);
+    await preferenceRegion(page).getByRole('button',{name:'Refresh preferences',exact:true}).click();
+    await preferencesReady(page,'m',false);
+    assert.equal(await audioVoice(page).isDisabled(),false);
+  },true);
+
   for(const kind of ['newer-slower','older-higher','older-lower-noop']){
     const at=kind==='newer-slower'?'2026-01-01T10:00:00.000Z':new Date(Date.now()+120000).toISOString();
     const before={cpm:kind==='older-higher'?1:9000,last:kind==='older-higher'?1:700,at};
