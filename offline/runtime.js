@@ -52,7 +52,7 @@
   let deviceOfflineEvidence=null,deviceEvidenceWasOffline=false,deviceCheckMessage='';
   let accountEpoch=0;
   // SDK event arrival and durable account writes have independent lifetimes.
-  let authGeneration=0, sdkOwner, observedSession=false, startupEnrollment=null;
+  let authGeneration=0, sdkOwner, observedSession=false, observedEvent=false, startupEnrollment=null;
   let authWrites=Promise.resolve(), enrollmentTx=null;
   // U3D1: OFF by default. Restricted offline packs are NOT authorized
   // until U3D2/U3D3, even when a valid online grant exists.
@@ -1683,6 +1683,7 @@
     if(isEvent || sdkOwner!==id)invalidateAuth();
     sdkOwner=id;
     observedSession=true;
+    if(isEvent)observedEvent=true;
     const previous=enrollment||startupEnrollment;
     if(previous && previous.id!==id)
       lockAccount().catch(error=>{syncError='Account lock could not be saved: '+humanError(error);notify();});
@@ -1712,7 +1713,7 @@
         if(key==='signOut') return async (...args)=>{
           const expected=sdkOwner===undefined?(enrollment||startupEnrollment)?.id||null:sdkOwner;
           invalidateAuth();
-          observedSession=true; // A late initial event cannot resurrect the old account.
+          observedSession=true;observedEvent=true; // A late initial event cannot resurrect the old account.
           const generation=authGeneration;
           await lockAccount();
           if(generation!==authGeneration)return {error:obsoleteAuth()};
@@ -1727,11 +1728,12 @@
         };
         if(key==='onAuthStateChange') return callback => {
           let subscribed=true;
-          observedSession=false;
+          observedSession=false;observedEvent=false;
           const result=client.auth.onAuthStateChange((event,session)=>{
             if(!subscribed)return;
             // An initial-session callback is only an initial observation.
-            if(event==='INITIAL_SESSION' && observedSession)return;
+            if(event==='INITIAL_SESSION' && (observedEvent ||
+               (observedSession && (session?.user?.id||null)!==sdkOwner)))return;
             // Only a genuinely disconnected, previously enrolled learner may
             // ignore the SDK's missing-session notifications.
             if(!session?.user?.id && mayRestoreOffline())return;

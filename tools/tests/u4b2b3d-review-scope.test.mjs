@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {assertF1ReviewScope,assertAudioPreferenceReviewScope,assertR1ReviewScope,assertR2ReviewScope} from '../check-f1-review-scope.mjs';
+import {assertF1ReviewScope,assertAudioPreferenceReviewScope,assertR1ReviewScope,assertR2ReviewScope,assertR1ARuntimeReviewScope} from '../check-f1-review-scope.mjs';
 
 const source = readFileSync(new URL('../../index.html', import.meta.url), 'utf8');
 const audioSource = readFileSync(new URL('../../js/kg-audio.js', import.meta.url), 'utf8');
@@ -310,5 +310,17 @@ test('R2 scope admits only shared rating and flag modal lifecycle changes', () =
   ]){
     assert.notEqual(edited,changed);
     assert.throws(()=>assertR2ReviewScope(source,edited));
+  }
+});
+
+test('R1A runtime scope admits reviewed authentication changes but rejects unrelated changes',()=>{
+  const runtime=readFileSync(new URL('../../offline/runtime.js',import.meta.url),'utf8');
+  const edited=runtime.replace('  function wrapClient(client) {','  function wrapClient(client) { /* reviewed R1A */');
+  assert.notEqual(edited,runtime);
+  assert.doesNotThrow(()=>assertR1ARuntimeReviewScope(runtime,edited));
+  for(const marker of ["const U3D1_OFFLINE_ACCESS_ENABLED = false;","  async function exportRecovery() {","  async function doSync() {","  async function readMedia(url) {","  const currentEnrollment = () =>","  async function downloadPack(","  function tellWorker() {"]){
+    const changed=runtime.replace(marker,marker+' /* out of scope */');
+    assert.notEqual(changed,runtime);
+    assert.throws(()=>assertR1ARuntimeReviewScope(runtime,changed));
   }
 });
