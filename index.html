@@ -1022,17 +1022,21 @@
     const kgStudyPolicyKey = policy => JSON.stringify([policy?.state, policy?.revision,
       [...(policy?.languages || [])].sort(), [...(policy?.topics || [])].sort(),
       [...(policy?.features || [])].sort()]);
-    function useStudyActivity(ready, access, policy, identity, retained) {
+    // R4B: group names alone cannot prove that a refreshed topic mapping is equivalent.
+    const kgStudySentenceKey = scope => JSON.stringify([scope?.state, scope?.serverEnforced,
+      Object.entries(scope?.groupTopics || {}).sort(([a], [b]) => a.localeCompare(b))]);
+    function useStudyActivity(ready, access, policy, identity, retained, sentenceScope = null) {
       const { user, authGeneration, isCurrentAuth } = useAuth();
       const live = React.useRef(null);
       const clock = React.useRef({ active: false, identity: null, ticket: {}, pausedAt: Date.now(), offset: 0 });
-      live.current = { ready, access, policy, identity, owner: user?.id, authGeneration, isCurrentAuth };
+      live.current = { ready, access, policy, identity, sentenceScope, owner: user?.id, authGeneration, isCurrentAuth };
       const controls = useMemo(() => {
         const read = () => {
           const value = live.current, state = clock.current, now = Date.now();
           const active = !!value.ready && value.isCurrentAuth(value.owner, value.authGeneration)
-            && value.access.isCurrent(value.policy);
-          const key = JSON.stringify([value.owner, value.authGeneration, value.access.epoch(), value.identity]);
+            && value.access.isCurrent(value.policy) && (!value.sentenceScope || value.sentenceScope.isCurrent());
+          const key = JSON.stringify([value.owner, value.authGeneration, value.access.epoch(), value.identity,
+            value.sentenceScope?.epoch()]);
           if (state.active !== active || state.identity !== key) {
             state.ticket = {};
             if (active && state.pausedAt !== null) { state.offset += now - state.pausedAt; state.pausedAt = null; }
@@ -1049,9 +1053,9 @@
       }, []);
       const paused = !controls.current();
       React.useLayoutEffect(() => {
-        if (!paused || !retained) return;
-        window.KGAudio.stop();
-        const release = kgModalLayers.hold();
+        if (!retained || !paused && !sentenceScope) return;
+        if (paused) window.KGAudio.stop();
+        const release = paused ? kgModalLayers.hold() : () => {};
         const block = event => {
           if (!controls.current()) { event.preventDefault(); event.stopImmediatePropagation(); }
         };
@@ -1059,7 +1063,7 @@
         const events = ['keydown', 'keyup', 'beforeinput', 'input', 'compositionstart', 'compositionend', 'click'];
         events.forEach(name => window.addEventListener(name, block, true));
         return () => { events.forEach(name => window.removeEventListener(name, block, true)); release(); };
-      }, [paused, retained, controls]);
+      }, [paused, retained, controls, !!sentenceScope]);
       return { ...controls, paused,
         current: ticket => live.current.identity === identity && controls.current(ticket) };
     }
@@ -1140,30 +1144,53 @@
     // must be mapped to a verified learning topic at the database layer.
     // No mapping is cached or inferred from the group's display name.
     function useSentenceTopicAccess(user, languageCode, policy) {
+      const { authGeneration, isCurrentAuth } = useAuth();
       const [result, setResult] = useState({
-        owner: null, key: null, snapshot: null,
+        owner: null, generation: null, key: null, snapshot: null,
       });
+      const liveGroups = React.useRef(null), groupEpoch = React.useRef(0);
       const scopeKey = user?.id && languageCode && policy?.state === 'restricted'
-        ? user.id + '|' + languageCode + '|' + policy.revision : null;
+        ? JSON.stringify([user.id, authGeneration, languageCode, kgStudyPolicyKey(policy)]) : null;
+      const epoch = () => groupEpoch.current;
+      const isCurrent = () => isCurrentAuth(user?.id, authGeneration) &&
+        (!U3C1_SCOPED_UI_ENABLED || policy?.state === 'legacy' ||
+          !!scopeKey && result.owner === user?.id && result.generation === authGeneration &&
+          result.key === scopeKey && result.snapshot?.state === 'restricted' &&
+          liveGroups.current?.snapshot === result.snapshot);
       useEffect(() => {
         if (!U3C1_SCOPED_UI_ENABLED || !scopeKey) return;
         let cancelled = false;
         let request = 0;
+        const current = attempt => !cancelled && attempt === request && isCurrentAuth(user.id, authGeneration);
+        const matches = async attempt => {
+          if (!current(attempt)) return false;
+          const session = await supabase.auth.getSession();
+          return current(attempt) && !session?.error && session?.data?.session?.user?.id === user.id;
+        };
         const reload = async () => {
           const attempt = ++request;
-          setResult({ owner: user.id, key: scopeKey, snapshot: null });
+          if (!current(attempt)) return;
+          // Invalidate synchronously: a fast refresh must also fence old callbacks.
+          ++groupEpoch.current;
+          liveGroups.current = null;
+          setResult({ owner: user.id, generation: authGeneration, key: scopeKey, snapshot: null });
           try {
+            if (!await matches(attempt)) throw Error('Signed-in account changed.');
+            if (!current(attempt)) return;
             const { data, error } = await supabase.rpc(
               'kg_chart_u3c2_my_sentence_groups', { p_language: languageCode });
-            if (cancelled || attempt !== request) return;
+            if (!current(attempt)) return;
+            if (!await matches(attempt)) throw Error('Signed-in account changed.');
             const snapshot = error
               ? { state: 'blocked', groups: [], reason: 'rpc_unavailable' }
               : window.KGSentenceAccess.parseGroupSnapshot(
                 data, policy, languageCode);
-            setResult({ owner: user.id, key: scopeKey, snapshot });
+            if (!current(attempt)) return;
+            liveGroups.current = { snapshot };
+            setResult({ owner: user.id, generation: authGeneration, key: scopeKey, snapshot });
           } catch (_) {
-            if (!cancelled && attempt === request) setResult({
-              owner: user.id, key: scopeKey,
+            if (current(attempt)) setResult({
+              owner: user.id, generation: authGeneration, key: scopeKey,
               snapshot: { state: 'blocked', groups: [], reason: 'rpc_unavailable' },
             });
           }
@@ -1174,16 +1201,17 @@
         return () => {
           cancelled=true;
           request++;
+          liveGroups.current = null;
           window.removeEventListener('focus',reload);
           window.removeEventListener('online',reload);
         };
-      }, [scopeKey]);
+      }, [scopeKey, authGeneration, isCurrentAuth]);
       if (!U3C1_SCOPED_UI_ENABLED || policy?.state === 'legacy')
-        return { state: 'legacy', groups: null, serverEnforced: false };
+        return { state: 'legacy', groups: null, serverEnforced: false, isCurrent, epoch };
       if (!scopeKey || result.key !== scopeKey || result.owner !== user?.id
-        || !result.snapshot)
-        return { state: 'blocked', groups: [], reason: 'loading' };
-      return result.snapshot;
+        || result.generation !== authGeneration || !isCurrentAuth(user?.id, authGeneration) || !result.snapshot)
+        return { state: 'blocked', groups: [], reason: 'loading', isCurrent, epoch };
+      return { ...result.snapshot, isCurrent, epoch };
     }
 
     function LearnerAccessUnavailable({ title, description }) {
@@ -5293,6 +5321,8 @@
     }
 
     function SentenceQuizView({ languageCode, user, meaningName, modeToggle, sentenceAccess, onSessionSaved }) {
+      const study = useContext(KGStudyActivityContext);
+      const canStudy = ticket => !study || study.current(ticket);
       const [flagSentence, setFlagSentence] = useState(null);
       const fontClass = LANGUAGE_FONTS[languageCode] || 'font-body';
       useAudioState();
@@ -5361,7 +5391,7 @@
       useEffect(() => () => { const p = pendingRef.current; if (p) p.persistSession(); window.KGAudio.stop(); }, []);
 
       const startQuiz = () => {
-        if (sentenceTooLarge) return;
+        if (!canStudy() || sentenceTooLarge) return;
         saving.begin({ topic_id: null, quiz_type: sType });
         const picked = shuffleArr(filtered).slice(0, n);
         const frozen = picked.map(s => {
@@ -5397,6 +5427,7 @@
 
       const item = items[idx];
       const record = (isCorrect, selectedId, answerText) => {
+        if (!canStudy()) return;
         const answer = saving.record({
           vocabulary_id: null,
           sentence_id: item.s.id,
@@ -5410,18 +5441,18 @@
       };
 
       const pick = (opt) => {
-        if (showResult || !item) return;
+        if (!canStudy() || showResult || !item) return;
         setSelected(opt);
         setShowResult(true);
         window.KGAudio.autoPlay(item.s.native_text, languageCode, undefined, sentenceAudioResource(item.s, languageCode));
         record(opt.id === item.s.id, opt.id, sType === 'sentence_to_meaning' ? opt.display_text : opt.native_text);
       };
 
-      const placeTile = (id) => { if (!showResult) setPlaced(p => (p.includes(id) ? p : [...p, id])); };
-      const removeTile = (id) => { if (!showResult) setPlaced(p => p.filter(x => x !== id)); };
+      const placeTile = (id) => { if (canStudy() && !showResult) setPlaced(p => (p.includes(id) ? p : [...p, id])); };
+      const removeTile = (id) => { if (canStudy() && !showResult) setPlaced(p => p.filter(x => x !== id)); };
       const placedText = () => placed.map(id => item.tiles.find(t => t.id === id).text);
       const checkBuild = () => {
-        if (showResult || !item || placed.length !== item.tiles.length) return;
+        if (!canStudy() || showResult || !item || placed.length !== item.tiles.length) return;
         const built = placedText();
         const ok = built.length === item.pieces.length && built.every((t, i) => t === item.pieces[i]);
         setShowResult(true);
@@ -5429,7 +5460,7 @@
         record(ok, ok ? item.s.id : null, joinSentence(built, languageCode));
       };
       const giveUp = () => {
-        if (showResult || !item) return;
+        if (!canStudy() || showResult || !item) return;
         setGaveUp(true);
         setShowResult(true);
         window.KGAudio.autoPlay(item.s.native_text, languageCode, undefined, sentenceAudioResource(item.s, languageCode));
@@ -5437,11 +5468,13 @@
       };
 
       const next = () => {
+        if (!canStudy()) return;
         window.KGAudio.stop();
         if (idx + 1 >= items.length) { setCompleted(true); return; }
         setIdx(i => i + 1); setSelected(null); setShowResult(false); setPlaced([]); setGaveUp(false);
       };
       const leave = () => {
+        if (!canStudy()) return;
         window.KGAudio.stop();
         if (!completed && answers.length) persistSession(score, answers, sType);
         setStarted(false);
@@ -5451,7 +5484,7 @@
       useEffect(() => {
         if (!started || completed || !item) return;
         const onKey = (e) => {
-          if (['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName) || kgModalOpen()) return;
+          if (!canStudy() || ['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName) || kgModalOpen()) return;
           if (e.key === 'Enter' || (e.key === ' ' && showResult)) {
             e.preventDefault();
             if (showResult) next(); else if (isBuild) checkBuild();
@@ -5842,31 +5875,77 @@
     }
 
     // 🎙️ button + recording + checking + card. Hidden when signed out or the browser can't record.
-    function PronounceCheck({ text, lang, fontClass, vocabularyId, sentenceId, source = 'word', voice, resource, label = '🎙️ Say it', compact = false, onResult }) {
+    function PronounceCheck({ text, lang, fontClass, vocabularyId, sentenceId, source = 'word', voice, resource, label = '🎙️ Say it', compact = false, onResult, activity = null }) {
       const { user } = useAuth();
-      const [state, setState] = useState('idle'); // idle | recording | checking | result | error
+      const [state, setState] = useState('idle'); // idle | recording | checking | result | error | retained
       const [result, setResult] = useState(null);
       const [message, setMessage] = useState('');
       const [secs, setSecs] = useState(0);
       const recRef = React.useRef(null);
       const timers = React.useRef([]);
       const alive = React.useRef(true);
+      const work = React.useRef(null), live = React.useRef(null);
+      live.current = { activity, key: JSON.stringify([user?.id, text, lang, vocabularyId, sentenceId, source]) };
+      const owns = attempt => alive.current && !!attempt && work.current === attempt && attempt.key === live.current.key;
+      const current = attempt => alive.current && (live.current.activity
+        ? live.current.activity.current(attempt?.ticket) && (!attempt || owns(attempt)) : !attempt?.guarded);
       const [noticeSeen, setNoticeSeen] = useState(() => { try { return localStorage.getItem(PRON_NOTICE_KEY) === '1'; } catch (e) { return true; } });
       const clearTimers = () => { timers.current.forEach(t => clearInterval(t)); timers.current = []; };
-      useEffect(() => () => { alive.current = false; clearTimers(); const r = recRef.current; if (r && r.state === 'recording') { r.onstop = null; r.stop(); r.stream?.getTracks().forEach(t => t.stop()); } }, []);
+      const hold = attempt => {
+        if (!attempt?.guarded || !owns(attempt) || attempt.settled) return;
+        if (!attempt.interrupted) {
+          attempt.interrupted = true;
+          clearTimers();
+          if (attempt.rec && attempt.rec.state !== 'inactive') attempt.rec.stop();
+          attempt.stream?.getTracks().forEach(t => t.stop());
+        }
+        // Final recorder bytes are local recovery, never permission to assess.
+        if (attempt.blob && !attempt.retained) {
+          attempt.retained = true;
+          setMessage(attempt.submitted ? 'The earlier check was already sent. Its result will not be applied after the access refresh.' : '');
+          setState('retained');
+        }
+      };
+      useEffect(() => () => {
+        alive.current = false; clearTimers();
+        const r = recRef.current;
+        if (live.current.activity || work.current?.guarded) {
+          work.current = null;
+          if (r) { r.onstop = null; if (r.state !== 'inactive') r.stop(); r.stream?.getTracks().forEach(t => t.stop()); }
+        } else if (r && r.state === 'recording') { r.onstop = null; r.stop(); r.stream?.getTracks().forEach(t => t.stop()); }
+      }, []);
+      React.useLayoutEffect(() => {
+        if (!activity && !work.current?.guarded) return;
+        const attempt = work.current;
+        if (attempt && attempt.key !== live.current.key) {
+          work.current = null; clearTimers();
+          if (attempt.rec) { attempt.rec.onstop = null; if (attempt.rec.state !== 'inactive') attempt.rec.stop(); }
+          attempt.stream?.getTracks().forEach(t => t.stop());
+          setState('idle'); setResult(null); setMessage('');
+        } else if (attempt && !current(attempt)) hold(attempt);
+      });
       // A new word / line starts fresh
       useEffect(() => { setState('idle'); setResult(null); setMessage(''); }, [text]);
       if (!user || !text || !pronCanRecord()) return null;
 
-      const finish = async (blob) => {
+      const finish = async (blob, attempt) => {
         if (!alive.current) return;
+        if (activity) {
+          if (!owns(attempt)) return;
+          attempt.blob = blob;
+          if (attempt.interrupted || !current(attempt)) { hold(attempt); return; }
+        }
         setState('checking');
         try {
           const wav = await recordingToWav16k(blob);
+          if (activity && !current(attempt)) { hold(attempt); return; }
           if (wav.seconds < 0.5) throw Object.assign(new Error('short'), { msg: 'That was too short. Hold the button a little longer.' });
           if (wav.peak < 0.02) throw Object.assign(new Error('quiet'), { msg: "Didn't hear anything. Check the microphone and try again." });
+          if (activity) attempt.submitted = true;
           const r = await checkPronunciation({ text, lang, wavB64: wav.b64, vocabularyId, sentenceId, source });
           if (!alive.current) return;
+          if (activity && !current(attempt)) { hold(attempt); return; }
+          if (activity) attempt.settled = true;
           if (r.ok) {
             setResult(r); setState('result');
             if (r.saved !== false) window.dispatchEvent(new CustomEvent(PRON_EVENT, { detail: {
@@ -5878,37 +5957,73 @@
           } else { setMessage(r.message || 'Something went wrong. Try again.'); setState('error'); }
         } catch (e) {
           if (!alive.current) return;
+          if (activity && !current(attempt)) { hold(attempt); return; }
+          if (activity) attempt.settled = true;
           setMessage(e.msg || "Couldn't read the recording. Try again."); setState('error');
         }
       };
       const start = async () => {
+        if (activity && !current()) return;
+        const attempt = { guarded: !!activity, key: live.current.key, ticket: live.current.activity?.capture() };
+        work.current = attempt;
         window.KGAudio.stop();
         setMessage(''); setResult(null);
         let stream;
         try { stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } }); }
-        catch (e) { setMessage('Microphone not allowed. Allow it in the browser settings to check your pronunciation.'); setState('error'); return; }
-        if (!alive.current) { stream.getTracks().forEach(t => t.stop()); return; }
+        catch (e) {
+          if (activity && !current(attempt)) return;
+          if (activity) attempt.settled = true;
+          setMessage('Microphone not allowed. Allow it in the browser settings to check your pronunciation.'); setState('error'); return;
+        }
+        if (!alive.current || activity && !current(attempt)) { stream.getTracks().forEach(t => t.stop()); return; }
         const rec = new MediaRecorder(stream), chunks = [];
         rec.stream = stream;
+        attempt.rec = rec; attempt.stream = stream;
         rec.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
-        rec.onstop = () => { clearTimers(); stream.getTracks().forEach(t => t.stop()); finish(new Blob(chunks, { type: rec.mimeType || 'audio/webm' })); };
+        rec.onstop = () => {
+          if (activity && !owns(attempt)) { stream.getTracks().forEach(t => t.stop()); return; }
+          clearTimers(); stream.getTracks().forEach(t => t.stop());
+          finish(new Blob(chunks, { type: rec.mimeType || 'audio/webm' }), attempt);
+        };
         recRef.current = rec;
         rec.start();
         setSecs(0); setState('recording');
         const t0 = Date.now();
         timers.current.push(setInterval(() => {
+          if (activity && !current(attempt)) { hold(attempt); return; }
           const s = (Date.now() - t0) / 1000;
           setSecs(Math.floor(s));
           if (s >= PRON_MAX_SECONDS && rec.state === 'recording') rec.stop();
         }, 250));
       };
-      const stop = () => { const r = recRef.current; if (r && r.state === 'recording') r.stop(); };
-      const again = () => { setState('idle'); setResult(null); setMessage(''); };
+      const stop = () => {
+        if (activity && !current(work.current)) { hold(work.current); return; }
+        const r = recRef.current; if (r && r.state === 'recording') r.stop();
+      };
+      const again = () => {
+        if (activity && !current()) return;
+        if (activity) work.current = null;
+        setState('idle'); setResult(null); setMessage('');
+      };
+      const checkRetained = () => {
+        const saved = work.current;
+        if (!activity || !current() || !owns(saved) || !saved.blob || saved.submitted) return;
+        const attempt = { guarded: true, key: saved.key, ticket: live.current.activity.capture(), blob: saved.blob };
+        work.current = attempt;
+        setMessage('');
+        finish(attempt.blob, attempt);
+      };
 
       const btn = compact ? 'h-11 px-4 text-base' : 'w-full py-3';
       return (
-        <div className={compact ? (state === 'result' || state === 'error' ? 'basis-full' : '') : 'w-full'}>
-          {state === 'recording' ? (
+        <div className={compact ? (state === 'result' || state === 'error' || state === 'retained' ? 'basis-full' : '') : 'w-full'}>
+          {state === 'retained' ? (
+            <>
+              {work.current?.blob && !work.current.submitted && <button onClick={checkRetained} className={`${btn} rounded-full font-bold border-2 border-jade-600 text-jade-700 bg-white hover:bg-jade-50`}>Check recording</button>}
+              <button onClick={start} className={`${btn} rounded-full font-bold border-2 border-gray-200 text-gray-700 bg-white hover:bg-gray-50`}>Record again</button>
+              <p role="status" className="text-sm text-gray-600 mt-2">Your recording is kept on this page.{message ? ' ' + message : ''}</p>
+            </>
+          ) : state === 'recording' ? (
             <button onClick={stop} className={`${btn} rounded-full font-bold bg-red-500 text-white hover:bg-red-600 inline-flex items-center justify-center gap-2`}>
               <span className="w-2.5 h-2.5 rounded-full bg-white animate-pulse" /> Stop · {secs}s
             </button>
@@ -6052,34 +6167,66 @@
     }
 
     // Record yourself and play it back next to the real clip. Hidden where the browser can't record.
-    function VoiceRecorder() {
+    function VoiceRecorder({ activity = null }) {
       const [state, setState] = useState('idle'); // idle | recording | done | denied
       const [url, setUrl] = useState(null);
       const recRef = React.useRef(null);
       const audioRef = React.useRef(null);
-      useEffect(() => () => { if (recRef.current?.state === 'recording') recRef.current.stop(); }, []);
+      const alive = React.useRef(true), work = React.useRef(null), live = React.useRef(activity), playback = React.useRef(null);
+      live.current = activity;
+      const current = attempt => alive.current && (live.current
+        ? live.current.current(attempt?.ticket) && (!attempt || work.current === attempt) : !attempt?.guarded);
+      useEffect(() => () => {
+        if (!live.current && !work.current?.guarded && !playback.current) { if (recRef.current?.state === 'recording') recRef.current.stop(); return; }
+        alive.current = false;
+        const attempt = work.current; work.current = null;
+        if (attempt?.rec) { attempt.rec.onstop = null; if (attempt.rec.state !== 'inactive') attempt.rec.stop(); }
+        attempt?.stream?.getTracks().forEach(t => t.stop());
+        audioRef.current?.pause();
+      }, []);
       useEffect(() => () => { if (url) URL.revokeObjectURL(url); }, [url]);
+      React.useLayoutEffect(() => {
+        if (!activity && !work.current?.guarded && !playback.current) return;
+        if (!current() || playback.current && (!activity || !activity.current(playback.current))) {
+          audioRef.current?.pause(); playback.current = null;
+        }
+        const attempt = work.current;
+        if (attempt?.recording && !current(attempt)) {
+          attempt.recording = false;
+          if (attempt.rec.state !== 'inactive') attempt.rec.stop();
+          attempt.stream.getTracks().forEach(t => t.stop());
+        }
+      });
       if (!(window.MediaRecorder && navigator.mediaDevices?.getUserMedia)) return null;
 
       const start = async () => {
+        if (activity && !current()) return;
+        const attempt = { guarded: !!activity, ticket: live.current?.capture() };
+        work.current = attempt;
         window.KGAudio.stop();
         try {
           const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+          if (activity && !current(attempt)) { stream.getTracks().forEach(t => t.stop()); return; }
           const rec = new MediaRecorder(stream);
+          attempt.stream = stream; attempt.rec = rec;
           const chunks = [];
           rec.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
           rec.onstop = () => {
             stream.getTracks().forEach(t => t.stop());
+            if (activity && (!alive.current || work.current !== attempt)) return;
+            attempt.recording = false;
             setUrl(URL.createObjectURL(new Blob(chunks, { type: rec.mimeType || 'audio/webm' })));
             setState('done');
           };
           recRef.current = rec;
-          rec.start();
+          rec.start(); attempt.recording = true;
           setState('recording');
-        } catch (e) { setState('denied'); }
+        } catch (e) { if (!activity || current(attempt)) setState('denied'); }
       };
-      const stop = () => { if (recRef.current?.state === 'recording') recRef.current.stop(); };
+      const stop = () => { if (activity && !current()) return; if (recRef.current?.state === 'recording') recRef.current.stop(); };
       const playMine = () => {
+        if (activity && !current()) return;
+        playback.current = live.current?.capture() || null;
         window.KGAudio.stop();
         if (audioRef.current) { audioRef.current.currentTime = 0; audioRef.current.play().catch(() => {}); }
       };
@@ -6101,6 +6248,11 @@
     }
 
     function SpeakView({ languageCode, user, meaningName, modeToggle, sentenceAccess }) {
+      const study = useContext(KGStudyActivityContext);
+      const canStudy = ticket => !study || study.current(ticket);
+      const studyNow = () => study ? study.now() : Date.now();
+      const studyPaused = !!study?.paused;
+      const activityTicket = study?.capture();
       const fontClass = LANGUAGE_FONTS[languageCode] || 'font-body';
       const audioVersion = useAudioState();
       const priv = React.useContext(PrivateLessonsContext);
@@ -6125,6 +6277,7 @@
       const startedAt = React.useRef(0);
       const timerRef = React.useRef(null);
       const playStarted = React.useRef(false);
+      const listenWait = React.useRef(null);
 
       useEffect(() => {
         let cancelled = false;
@@ -6156,37 +6309,60 @@
       const current = groups.find(g => g.name === group) || groups[0] || null;
       const lines = current ? current.lines : [];
       const chooseGroup = (name) => {
+        if (!canStudy()) return;
         setGroup(name);
         saveToStorage(SPEAK_KEY, { ...loadFromStorage(SPEAK_KEY, {}), [languageCode]: name });
       };
 
       // ---------- step 1: play every line, one after another ----------
-      const playNextIn = (ms) => {
+      const playNextIn = (ms, due = studyNow() + ms) => {
+        if (!canStudy()) return;
+        const ticket = study?.capture();
         clearTimeout(timerRef.current);
-        timerRef.current = setTimeout(() => setPlaying(p => (p >= 0 ? p + 1 : p)), ms);
+        listenWait.current = { line: playing, due };
+        timerRef.current = setTimeout(() => {
+          if (!canStudy(ticket)) return;
+          listenWait.current = null;
+          setPlaying(p => (p === playing && p >= 0 ? p + 1 : p));
+        }, ms);
       };
-      const stopAll = () => { clearTimeout(timerRef.current); playStarted.current = false; setPlaying(-1); window.KGAudio.stop(); };
+      const stopAll = () => {
+        if (!canStudy()) return;
+        clearTimeout(timerRef.current); listenWait.current = null;
+        playStarted.current = false; setPlaying(-1); window.KGAudio.stop();
+      };
+      React.useLayoutEffect(() => {
+        if (!studyPaused) return;
+        clearTimeout(timerRef.current);
+        playStarted.current = false;
+      }, [studyPaused]);
       useEffect(() => {
-        if (step !== 'listen' || playing < 0) return;
+        if (!canStudy() || step !== 'listen' || playing < 0) return;
         const line = lines[playing];
         if (!line) { setPlaying(-1); return; }
         playStarted.current = false;
+        const wait = listenWait.current;
+        if (wait?.line === playing) {
+          playNextIn(Math.max(0, wait.due - studyNow()), wait.due);
+          return () => clearTimeout(timerRef.current);
+        }
         // No clip yet: pause about as long as the line takes to say, so the highlight still moves on
         if (!window.KGAudio.play(line.native_text, languageCode, { silent: true, voice: speakerVoice(line), resource: sentenceAudioResource(line, languageCode) })) playNextIn(800 + 90 * line.native_text.length);
-      }, [step, playing]);
+        return () => clearTimeout(timerRef.current);
+      }, [step, playing, studyPaused, activityTicket]);
       useEffect(() => {
-        if (step !== 'listen' || playing < 0 || !lines[playing]) return;
+        if (!canStudy() || step !== 'listen' || playing < 0 || !lines[playing]) return;
         if (window.KGAudio.stateOf(lines[playing].native_text, languageCode, false, sentenceAudioResource(lines[playing], languageCode))) { playStarted.current = true; return; }
         if (playStarted.current) { playStarted.current = false; playNextIn(500); }
       }, [audioVersion]);
 
       const startStep = (id) => {
-        if (id !== 'listen' && saving.restricted && lines.length > window.KGQuizSave.atomicLimit) return;
+        if (!canStudy() || id !== 'listen' && saving.restricted && lines.length > window.KGQuizSave.atomicLimit) return;
         stopAll();
         setResult(null);
         savedStep.current = null;
         setStep(id);
-        startedAt.current = Date.now();
+        startedAt.current = studyNow();
         recordedLines.current = new Set();
         if (SPEAK_SESSION_TYPES[id]) saving.begin({ topic_id: null, quiz_type: SPEAK_SESSION_TYPES[id], time_spent_seconds: 0 });
         if (id === 'listen' && !window.KGAudio.prefs.muted) setPlaying(0);
@@ -6194,15 +6370,15 @@
         if (id === 'whole') { setPeeked(new Set()); setShowAll(false); }
       };
 
-      const seconds = () => Math.max(0, Math.round((Date.now() - startedAt.current) / 1000));
+      const seconds = () => Math.max(0, Math.round((studyNow() - startedAt.current) / 1000));
       const recordLine = (line, ok) => {
-        if (recordedLines.current.has(line.id)) return;
+        if (!canStudy() || recordedLines.current.has(line.id)) return;
         saving.record({ vocabulary_id: null, sentence_id: line.id, selected_vocabulary_id: null,
           is_correct: ok, answered_at: new Date().toISOString() }, seconds());
         recordedLines.current.add(line.id);
       };
       const finish = (id, rows) => {
-        if (savedStep.current === id) return;
+        if (!canStudy() || savedStep.current === id) return;
         savedStep.current = id;
         const total = rows.length, correct = rows.filter(r => r.ok).length;
         // Line practice already checkpointed each first judgment; whole
@@ -6214,9 +6390,12 @@
 
       // ---------- step 2: judge each line; a miss comes back at the end ----------
       const lineIdx = queue[0];
-      const reveal = () => { setRevealed(true); window.KGAudio.autoPlay(lines[lineIdx].native_text, languageCode, speakerVoice(lines[lineIdx]), sentenceAudioResource(lines[lineIdx], languageCode)); };
+      const reveal = () => {
+        if (!canStudy()) return;
+        setRevealed(true); window.KGAudio.autoPlay(lines[lineIdx].native_text, languageCode, speakerVoice(lines[lineIdx]), sentenceAudioResource(lines[lineIdx], languageCode));
+      };
       const judge = (ok) => {
-        if (savedStep.current === 'lines' || lineIdx == null || !lines[lineIdx]) return;
+        if (!canStudy() || savedStep.current === 'lines' || lineIdx == null || !lines[lineIdx]) return;
         const ft = lineIdx in firstTry ? firstTry : { ...firstTry, [lineIdx]: ok };
         if (!(lineIdx in firstTry)) recordLine(lines[lineIdx], ok);
         const next = ok ? queue.slice(1) : [...queue.slice(1), lineIdx];
@@ -6230,7 +6409,10 @@
       };
 
       // ---------- step 3 ----------
-      const peek = (i) => { setPeeked(p => new Set([...p, i])); window.KGAudio.autoPlay(lines[i].native_text, languageCode, speakerVoice(lines[i]), sentenceAudioResource(lines[i], languageCode)); };
+      const peek = (i) => {
+        if (!canStudy()) return;
+        setPeeked(p => new Set([...p, i])); window.KGAudio.autoPlay(lines[i].native_text, languageCode, speakerVoice(lines[i]), sentenceAudioResource(lines[i], languageCode));
+      };
 
       const LineText = ({ s, size = 'text-xl' }) => {
         const dev = sentenceHint(s.native_text, languageCode);
@@ -6387,9 +6569,9 @@
                 <div className="flex justify-center gap-2 mb-4">
                   <SpeakButton text={s.native_text} lang={languageCode} slow voice={speakerVoice(s)} resource={sentenceAudioResource(s, languageCode)} />
                 </div>
-                <div className="mb-4"><PronounceCheck key={turn} text={s.native_text} lang={languageCode} fontClass={fontClass} sentenceId={s.id} resource={sentenceAudioResource(s, languageCode)} source="speak_lines"
-                  voice={speakerVoice(s)} label="🎙️ Check me" onResult={(r) => { setPronSuggest(r.score >= PRON_SUGGEST_RIGHT ? 'right' : 'again'); setRevealed(true); }} /></div>
-                <div className="mb-5"><VoiceRecorder key={turn} /></div>
+                <div className="mb-4"><PronounceCheck key={turn} text={s.native_text} lang={languageCode} fontClass={fontClass} sentenceId={s.id} resource={sentenceAudioResource(s, languageCode)} source="speak_lines" activity={study}
+                  voice={speakerVoice(s)} label="🎙️ Check me" onResult={(r) => { if (!canStudy()) return; setPronSuggest(r.score >= PRON_SUGGEST_RIGHT ? 'right' : 'again'); setRevealed(true); }} /></div>
+                <div className="mb-5"><VoiceRecorder key={turn} activity={study} /></div>
                 {revealed ? (
                   <>
                     <div className="bg-jade-50 rounded-2xl p-4 mb-5 relative">
@@ -6419,7 +6601,7 @@
           <div className="bg-white rounded-3xl shadow-xl p-6 sm:p-8">
             {header}
             <p className="text-sm text-gray-500 text-center mb-4">Say the whole paragraph from the meanings. Tap 💡 on a line only if you're stuck.</p>
-            <div className="mb-5"><VoiceRecorder /></div>
+            <div className="mb-5"><VoiceRecorder activity={study} /></div>
             <div className="space-y-2">
               {lines.map((s, i) => {
                 const open = showAll || peeked.has(i);
@@ -8262,7 +8444,8 @@
       const [currentLanguage, setCurrentLanguage] = useState(() => loadFromStorage(STORAGE_KEYS.language, 'my'));
       const [activeView, setActiveView] = useState(() => loadFromStorage(STORAGE_KEYS.view, 'chart'));
       const [studyMode, setStudyMode] = useState(() => loadFromStorage(QUIZ_MODE_KEY, 'words'));
-      const managedStudy = U3C1_SCOPED_UI_ENABLED && ['words', 'typing'].includes(studyMode);
+      const sentenceStudy = U3C1_SCOPED_UI_ENABLED && ['sentences', 'speak'].includes(studyMode);
+      const managedStudy = U3C1_SCOPED_UI_ENABLED && ['words', 'typing', 'sentences', 'speak'].includes(studyMode);
       const [studyReady, setStudyReady] = useState(true);
       const [studyFailure, setStudyFailure] = useState(null);
       const updateStudyReady = useCallback((ready, error) => { setStudyReady(ready); setStudyFailure(error || null); }, []);
@@ -8277,9 +8460,14 @@
       // A stale saved language must not even reach the topic/vocabulary loaders.
       const selectedLanguage = verified && desiredLanguage === currentLanguage ? currentLanguage : null;
       const sentenceAccess = useSentenceTopicAccess(user, selectedLanguage, policy);
+      const sentencePending = U3C1_SCOPED_UI_ENABLED && policy?.state === 'restricted' && !!selectedLanguage &&
+        (window.KGLearnerAccess.canFeature(policy, 'quiz.sentences') || window.KGLearnerAccess.canFeature(policy, 'quiz.speak')) &&
+        sentenceAccess.reason === 'loading';
+      const sentenceReady = !sentenceStudy || sentenceAccess.state === 'legacy' ||
+        sentenceAccess.state === 'restricted' && sentenceAccess.isCurrent();
       // Only a separately approved U3D/U4 release can enable this effect.
       // Until then, the existing legacy audio and offline behavior is intact.
-      const sentenceKey = sentenceAccess?.groups?.join('|') || '';
+      const sentenceKey = kgStudySentenceKey(sentenceAccess);
       useEffect(() => {
         if (!U3C1_SCOPED_UI_ENABLED) return;
         if (!verified || !user?.id || !selectedLanguage) {
@@ -8296,7 +8484,9 @@
       const allowedViews = useMemo(() =>
         window.KGLearnerAccess.visibleViews(policy,sentenceAccess),
         [policy,sentenceAccess]);
-      const desiredView = window.KGLearnerAccess.chooseView(policy, activeView,sentenceAccess);
+      // Pending group verification is not a revocation of the saved Quiz view.
+      const desiredView = sentencePending && activeView === 'quiz' ? activeView
+        : window.KGLearnerAccess.chooseView(policy, activeView,sentenceAccess);
       const selectedView = verified && desiredView === activeView ? activeView : null;
       const meaningName = meaningNameFor(selectedLanguage, meaningsInEnglish);
 
@@ -8321,8 +8511,9 @@
       useEffect(() => {
         if (!verified || loadingLangs) return;
         if (desiredLanguage && desiredLanguage !== currentLanguage) setCurrentLanguage(desiredLanguage);
+        if (sentencePending) return;
         if (desiredView && desiredView !== activeView) setActiveView(desiredView);
-      }, [verified, loadingLangs, desiredLanguage, desiredView, currentLanguage, activeView]);
+      }, [verified, loadingLangs, desiredLanguage, desiredView, currentLanguage, activeView, sentencePending]);
       useEffect(() => { if (selectedLanguage) saveToStorage(STORAGE_KEYS.language, selectedLanguage); }, [selectedLanguage]);
       useEffect(() => { if (selectedView) saveToStorage(STORAGE_KEYS.view, selectedView); }, [selectedView]);
       useEffect(() => { if (verified && selectedLanguage && activeTopic) saveToStorage(STORAGE_KEYS.topic, activeTopic); },
@@ -8349,14 +8540,16 @@
         : null;
 
       // R4A: keep only captured word/typing presentation through verification.
+      // R4B extends this lease to sentence/speaking only with equivalent verified groups.
       // All loaders and mutation controllers above still receive live policy.
       const studyFrame = React.useRef(null), studySerial = React.useRef(0);
       const policyKey = kgStudyPolicyKey(policy);
       const dataReady = verified && !loadingLangs && !!selectedLanguage && !!selectedView &&
-        !loadingTopics && !loadingVocab && !path.loading && !path.error && priv.loaded && !priv.error && rules.loaded;
+        !loadingTopics && !loadingVocab && !path.loading && !path.error && priv.loaded && !priv.error && rules.loaded && sentenceReady;
       const preferencesReady = !managedStudy || policy?.state !== 'restricted' || preferences.ready;
       const dependencyError = managedStudy && activeView === 'quiz' ?
-        preferences.restricted && !preferences.ready && !preferences.busy && preferences.message
+        sentenceStudy && verified && sentenceAccess.state === 'blocked' && !sentencePending
+          ? 'Sentence groups could not be verified.' : preferences.restricted && !preferences.ready && !preferences.busy && preferences.message
           ? 'Personal preferences could not be verified.' : studyFailure ? 'Difficulty could not be verified.' : null : null;
       const frameIdentity = JSON.stringify([user?.id, currentLanguage, policyKey]);
       const dataScope = dataReady ? { words: new Set(vocabulary.map(word => word.id)),
@@ -8364,6 +8557,7 @@
       const oldFrame = studyFrame.current;
       const obsoleteFrame = oldFrame && (oldFrame.owner !== user?.id || oldFrame.language !== currentLanguage ||
           access.error || dependencyError || !access.loading && !verified || verified && oldFrame.identity !== frameIdentity ||
+          sentenceStudy && sentenceReady && oldFrame.sentenceKey !== sentenceKey ||
           dataScope && (oldFrame.dataScope.privateKey !== dataScope.privateKey ||
             [...oldFrame.dataScope.words].some(id => !dataScope.words.has(id))) || priv.error || path.error);
       if (obsoleteFrame) oldFrame.lease.valid = false;
@@ -8373,6 +8567,7 @@
         studyFrame.current = {
           id: studyFrame.current?.id || ++studySerial.current,
           lease: studyFrame.current?.lease || { valid: true }, dataScope,
+          sentenceKey, privateScope: priv,
           identity: frameIdentity, owner: user?.id, language: selectedLanguage, policy,
           props: { topics: visibleTopics, vocabulary: path.unlockedVocab, poolVocabulary: path.visibleVocab,
             ratings, onRate: updateRating, languageCode: selectedLanguage, user, onSessionSaved: path.refresh,
@@ -8381,7 +8576,7 @@
       }
       const frame = studyFrame.current;
       const studyActivity = useStudyActivity(dataReady && preferencesReady && (!managedStudy || studyReady) && !dependencyError,
-        access, policy, frameIdentity, managedStudy && !!frame);
+        access, policy, frameIdentity, managedStudy && !!frame, sentenceStudy ? sentenceAccess : null);
       const studyValue = { ...studyActivity, policy: frame?.policy,
         current: ticket => !!frame?.lease.valid && studyActivity.current(ticket) };
       const retainedStudyBlocked = managedStudy && !!frame && studyActivity.paused;
@@ -8393,6 +8588,8 @@
           description={policy?.reason === 'not_enforced'
             ? 'Your restricted learning policy is not fully enforced on the server yet. The administrator must complete the access rollout.'
             : 'KG Chart could not verify your learning permissions. Reconnect and reopen the app. Restricted content will not be shown without authorization.'} />;
+        if (sentencePending && activeView === 'quiz' && (sentenceStudy || !allowedViews.includes('quiz')))
+          return <div className="min-h-screen flex items-center justify-center"><LoadingSpinner message="Verifying sentence access..." /></div>;
         if (allowedLanguages.length === 0 || allowedViews.length === 0) return <LearnerAccessUnavailable
           title="No learning access assigned"
           description="Your account has no permitted languages or study tools. Ask the KG Chart administrator to assign them." />;
@@ -8471,8 +8668,10 @@
             <div hidden={!!screen || retainedStudyBlocked || selectedView !== 'quiz'}
               inert={screen || retainedStudyBlocked ? '' : undefined} aria-hidden={screen || retainedStudyBlocked ? true : undefined}>
               <KGStudyActivityContext.Provider value={managedStudy ? studyValue : null}>
+                <PrivateLessonsContext.Provider value={sentenceStudy && frame ? frame.privateScope : priv}>
                 {frame && <QuizView key={`${frame.owner}:${frame.language}:${frame.id}`} {...frame.props}
                   onModeChange={setStudyMode} onReadyChange={updateStudyReady} />}
+                </PrivateLessonsContext.Provider>
               </KGStudyActivityContext.Provider>
             </div>
           </main>

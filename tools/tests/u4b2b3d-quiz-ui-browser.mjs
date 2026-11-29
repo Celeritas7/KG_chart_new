@@ -481,6 +481,7 @@ function installFakeClient() {
         if(!state.tables.kg_chart_quiz_sessions.some(row=>row.id===session.id)) {
           state.tables.kg_chart_quiz_sessions.push(copy(session));state.tables.kg_chart_quiz_answers.push(...copy(answers));persist();
         }
+        if(fault?.mode==='hold')await new Promise(resolve=>{release=resolve;});
         if(fault?.mode==='lost-ack') return {error:{message:'synthetic timed reply lost'}};
         return {data:{session_id:session.id,answer_count:answers.length,expected_revision:17,time_spent_seconds:session.time_spent_seconds},error:null};
       }
@@ -592,11 +593,11 @@ function installFakeClient() {
       return chain;
     },
   };
-  // Only the whole-App R1/R4A route uses these controlled auth/session boundaries.
+  // Only the whole-App R1/R4A/R4B route uses these controlled auth/session boundaries.
   // Earlier component fixtures retain their original injected test contexts.
   if (new URLSearchParams(location.search).get('kind') === 'auth') {
     const other = '11000000-0000-4000-8000-000000000002';
-    const holds = [...(initial?.authHolds || [])], requests = [], waiting = new Map();
+    const holds = [...(initial?.authHolds || [])], requests = [], waiting = new Map(), frozen = new Set();
     const callbacks = new Set();
     let serial = 0, signouts = 0;
     const session = id => id ? {user:{id,email:id === owner ? 'a@example.invalid' : 'b@example.invalid'}} : null;
@@ -607,10 +608,10 @@ function installFakeClient() {
     };
     const request = async (kind, result) => {
       const id = ++serial, hold = holds.indexOf(kind);
-      const row = {id,kind,owner:state.owner,held:hold >= 0,released:false};
+      const row = {id,kind,owner:state.owner,held:hold >= 0 || frozen.has(kind),released:false};
       requests.push(row);
-      if (hold < 0) return result;
-      holds.splice(hold,1);
+      if (!row.held) return result;
+      if (hold >= 0) holds.splice(hold,1);
       return new Promise(resolve => waiting.set(id, override => {
         row.released = true;
         resolve(override === undefined ? result : override);
@@ -619,6 +620,7 @@ function installFakeClient() {
     window.__kgAuth = {
       a:owner,b:other, emit:event, silent:id=>{state.owner=id;persist();},
       hold:kind=>holds.push(kind),
+      freeze:kind=>frozen.add(kind), thaw:kind=>frozen.delete(kind),
       requests:()=>copy(requests), signouts:()=>signouts,
       subscribers:()=>callbacks.size,
       release:(id,override)=>{const fn=waiting.get(id);assertFixture(fn,'Expected held auth request '+id);waiting.delete(id);fn(override);},
@@ -637,15 +639,47 @@ function installFakeClient() {
         completion:window.KGCompletionSave.createStore().list(owner,'my')
       }),
     };
+    // R4B recorder probes substitute only browser/Edge boundaries. They use
+    // no real microphone, hosted service or component-state access.
+    if(initial?.r4bRecorder){
+      let starts=0,stoppedTracks=0,published=0;
+      window.addEventListener('kg-pron-saved',()=>{published++;});
+      window.__kgAuth.recording=()=>({starts,stoppedTracks,published});
+      Object.defineProperty(navigator,'mediaDevices',{configurable:true,value:{getUserMedia:()=>{
+        let stopped=false;
+        const stream={getTracks:()=>[{stop:()=>{if(!stopped){stopped=true;stoppedTracks++;}}}]};
+        return request('microphone',stream);
+      }}});
+      window.MediaRecorder=class {
+        constructor(stream){this.stream=stream;this.state='inactive';this.mimeType='audio/webm';}
+        start(){this.state='recording';starts++;}
+        stop(){if(this.state!=='recording')return;this.state='inactive';
+          this.ondataavailable?.({data:new Blob([new Uint8Array([1,2,3])])});this.onstop?.();}
+      };
+      window.AudioContext=class {
+        decodeAudioData(_bytes,resolve,reject){return request('decode',{duration:1}).then(value=>{resolve(value);return value;},reject);}
+        close(){}
+      };
+      window.OfflineAudioContext=class {
+        createBufferSource(){return {connect(){},start(){}};}
+        async startRendering(){return {getChannelData:()=>new Float32Array(16000).fill(0.1)};}
+      };
+    }
     const original = window.__fakeClient;
-    state.tables.kg_chart_languages = [{code:'my',name_english:'Burmese',is_active:true,sort_order:1}];
+    state.tables.kg_chart_languages = [{code:'my',name_english:'Burmese',is_active:true,sort_order:1},
+      ...(initial?.r4bLanguages?[{code:'ja',name_english:'Japanese',is_active:true,sort_order:2}]:[])];
     state.tables.kg_chart_topics = [{id:'food',sort_order:1,title_english:'Food',
-      translations:[{language_code:'my',title_native:'Food',question_native:'Which?',question_english:'Which?'}]}];
+      translations:[{language_code:'my',title_native:'Food',question_native:'Which?',question_english:'Which?'},
+        ...(initial?.r4bLanguages?[{language_code:'ja',title_native:'Food JA',question_native:'Which JA?',question_english:'Which?'}]:[])]}];
     state.tables.kg_chart_vocabulary = words.map(w=>({...w,
       ...(initial?.r4aImageAsset?{image_filename:'r4a-protected-fixture.png'}:{}),
-      translations:[{language_code:'my',...w.translation}]}));
+      translations:[{language_code:'my',...w.translation},...(initial?.r4bLanguages?[{language_code:'ja',...w.translation}]:[])]}));
     for (const table of ['kg_chart_settings','kg_chart_topic_unlocks','kg_chart_progress_resets','kg_chart_topic_completions']) state.tables[table]=[];
     window.__fakeClient = {...original,
+      ...(initial?.r4bRecorder?{functions:{invoke:(name)=>{
+        assertFixture(name==='kg-pronounce','Only the fictional pronunciation boundary is allowed');
+        return request('assessment',{data:{ok:true,score:95,accuracy:95,fluency:95,completeness:95,words:[],saved:true},error:null});
+      }}}:{}),
       auth:{
         getSession:()=>request('session',{data:{session:session(state.owner)},error:null}),
         onAuthStateChange:cb=>{callbacks.add(cb);return {data:{subscription:{unsubscribe:()=>callbacks.delete(cb)}}};},
@@ -654,15 +688,23 @@ function installFakeClient() {
       async rpc(name,args) {
         if(name==='kg_chart_is_allowed') return request('approval',{data:true,error:null});
         if(name==='kg_chart_u3_my_access_snapshot') return request('access',{data:{
-          contract:1,mode:'restricted',revision:17,server_enforced:true,languages:['my'],
-          topics:[{language_code:'my',topic_id:'food'}],
-          features:state.owner===owner?['chart',initial?.r4aMode==='typing'?'quiz.typing':'quiz.words']:['chart'],
+          contract:1,mode:'restricted',revision:17,server_enforced:true,languages:initial?.r4bLanguages?['my','ja']:['my'],
+          topics:[{language_code:'my',topic_id:'food'},
+            ...(initial?.r4bMode?[{language_code:'my',topic_id:'other'}]:[]),
+            ...(initial?.r4bLanguages?[{language_code:'ja',topic_id:'food'}]:[])],
+          features:state.owner===owner?(initial?.r4bMode?
+            [...(initial.r4bSingleView?[]:['chart','quiz.words']),'quiz.'+initial.r4bMode]:
+            ['chart',initial?.r4aMode==='typing'?'quiz.typing':'quiz.words']):['chart'],
         },error:null});
         if(name==='kg_chart_my_private_lesson_visibility')return request('private',{data:{contract:1,topics:[],groups:[]},error:null});
-        if(name==='kg_chart_u3c2_my_sentence_groups')return {data:null,error:{message:'No sentence scope'}};
+        if(name==='kg_chart_u3c2_my_sentence_groups')return initial?.r4bMode?request('groups',{data:{
+          contract:1,mode:'restricted',language_code:args.p_language,server_enforced:true,
+          groups:[{group_name:'Fictional group',topic_id:'food'},
+            ...(initial.r4bGroupOrder?[{group_name:'Empty verified group',topic_id:'other'}]:[])],
+        },error:null}):{data:null,error:{message:'No sentence scope'}};
         if(name==='kg_chart_is_admin')return {data:false,error:null};
         if(name==='kg_chart_f2_my_completion_path')return request('path',{data:{
-          owner_id:state.owner,language_code:'my',permission_revision:17,reset_at:null,
+          owner_id:state.owner,language_code:args?.p_lang||'my',permission_revision:17,reset_at:null,
           bypass:false,unlocks:[],rules:{min_attempts:1,quiz_types:['native_to_image']},
           topics:[{topic_id:'food',version:0,complete:false,completed_at:null,eligible_at:state.pathEligible}],counts:[]
         },error:null});
@@ -1585,6 +1627,376 @@ try {
     assert.deepEqual(await r4aPending(page),original,'Equivalent resumption does not revive or automatically replay the old save attempt');
     assert.deepEqual(await writes(),before);
   },true,r4aInitial('words'));
+
+  // R4B uses the same real AuthProvider/AuthGate/AppContent route. Fictional
+  // group replies are held at the RPC boundary; component state stays private.
+  const r4bInitial=mode=>({r4bMode:mode,local:{kg_chart_view:'quiz',kg_chart_quiz_mode:mode,
+    kg_chart_sentence_quiz:{count:0,type:'sentence_to_meaning'},kg_chart_speak:{my:'Fictional group'}}});
+  const r4bMapping=(groups=[{group_name:'Fictional group',topic_id:'food'}],patch={})=>({data:{
+    contract:1,mode:'restricted',language_code:'my',server_enforced:true,groups,...patch,
+  },error:null});
+  const r4bChoice=page=>page.evaluate(()=>({view:localStorage.getItem('kg_chart_view'),mode:localStorage.getItem('kg_chart_quiz_mode')}));
+  const r4bStart=async(page,mode)=>{
+    await page.getByRole('button',{name:mode==='sentences'?/^💬\s*Sentences$/:/^🗣️\s*Speak$/}).click();
+    if(mode==='sentences'){
+      await page.getByRole('button',{name:'Start Quiz (4 sentences)',exact:true}).click();
+      const native=(await page.getByText(/^Sentence [0-3]$/).first().textContent()).trim();
+      const selected=page.getByRole('button',{name:new RegExp('Meaning '+native.slice(-1)+'$')});
+      await selected.click();await page.getByText('✅ Correct!',{exact:true}).waitFor();
+      return {mode,native,selectedClass:await selected.getAttribute('class'),original:await r4aPending(page),choice:await r4bChoice(page)};
+    }
+    await page.getByRole('button',{name:/Line by line.*See the meaning/}).click();
+    await page.getByRole('button',{name:'Show the line',exact:true}).click();
+    await page.getByRole('button',{name:'✓ I said it right',exact:true}).click();
+    await page.getByText('Line 2 of 4',{exact:true}).waitFor();
+    await page.getByRole('button',{name:'Show the line',exact:true}).click();
+    const original=await r4aPending(page);
+    assert.equal(Object.keys(original).length,1,'An actual first-line judgment captures the speaking session');
+    return {mode,native:'Sentence 1',original,choice:await r4bChoice(page)};
+  };
+  const r4bHidden=async(page,mode)=>assert.equal(await (mode==='sentences'?
+    page.getByText('✅ Correct!',{exact:true}):page.getByText('Line 2 of 4',{exact:true})).isVisible(),false,
+    'Unverified sentence/speaking content stays inaccessible');
+  const r4bBlocked=async(page,captured)=>{
+    assert.deepEqual(await r4bChoice(page),captured.choice,'Temporary group verification preserves intended saved mode and view');
+    await page.getByText(/Verifying (learning|sentence) access\.\.\./).waitFor();
+    await r4bHidden(page,captured.mode);
+    const media=await r4aMedia(page);
+    await page.keyboard.press('Enter');await page.keyboard.press('1');await page.keyboard.press('r');
+    const retainedButton=page.locator('button').filter({hasText:captured.mode==='sentences'?/^Next →/:/^✓ I said it right$/});
+    if(await retainedButton.count())await retainedButton.first().evaluate(button=>button.click());
+    assert.deepEqual(await r4aPending(page),captured.original,'Held group verification cannot submit, seal, remove or rewrite captured work');
+    assert.deepEqual(await r4bChoice(page),captured.choice,'Temporary group verification preserves intended saved mode and view');
+    assert.deepEqual(await r4aMedia(page),media,'Held group verification cannot start new study media');
+    await r4aNoMutations(page);
+  };
+  const r4bResumed=async(page,captured)=>{
+    if(captured.mode==='sentences'){
+      await page.getByText('✅ Correct!',{exact:true}).waitFor();
+      await page.getByText('1 / 4',{exact:true}).waitFor();
+      assert.equal((await page.getByText(/^Sentence [0-3]$/).first().textContent()).trim(),captured.native);
+      assert.equal(await page.getByRole('button',{name:new RegExp('Meaning '+captured.native.slice(-1)+'$')}).getAttribute('class'),captured.selectedClass);
+    }else{
+      await page.getByText('Line 2 of 4',{exact:true}).waitFor();
+      await page.getByText(captured.native,{exact:true}).waitFor();
+      await page.getByRole('button',{name:'✓ I said it right',exact:true}).waitFor();
+    }
+    assert.deepEqual(await r4aPending(page),captured.original,'Equivalent group mapping preserves exact captured session and answer provenance');
+    assert.deepEqual(await r4bChoice(page),captured.choice);
+    await r4aNoMutations(page);
+  };
+  const r4bRefresh=async(page,trigger='focus',holdMain=true)=>{
+    await page.evaluate(()=>window.__kgAuth.freeze('groups'));
+    if(holdMain)await hold(page,'access');
+    if(trigger==='token')await emit(page,authA,'TOKEN_REFRESHED');
+    else await page.evaluate(type=>window.dispatchEvent(new Event(type)),trigger);
+    return holdMain?held(page,'access',authA):null;
+  };
+  const r4bLatestGroup=async page=>{
+    await held(page,'groups',authA);
+    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+    const pending=await page.evaluate(()=>window.__kgAuth.requests().filter(r=>r.kind==='groups'&&r.held&&!r.released));
+    const latest=pending.at(-1);
+    for(const older of pending.slice(0,-1))await releaseAuth(page,older,{data:null,error:{message:'Obsolete group reply'}});
+    return latest;
+  };
+  const r4bRelease=async(page,reply,override)=>{
+    await page.evaluate(()=>window.__kgAuth.thaw('groups'));
+    await releaseAuth(page,reply,override);
+  };
+
+  for(const mode of ['sentences','speak'])for(const trigger of ['focus','online','token']){
+    await scenario('R4B real App retains '+mode+' across equivalent '+trigger+' and delayed group verification','auth',async page=>{
+      const captured=await r4bStart(page,mode),main=await r4bRefresh(page,trigger);
+      await r4bBlocked(page,captured);await releaseAuth(page,main);
+      const group=await r4bLatestGroup(page);await r4bBlocked(page,captured);
+      await r4bRelease(page,group,mode==='sentences'&&trigger==='focus'?r4bMapping([
+        {group_name:'Empty verified group',topic_id:'other'},{group_name:'Fictional group',topic_id:'food'}]):undefined);
+      await r4bResumed(page,captured);
+    },true,{...r4bInitial(mode),r4bGroupOrder:mode==='sentences'&&trigger==='focus'});
+  }
+
+  for(const mode of ['sentences','speak'])await scenario('R4B real App '+mode+' retains state with only group authorization unresolved','auth',async page=>{
+    const captured=await r4bStart(page,mode);
+    await r4bRefresh(page,'focus',false);const group=await r4bLatestGroup(page);
+    assert.equal(await page.evaluate(()=>window.__kgAuth.requests().filter(r=>r.kind==='access'&&r.held&&!r.released).length),0);
+    await r4bBlocked(page,captured);await r4bRelease(page,group);await r4bResumed(page,captured);
+  },true,r4bInitial(mode));
+
+  for(const mode of ['sentences','speak'])await scenario('R4B single permitted '+mode+' view keeps its saved choice during initial group loading','auth',async page=>{
+    const group=await held(page,'groups',authA),choice=await r4bChoice(page);
+    assert.deepEqual(choice,{view:'"quiz"',mode:JSON.stringify(mode)});
+    await page.keyboard.press('Enter');await page.keyboard.press('1');await r4aNoMutations(page);
+    assert.deepEqual(await r4bChoice(page),choice);
+    await releaseAuth(page,group);const captured=await r4bStart(page,mode);
+    assert.deepEqual(captured.choice,choice);
+  },true,{...r4bInitial(mode),r4bSingleView:true,authHolds:['groups']});
+
+  for(const mode of ['sentences','speak'])for(const change of ['failure','removed','changed topic','malformed','unenforced']){
+    await scenario('R4B real App '+mode+' rejects '+change+' groups without adopting or saving the old run','auth',async page=>{
+      const captured=await r4bStart(page,mode);
+      await r4bRefresh(page,'online',false);const group=await r4bLatestGroup(page);await r4bBlocked(page,captured);
+      const reply=change==='failure'?{data:null,error:{message:'Synthetic group read failed'}}:
+        change==='removed'?r4bMapping([]):change==='changed topic'?r4bMapping([{group_name:'Fictional group',topic_id:'other'}]):
+        change==='malformed'?r4bMapping([{group_name:'Fictional group',topic_id:'food',inferred:true}]):r4bMapping(undefined,{server_enforced:false});
+      await r4bRelease(page,group,reply);await r4bHidden(page,mode);
+      const media=await r4aMedia(page);await page.keyboard.press('Enter');await page.keyboard.press('1');
+      assert.deepEqual(await r4aPending(page),captured.original,'Rejected group scope preserves original pending event bytes');
+      assert.deepEqual(await r4aMedia(page),media);await r4aNoMutations(page);
+      if(['failure','malformed','unenforced'].includes(change)){
+        await page.getByRole('heading',{name:'Study access unavailable',exact:true}).waitFor();
+        await page.getByRole('button',{name:'Sign out',exact:true}).click();await welcome(page).waitFor();
+        assert.deepEqual(await r4aPending(page),captured.original);
+      }
+    },true,r4bInitial(mode));
+  }
+
+  for(const mode of ['sentences','speak'])await scenario('R4B real App '+mode+' rejects an older group success after a newer failure','auth',async page=>{
+    const captured=await r4bStart(page,mode);
+    await r4bRefresh(page,'focus',false);const older=await r4bLatestGroup(page);await r4bBlocked(page,captured);
+    await page.evaluate(()=>window.dispatchEvent(new Event('online')));
+    await held(page,'groups',authA,older.id);
+    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+    const pending=await page.evaluate(()=>window.__kgAuth.requests().filter(r=>r.kind==='groups'&&r.held&&!r.released));
+    const latest=pending.at(-1);
+    await r4bRelease(page,latest,{data:null,error:{message:'Newest group verification failed'}});
+    await page.getByRole('heading',{name:'Study access unavailable',exact:true}).waitFor();
+    for(const old of pending.filter(row=>row.id!==latest.id))await releaseAuth(page,old,r4bMapping());
+    await page.getByRole('heading',{name:'Study access unavailable',exact:true}).waitFor();
+    await r4bHidden(page,mode);assert.deepEqual(await r4aPending(page),captured.original);await r4aNoMutations(page);
+  },true,r4bInitial(mode));
+
+  for(const mode of ['sentences','speak'])for(const transition of ['sign-out','A to B','A to B to A']){
+    await scenario('R4B real App '+mode+' fences held groups across '+transition,'auth',async page=>{
+      const captured=await r4bStart(page,mode);
+      await r4bRefresh(page,'focus',false);const old=await r4bLatestGroup(page);await r4bBlocked(page,captured);
+      if(transition==='sign-out'){
+        await emit(page,null);await welcome(page).waitFor();
+      }else if(transition==='A to B'){
+        await emit(page,authB);
+        await page.waitForFunction(owner=>window.__kgAuth.requests().some(r=>r.kind==='access'&&r.owner===owner),authB);
+      }else{
+        await page.evaluate(()=>{window.__kgAuth.emit(window.__kgAuth.b);window.__kgAuth.emit(window.__kgAuth.a);});
+        await held(page,'groups',authA,old.id);
+      }
+      await releaseAuth(page,old,r4bMapping());await r4bHidden(page,mode);
+      assert.deepEqual(await r4aPending(page),captured.original,'Obsolete account epoch cannot adopt, submit or remove the original study event');
+      await r4aNoMutations(page);await noSignout(page);
+      if(transition==='A to B to A'){
+        const latest=await r4bLatestGroup(page);await r4bRelease(page,latest);
+        await page.getByRole('button',{name:mode==='sentences'?'Start Quiz (4 sentences)':/Line by line.*See the meaning/,exact:mode==='sentences'}).waitFor();
+        await r4bHidden(page,mode);assert.deepEqual(await r4aPending(page),captured.original);await r4aNoMutations(page);
+      }
+    },true,r4bInitial(mode));
+  }
+
+  for(const mode of ['sentences','speak'])await scenario('R4B real App '+mode+' rejects an earlier language mapping after a real language change','auth',async page=>{
+    const captured=await r4bStart(page,mode);
+    await page.evaluate(()=>window.__kgAuth.freeze('groups'));
+    await page.locator('select').filter({has:page.locator('option[value="ja"]')}).selectOption('ja');
+    const group=await r4bLatestGroup(page);await r4bHidden(page,mode);
+    assert.deepEqual(await r4aPending(page),captured.original,'Language change cannot rewrite or submit the former language run');
+    await r4bRelease(page,group,r4bMapping());
+    await page.getByRole('heading',{name:'Study access unavailable',exact:true}).waitFor();
+    await r4bHidden(page,mode);await page.keyboard.press('Enter');await page.keyboard.press('1');
+    assert.deepEqual(await r4aPending(page),captured.original);await r4aNoMutations(page);
+    assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('kg_chart_language'))),'ja');
+  },true,{...r4bInitial(mode),r4bLanguages:true});
+
+  for(const mode of ['sentences','speak'])await scenario('R4B real App '+mode+' cannot resume an old run under a changed policy revision','auth',async page=>{
+    const captured=await r4bStart(page,mode),main=await r4bRefresh(page,'focus');await r4bBlocked(page,captured);
+    await releaseAuth(page,main,{data:{contract:1,mode:'restricted',revision:18,server_enforced:true,languages:['my'],
+      topics:[{language_code:'my',topic_id:'food'},{language_code:'my',topic_id:'other'}],
+      features:['chart','quiz.words','quiz.'+mode]},error:null});
+    const group=await r4bLatestGroup(page);await r4bRelease(page,group,r4bMapping());
+    await r4bHidden(page,mode);await page.keyboard.press('Enter');await page.keyboard.press('1');
+    assert.deepEqual(await r4aPending(page),captured.original,'New policy revision cannot rebase an original study event');
+    await r4aNoMutations(page);
+  },true,r4bInitial(mode));
+
+  await scenario('R4B real App speaking elapsed time excludes held verification and keeps the same session','auth',async page=>{
+    const began=Date.now();await page.clock.setFixedTime(began);
+    const captured=await r4bStart(page,'speak');await page.clock.setFixedTime(began+3000);
+    const main=await r4bRefresh(page,'focus');await r4bBlocked(page,captured);
+    await releaseAuth(page,main);const group=await r4bLatestGroup(page);await r4bBlocked(page,captured);
+    await page.clock.setFixedTime(began+123000);await page.waitForTimeout(250);
+    assert.deepEqual(await r4aPending(page),captured.original);await r4aNoMutations(page);
+    await r4bRelease(page,group);await r4bResumed(page,captured);
+    await page.clock.setFixedTime(began+125000);
+    await page.getByRole('button',{name:'✓ I said it right',exact:true}).click();
+    for(const line of [3,4]){
+      await page.getByText('Line '+line+' of 4',{exact:true}).waitFor();
+      await page.getByRole('button',{name:'Show the line',exact:true}).click();
+      await page.getByRole('button',{name:'✓ I said it right',exact:true}).click();
+    }
+    await page.getByText('✓ Results saved',{exact:true}).waitFor();
+    const writes=(await snapshot(page)).requests.filter(r=>r.table==='kg_chart_f2_save_timed_quiz');
+    assert.equal(writes.length,1);
+    const original=JSON.parse(Object.values(captured.original)[0]);
+    assert.equal(writes[0].args.p_session.id,original.id);
+    assert.equal(writes[0].args.p_session.time_spent_seconds,5,'Three active seconds plus two active seconds excludes 120 suspended wall seconds');
+    assert.deepEqual(writes[0].args.p_answers[0],original.answers[0],'Previously judged first line retains its exact answer ID and timestamp');
+    assert.equal(new Set(writes[0].args.p_answers.map(row=>row.id)).size,4);
+  },true,r4bInitial('speak'));
+
+  await scenario('R4B real App retains a partially built sentence through group verification','auth',async page=>{
+    await page.getByRole('button',{name:/^💬\s*Sentences$/}).click();
+    await page.getByRole('button',{name:/Build the Sentence/}).click();
+    await page.getByRole('button',{name:'Start Quiz (4 sentences)',exact:true}).click();
+    const meaning=(await page.getByText(/^Meaning [0-3]$/).first().textContent()).trim();
+    const tiles=page.locator('button.opacity-25');
+    await page.getByRole('button',{name:'Sentence',exact:true}).click();
+    assert.equal(await tiles.count(),1);
+    const original=await r4aPending(page),choice=await r4bChoice(page);
+    await r4bRefresh(page,'online',false);const group=await r4bLatestGroup(page);
+    await page.getByText(/Verifying (learning|sentence) access\.\.\./).waitFor();
+    await page.keyboard.press('Enter');assert.deepEqual(await r4aPending(page),original);await r4aNoMutations(page);
+    await r4bRelease(page,group);
+    await page.getByText('Build this sentence:',{exact:true}).waitFor();
+    assert.equal((await page.getByText(/^Meaning [0-3]$/).first().textContent()).trim(),meaning);
+    assert.equal(await tiles.count(),1,'The same placed tile remains selected');
+    assert.equal(await page.getByRole('button',{name:'Clear',exact:true}).isEnabled(),true);
+    assert.deepEqual(await r4aPending(page),original);assert.deepEqual(await r4bChoice(page),choice);await r4aNoMutations(page);
+  },true,r4bInitial('sentences'));
+
+  await scenario('R4B real App retains whole-paragraph peeks through group verification','auth',async page=>{
+    await page.getByRole('button',{name:/^🗣️\s*Speak$/}).click();
+    await page.getByRole('button',{name:/Whole paragraph/}).click();
+    await page.getByTitle('Peek at this line',{exact:true}).nth(1).click();
+    await page.getByText('Sentence 1',{exact:true}).waitFor();
+    const choice=await r4bChoice(page),original=await r4aPending(page);
+    await r4bRefresh(page,'focus',false);const group=await r4bLatestGroup(page);
+    await page.getByText(/Verifying (learning|sentence) access\.\.\./).waitFor();
+    assert.equal(await page.getByText('Sentence 1',{exact:true}).isVisible(),false);
+    await page.keyboard.press('Enter');await r4aNoMutations(page);
+    await r4bRelease(page,group);
+    await page.getByText('Sentence 1',{exact:true}).waitFor();
+    assert.equal(await page.getByTitle('Peek at this line',{exact:true}).count(),3);
+    await page.getByRole('button',{name:'Reveal all and check (3 of 4 without peeking)',exact:true}).waitFor();
+    assert.deepEqual(await r4aPending(page),original);assert.deepEqual(await r4bChoice(page),choice);await r4aNoMutations(page);
+  },true,r4bInitial('speak'));
+
+  await scenario('R4B real App listen keeps the highlighted line and remaining fallback delay through verification','auth',async page=>{
+    await page.clock.install();
+    await page.getByRole('button',{name:/^🗣️\s*Speak$/}).click();
+    await page.getByRole('button',{name:/Listen.*Hear every line/}).click();
+    await page.getByRole('button',{name:'▶ Play all',exact:true}).click();
+    const highlighted=page.locator('.border-jade-400.bg-jade-50').filter({hasText:'Meaning'});
+    await highlighted.filter({hasText:'Sentence 0'}).waitFor();
+    await page.clock.runFor(500);
+    await r4bRefresh(page,'online',false);const group=await r4bLatestGroup(page);
+    await page.getByText(/Verifying (learning|sentence) access\.\.\./).waitFor();
+    const media=await r4aMedia(page);await page.clock.runFor(10000);
+    assert.deepEqual(await r4aMedia(page),media,'Suspended listen timers cannot play or skip another line');
+    await r4aNoMutations(page);await r4bRelease(page,group);
+    await highlighted.filter({hasText:'Sentence 0'}).waitFor();
+    // The fake clip is absent: 800 + 90*10 = 1700 ms per line. After
+    // 500 active ms, the first line must remain for another 1200 ms.
+    await page.clock.runFor(1000);await highlighted.filter({hasText:'Sentence 0'}).waitFor();
+    await page.clock.runFor(300);await highlighted.filter({hasText:'Sentence 1'}).waitFor();
+    assert.equal((await r4aMedia(page)).filter(call=>call.kind==='play'&&call.args[0]==='Sentence 1').length,1);
+  },true,r4bInitial('speak'));
+
+  for(const mode of ['sentences','speak'])await scenario('R4B real App '+mode+' fences an earlier save reply until an explicit later retry','auth',async page=>{
+    const rpc=mode==='sentences'?'kg_chart_f2_save_recovery_quiz':'kg_chart_f2_save_timed_quiz';
+    await page.evaluate(rpc=>window.__kgF1.fault(rpc,'hold'),rpc);
+    await r4bStart(page,mode);
+    if(mode==='sentences'){
+      for(let i=1;i<4;i++){
+        await page.getByRole('button',{name:/^Next →/}).click();await page.getByText((i+1)+' / 4',{exact:true}).waitFor();
+        const native=(await page.getByText(/^Sentence [0-3]$/).first().textContent()).trim();
+        await page.getByRole('button',{name:new RegExp('Meaning '+native.slice(-1)+'$')}).click();
+      }
+      await page.getByRole('button',{name:/^See Results/}).click();
+    }else{
+      await page.getByRole('button',{name:'✓ I said it right',exact:true}).click();
+      for(const line of [3,4]){
+        await page.getByText('Line '+line+' of 4',{exact:true}).waitFor();
+        await page.getByRole('button',{name:'Show the line',exact:true}).click();
+        await page.getByRole('button',{name:'✓ I said it right',exact:true}).click();
+      }
+    }
+    await page.waitForFunction(rpc=>window.__kgF1.snapshot().requests.some(row=>row.table===rpc),rpc);
+    const original=await r4aPending(page),writes=(await snapshot(page)).requests,choice=await r4bChoice(page);
+    assert.equal(Object.keys(original).length,1);
+    await r4bRefresh(page,'focus',false);const group=await r4bLatestGroup(page);
+    await page.getByText(/Verifying (learning|sentence) access\.\.\./).waitFor();
+    await page.evaluate(()=>window.__kgF1.release());
+    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+    assert.deepEqual(await r4aPending(page),original,'A late save acknowledgment cannot clear original work during group verification');
+    assert.deepEqual((await snapshot(page)).requests,writes,'No automatic retry or replacement session is sent');
+    await r4bRelease(page,group);
+    await page.getByText(mode==='sentences'?'Sentence Quiz Completed!':'Line by line done',{exact:true}).waitFor();
+    assert.deepEqual(await r4aPending(page),original);assert.deepEqual((await snapshot(page)).requests,writes);
+    assert.deepEqual(await r4bChoice(page),choice);
+    await page.getByRole('button',{name:'Retry save',exact:true}).click();
+    await page.getByText('✓ Results saved',{exact:true}).waitFor();
+    const confirmed=await snapshot(page);
+    assert.equal(confirmed.requests.length,2);assert.deepEqual(confirmed.requests[1],confirmed.requests[0],
+      'Explicit retry submits the original payload and identifiers without rebasing');
+    assert.equal(confirmed.tables[sessions].length,1);assert.equal(confirmed.tables[answers].length,4);
+    assert.deepEqual(await r4aPending(page),{});
+  },true,r4bInitial(mode));
+
+  for(const recorder of ['pronunciation','voice'])await scenario('R4B real App releases a late '+recorder+' microphone without recording in a suspended scope','auth',async page=>{
+    await page.getByRole('button',{name:/^🗣️\s*Speak$/}).click();
+    await page.getByRole('button',{name:/Line by line.*See the meaning/}).click();
+    await hold(page,'microphone');
+    await page.getByRole('button',{name:recorder==='pronunciation'?'🎙️ Check me':'🎙️ Record yourself',exact:true}).click();
+    const microphone=await held(page,'microphone',authA);
+    await r4bRefresh(page,'focus',false);const group=await r4bLatestGroup(page);
+    await page.getByText(/Verifying (learning|sentence) access\.\.\./).waitFor();
+    await releaseAuth(page,microphone);
+    assert.deepEqual(await page.evaluate(()=>window.__kgAuth.recording()),{starts:0,stoppedTracks:1,published:0});
+    assert.equal(await page.evaluate(()=>window.__kgAuth.requests().filter(r=>r.kind==='assessment').length),0);
+    await r4bRelease(page,group);
+    await page.getByRole('button',{name:'Show the line',exact:true}).waitFor();
+    assert.equal(await page.getByRole('button',{name:/Stop.*recording|Stop ·/}).count(),0);
+    assert.equal(await page.locator('[data-pron-result]').count(),0);await r4aNoMutations(page);
+    await page.getByRole('button',{name:recorder==='pronunciation'?'🎙️ Check me':'🎙️ Record yourself',exact:true}).click();
+    await page.getByRole('button',{name:recorder==='pronunciation'?/^Stop ·/:'⏹ Stop recording',exact:recorder!=='pronunciation'}).waitFor();
+    await r4bRefresh(page,'online',false);const activeGroup=await r4bLatestGroup(page);
+    await page.getByText(/Verifying (learning|sentence) access\.\.\./).waitFor();
+    assert.deepEqual(await page.evaluate(()=>window.__kgAuth.recording()),{starts:1,stoppedTracks:2,published:0},
+      'Suspension stops the active microphone while retaining its captured bytes');
+    assert.equal(await page.evaluate(()=>window.__kgAuth.requests().filter(r=>r.kind==='assessment').length),0);
+    await r4bRelease(page,activeGroup);
+    await page.getByRole('button',{name:recorder==='pronunciation'?'Check recording':'▶ My voice',exact:true}).waitFor();
+    assert.equal(await page.evaluate(()=>window.__kgAuth.requests().filter(r=>r.kind==='assessment').length),0,
+      'Resumed recording remains local until the learner explicitly acts');
+    await r4aNoMutations(page);
+  },true,{...r4bInitial('speak'),r4bRecorder:true});
+
+  for(const boundary of ['decode','assessment'])await scenario('R4B real App fences a late '+boundary+' result and preserves the recording for explicit use','auth',async page=>{
+    await page.getByRole('button',{name:/^🗣️\s*Speak$/}).click();
+    await page.getByRole('button',{name:/Line by line.*See the meaning/}).click();
+    await hold(page,boundary);
+    await page.getByRole('button',{name:'🎙️ Check me',exact:true}).click();
+    await page.getByRole('button',{name:/^Stop ·/}).click();
+    const pending=await held(page,boundary,authA);
+    await r4bRefresh(page,'online',false);const group=await r4bLatestGroup(page);
+    await page.getByText(/Verifying (learning|sentence) access\.\.\./).waitFor();
+    await releaseAuth(page,pending);
+    assert.equal(await page.evaluate(()=>window.__kgAuth.requests().filter(r=>r.kind==='assessment').length),boundary==='assessment'?1:0,
+      'A late decode cannot initiate an assessment under unresolved group authority');
+    assert.equal((await page.evaluate(()=>window.__kgAuth.recording())).published,0,'A stale assessment cannot publish history or reveal the answer');
+    assert.equal(await page.locator('[data-pron-result]').count(),0);
+    assert.equal(await page.evaluate(()=>localStorage.getItem('kg_chart_pron_notice_seen')),null);
+    await r4bRelease(page,group);
+    await page.getByRole('button',{name:'Show the line',exact:true}).waitFor();
+    if(boundary==='decode')await page.getByRole('button',{name:'Check recording',exact:true}).waitFor();
+    else assert.equal(await page.getByRole('button',{name:'Check recording',exact:true}).count(),0,
+      'An already submitted recording cannot acquire an automatic or implicit replay action');
+    assert.equal(await page.evaluate(()=>window.__kgAuth.requests().filter(r=>r.kind==='assessment').length),boundary==='assessment'?1:0,
+      'Equivalent reverification must not automatically resubmit the retained recording');
+    if(boundary==='decode'){
+      await page.getByRole('button',{name:'Check recording',exact:true}).click();
+      await page.locator('[data-pron-result]').waitFor();
+      assert.equal((await page.evaluate(()=>window.__kgAuth.recording())).published,1);
+      assert.equal(await page.evaluate(()=>window.__kgAuth.requests().filter(r=>r.kind==='assessment').length),1);
+    }
+    await r4aNoMutations(page);
+  },true,{...r4bInitial('speak'),r4bRecorder:true});
 
   for (const kind of ['word', 'sentence']) {
     await scenario(`${kind}: failed session, visible unsaved state, repeated retry clicks`, kind, async page => {

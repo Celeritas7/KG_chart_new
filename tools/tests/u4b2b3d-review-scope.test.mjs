@@ -2,13 +2,15 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {execFileSync} from 'node:child_process';
-import {assertF1ReviewScope,assertAudioPreferenceReviewScope,assertR1ReviewScope,assertR2ReviewScope,assertR1ARuntimeReviewScope,assertR1BRuntimeReviewScope,assertR2AReviewScope,assertR3ReviewScope,assertR2BReviewScope,assertR3AReviewScope,assertR4AReviewScope,assertR4AReviewFiles,assertR4ATypingFixtureScope} from '../check-f1-review-scope.mjs';
+import {assertF1ReviewScope,assertAudioPreferenceReviewScope,assertR1ReviewScope,assertR2ReviewScope,assertR1ARuntimeReviewScope,assertR1BRuntimeReviewScope,assertR2AReviewScope,assertR3ReviewScope,assertR2BReviewScope,assertR3AReviewScope,assertR4AReviewScope,assertR4AReviewFiles,assertR4ATypingFixtureScope,assertR4BReviewScope,assertR4BReviewFiles} from '../check-f1-review-scope.mjs';
 
-// Historical guards retain their original wiring fixtures. R4A has its own
+// Historical guards retain their original wiring fixtures. R4B has its own
 // independent current-source contract and cannot broaden a prior exception.
 const source = execFileSync('git', ['show', 'a7a4f307a669566a0be5b6c61cb2facfbdf3ac63:index.html'],
   {cwd:new URL('../..',import.meta.url),encoding:'utf8',maxBuffer:4*1024*1024});
-const r4aSource = readFileSync(new URL('../../index.html', import.meta.url), 'utf8');
+const r4aSource = execFileSync('git', ['show', 'be6981437a5c40b6b153f5f17edda94de0ae9c8b:index.html'],
+  {cwd:new URL('../..',import.meta.url),encoding:'utf8',maxBuffer:4*1024*1024});
+const r4bSource = readFileSync(new URL('../../index.html', import.meta.url), 'utf8');
 const audioSource = readFileSync(new URL('../../js/kg-audio.js', import.meta.url), 'utf8');
 
 test('reviewed F1 recovery and quiz behavior can change without broadening the surrounding source scope', () => {
@@ -634,4 +636,98 @@ test('R4A adapts the legacy extracted typing fixture without weakening any topic
   }
   assert.throws(()=>assertR4ATypingFixtureScope(before,after+'\n    useLayoutEffect(){},\n'));
   assert.throws(()=>assertR4ATypingFixtureScope(before,after+'\n    KGStudyActivityContext:null,\n'));
+});
+
+const r4bCheck=after=>assertR4BReviewScope(r4aSource,after,r3aHelper,r3aHelper);
+test('R4B accepts only the merged R4A baseline and independently reviewed final source',()=>{
+  assert.doesNotThrow(()=>r4bCheck(r4bSource));
+  assert.throws(()=>assertR4BReviewScope(r4aSource+'\n',r4bSource,r3aHelper,r3aHelper),
+    'A different checkpoint cannot inherit the R4B source exception');
+  assert.throws(()=>r4bCheck(r4aSource),'The unchanged baseline does not implement R4B');
+  assert.throws(()=>r4bCheck(r4bSource+'\n'),'The complete reviewed source pin covers every byte');
+});
+
+test('R4B preserves authentication, prior corrections, F4 navigation and every save payload',()=>{
+  for(const [before,after] of [
+    ['const U3C1_SCOPED_UI_ENABLED = false;','const U3C1_SCOPED_UI_ENABLED = true;'],
+    ['    function AuthProvider({ children }) {','    function AuthProvider({ children }) { /* changed */'],
+    ['    function AuthGate({ children }) {','    function AuthGate({ children }) { /* changed */'],
+    ['    function useLearnerAccess(user) {','    function useLearnerAccess(user) { /* changed */'],
+    ['    function Header({','    function Header(/* F4 */{'],
+    ['onViewChange={view => { if (window.KGLearnerAccess.canView(policy, view)) setActiveView(view); }}',
+      'onViewChange={view => { setActiveView(view); }}'],
+    ["onGoQuiz={window.KGLearnerAccess.canView(policy, 'quiz') ? () => setActiveView('quiz') : null}",
+      "onGoQuiz={() => setActiveView('quiz')}"],
+    ['          controls[next].focus();','          controls[next].focus({preventScroll:true});'],
+    ['        queue.push(entry);','        queue.unshift(entry);'],
+    ['    const preferenceMemory = new Map();','    const preferenceMemory = new Map(); /* changed */'],
+    ['quizSaveStore.start({ ownerId: user.id, languageCode, kind, session, colourMode,',
+      'quizSaveStore.start({ ownerId: "other", languageCode, kind, session, colourMode,'],
+    ['const sealed = { ...draft, sealed: true };','const sealed = { ...draft, id: crypto.randomUUID(), sealed: true };'],
+    ['quizSaveStore.append(draftRef.current, answer, seconds)','quizSaveStore.append(draftRef.current, answer, 0)'],
+    ['    function WordQuizView(','    function WordQuizView(/* changed */'],
+    ['    function TypingView(','    function TypingView(/* changed */'],
+    ['    function ColourQuizView(','    function ColourQuizView(/* changed */'],
+    ['    function SayItView(','    function SayItView(/* changed */'],
+  ]){
+    const changed=r4bSource.replace(before,after);
+    assert.notEqual(changed,r4bSource,'Exercise a real protected source boundary: '+before);
+    assert.throws(()=>r4bCheck(changed));
+  }
+});
+
+test('R4B pins group authority, mapping equivalence, suspension and late recording fences',()=>{
+  for(const [before,after] of [
+    ['Object.entries(scope?.groupTopics || {})','(scope?.groups || []).map(group => [group])'],
+    ['          ++groupEpoch.current;','          /* refresh epoch omitted */'],
+    ['const current = attempt => !cancelled && attempt === request && isCurrentAuth(user.id, authGeneration);',
+      'const current = attempt => !cancelled && attempt === request;'],
+    ['&& (!value.sentenceScope || value.sentenceScope.isCurrent());',';'],
+    ["const sentencePending = U3C1_SCOPED_UI_ENABLED && policy?.state === 'restricted' && !!selectedLanguage &&",
+      "const sentencePending = U3C1_SCOPED_UI_ENABLED && policy?.state === 'restricted' &&"],
+    ["(window.KGLearnerAccess.canFeature(policy, 'quiz.sentences') || window.KGLearnerAccess.canFeature(policy, 'quiz.speak')) &&",
+      'true &&'],
+    ['        if (sentencePending) return;','        /* allow pending fallback */'],
+    ['sentenceStudy && sentenceReady && oldFrame.sentenceKey !== sentenceKey ||',
+      'false ||'],
+    ['if (obsoleteFrame) oldFrame.lease.valid = false;','if (obsoleteFrame) oldFrame.lease.valid = true;'],
+    ['          if (!canStudy(ticket)) return;','          /* old listen callback allowed */'],
+    ['if (!canStudy() || recordedLines.current.has(line.id)) return;',
+      'if (recordedLines.current.has(line.id)) return;'],
+    ['const seconds = () => Math.max(0, Math.round((studyNow() - startedAt.current) / 1000));',
+      'const seconds = () => Math.max(0, Math.round((Date.now() - startedAt.current) / 1000));'],
+    ['if (activity && !current(attempt)) { hold(attempt); return; }',
+      '/* permit obsolete conversion or assessment callback */'],
+    ['if (!alive.current || activity && !current(attempt)) { stream.getTracks().forEach(t => t.stop()); return; }',
+      'if (!alive.current) { stream.getTracks().forEach(t => t.stop()); return; }'],
+    ['if (!activity || !current() || !owns(saved) || !saved.blob || saved.submitted) return;',
+      'if (!activity || !saved?.blob) return;'],
+  ]){
+    const changed=r4bSource.replace(before,after);
+    assert.notEqual(changed,r4bSource,'Exercise an actual R4B fence: '+before);
+    assert.throws(()=>r4bCheck(changed));
+  }
+});
+
+test('R4B leaves save, recovery, archive and retry helper protocols byte-identical',()=>{
+  for(const marker of ['root.KGRatingSave=','root.KGLevelState=',
+    "  const PREFIX='kg-chart-preference-recovery-v1:',ARCHIVE='kg-chart-preference-archive-v1:';",
+    '  root.KGPreferenceSave={createStore,parseState,read,save,validate,typingKey,instant,']){
+    const changed=r3aHelper.replace(marker,marker+' /* changed */');
+    assert.notEqual(changed,r3aHelper,marker);
+    assert.throws(()=>assertR4BReviewScope(r4aSource,r4bSource,r3aHelper,changed));
+  }
+});
+
+test('R4B file scope excludes offline data, helpers, workflows, dependencies, SQL and separate phases',()=>{
+  assert.doesNotThrow(()=>assertR4BReviewFiles([
+    'index.html','tools/tests/u4b2b3d-quiz-ui-browser.mjs',
+    'tools/check-f1-review-scope.mjs','tools/tests/u4b2b3d-review-scope.test.mjs',
+    'docs/U4B2B3D-QUIZ-SAVE-CORRECTION.md',
+  ]));
+  for(const path of ['offline/runtime.js','offline/sw.js','offline/tests/typing-topic.test.mjs',
+    'js/kg-quiz-save.js','js/kg-audio.js','js/kg-learner-access.js','js/kg-sentence-access.js',
+    '.github/workflows/kg-dual-edition.yml','package.json','package-lock.json',
+    'sql/new-migration.sql','supabase/functions/test/index.ts','docs/R4B.md','docs/F4.md'])
+    assert.throws(()=>assertR4BReviewFiles(['index.html',path]),path);
 });
