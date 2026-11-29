@@ -12,13 +12,14 @@ const workflows=[
 ].map(name=>'.github/workflows/'+name+'.yml');
 const backend='.github/workflows/kg-u4b2-backend.yml';
 const historical='tools/tests/u4b2b3d-review-scope.test.mjs';
+const dispatcher='tools/check-f1-review-scope.mjs';
 const additions=[
   'tools/check-f3a-enrollment-scope.mjs',
   'tools/tests/u4b2-f3a-atomic-enrollment.sql',
   'tools/tests/u4b2-f3a-atomic-enrollment.py',
   'docs/U4B2B3D-F3A-ATOMIC-ENROLLMENT.md',
 ];
-const expectedPaths=[...workflows,backend,historical,...additions].sort();
+const expectedPaths=[...workflows,backend,historical,dispatcher,...additions].sort();
 function replaceOne(s,from,to){
   assert.equal(s.split(from).length,2,'Expected one exact reviewed seam: '+from);
   return s.replace(from,()=>to);
@@ -42,6 +43,10 @@ function checkPaths(paths){
     'F3A admits only four new fixture/record files, the exact backend append, and historical CI compatibility');
 }
 function checkHistorical(before,after){
+  const dispatcherSeam="  if(base===F2E2G_REVIEW_BASE){\n    assertF2E2gWorktree(base);";
+  const dispatcherReplacement="  if(base==='6e58acbf25cc584c292b25ed0bfad65d8f934477'){\n    assert.equal(before,after,'F3A must preserve the entire merged learner source');\n  } else if(base===F2E2G_REVIEW_BASE){\n    assertF2E2gWorktree(base);";
+  assert.equal(after(dispatcher),replaceOne(before(dispatcher),dispatcherSeam,dispatcherReplacement),
+    'Earlier dispatch branches remain exact; F3A requires byte-identical learner source');
   assert.equal(after(historical),replaceOne(before(historical),historicalSeam,historicalReplacement),
     'Every previous assertion must remain intact; freeze only its F2E2g input reader');
   assert.equal(after(backend),replaceOne(before(backend),destroy,step+destroy),
