@@ -170,6 +170,8 @@ jobs:
           set -euo pipefail
           docker exec -i kg-u4b2-test-db psql -X -v ON_ERROR_STOP=1 -U postgres -d kg_u4b2_fixture < tools/tests/u4b2-f2e2g-admin-controls.sql
           timeout 240s python3 tools/tests/u4b2-f2e2g-admin-controls.py
+      - name: Seed fictional pre-F3A history for F3C reconciliation
+        run: docker exec -i kg-u4b2-test-db psql -X -v ON_ERROR_STOP=1 -U postgres -d kg_u4b2_fixture < tools/tests/u4b2-f3c-historical-seed.sql
       - name: Verify F3A atomic restricted enrollment and identity races
         run: |
           set -euo pipefail
@@ -180,6 +182,11 @@ jobs:
           set -euo pipefail
           docker exec -i kg-u4b2-test-db psql -X -v ON_ERROR_STOP=1 -U postgres -d kg_u4b2_fixture < tools/tests/u4b2-f3b-learner-lifecycle.sql
           timeout 240s python3 tools/tests/u4b2-f3b-learner-lifecycle.py
+      - name: Verify F3C historical identity and receipt reconciliation
+        run: |
+          set -euo pipefail
+          docker exec -i kg-u4b2-test-db psql -X -v ON_ERROR_STOP=1 -U postgres -d kg_u4b2_fixture < tools/tests/u4b2-f3c-reconciliation.sql
+          timeout 240s python3 tools/tests/u4b2-f3c-reconciliation.py
       - name: Destroy synthetic database
         if: always()
         run: docker rm -f kg-u4b2-test-db || true
