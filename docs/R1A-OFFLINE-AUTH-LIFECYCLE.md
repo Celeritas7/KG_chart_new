@@ -16,3 +16,6 @@ The first submitted head `4160106e2725ef33c7b57dbcd1c9134a0decf919` failed the l
 
 ## Boundaries
 No SQL, schema, dependencies, restricted activation, release settings, or existing recovery/queue protocol changes. No real account, database, media, permission or installed-data operations. R1B, R2A, R3 and all later corrections remain separate. Restricted access remains NO-GO.
+
+## Second submitted-head result
+Commit `8dd513c025b79469a3122312f2c4ee9d7a603a54`: 14/15 checks passed; the full build/browser job [failed](https://github.com/Celeritas7/KG_chart_new/actions/runs/46219513122/job/141210892614). All existing C3B migration cases and the first two R1A cases passed. The A→B→C held-lock test reached the expected runtime owner but timed out waiting for the learning header. The separate offline edition reads the locally installed language catalogue; only A had a fixture pack. Seed distinct owner-scoped B/C language packs without enrolling them, assert the visible email and exact local pack and ratings ownership for every successful login, and retain failure diagnostics. This correction changes the fixture and documentation only, not the runtime or checks. Verification of the corrected head remains pending.

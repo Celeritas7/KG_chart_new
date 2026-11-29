@@ -37,7 +37,7 @@ function installSDK() {
   let heldSession=null, heldApproval=null, heldTransaction=null, hold=config.hold||null;
   let aborted=0, committed=0;
   const result=data=>({data,error:null});
-  const langs=[{code:'my',name_english:'Burmese',is_active:true,sort_order:1}];
+  const language=id=>({code:id===B?'ja':id===C?'zh':'my',name_english:id===B?'Japanese':id===C?'Chinese':'Burmese',is_active:true,sort_order:1});
   const emit=(id,event=id?'SIGNED_IN':'SIGNED_OUT',stale=false)=>{
     if(!stale)owner=id;
     for(const callback of [...callbacks])callback(event,session(id));
@@ -79,7 +79,7 @@ function installSDK() {
     from(table){
       let single=false;
       const query={
-        then(resolve,reject){return Promise.resolve(result(single?null:table==='kg_chart_languages'?langs:[])).then(resolve,reject);},
+        then(resolve,reject){return Promise.resolve(result(single?null:table==='kg_chart_languages'?[language(owner)]:[])).then(resolve,reject);},
         single(){single=true;return query;},maybeSingle(){single=true;return query;},
       };
       for(const key of ['select','eq','in','is','order','limit','range','neq','gt','gte','lt','lte','upsert','insert','update','delete','match','filter','not'])
@@ -132,7 +132,7 @@ function installSDK() {
 const rootHook=";{const original=window.ReactDOM.createRoot;window.ReactDOM.createRoot=function(...args){const root=original.apply(this,args);window.__r1a.unmount=()=>root.unmount();return root;};}\n";
 async function seed(page){
   await page.goto(origin+'/__r1a_seed__');
-  await page.evaluate(async({A,email})=>{
+  await page.evaluate(async({A,B,C,email})=>{
     const db=await new Promise((resolve,reject)=>{
       const q=indexedDB.open('kg-chart-offline-v1',1);
       q.onupgradeneeded=()=>{q.result.createObjectStore('kv');q.result.createObjectStore('outbox',{keyPath:'id'});};
@@ -147,12 +147,23 @@ async function seed(page){
         kg_chart_languages:[{code:'my',name_english:'Burmese',is_active:true,sort_order:1}],
         kg_chart_settings:[{key:'kg_private_visibility:my',value:{contract:1,topics:[],groups:[]}}],
       }},'pack:r1a-pack');
+      // Separate offline edition reads its own saved catalogue, not the SDK
+      // catalogue. Give B/C distinct pre-existing packs without pre-enrolling
+      // either account; enrollment, revocation and identity are still tested.
+      for(const [id,lang,name] of [[B,'ja','Japanese'],[C,'zh','Chinese']]){
+        const pointer='r1a-pack-'+lang;
+        kv.put(pointer,'active:'+id+':'+lang);
+        kv.put({ownerId:id,schemaVersion:1,lang,data:{
+          kg_chart_languages:[{code:lang,name_english:name,is_active:true,sort_order:1}],
+          kg_chart_settings:[{key:'kg_private_visibility:'+lang,value:{contract:1,topics:[],groups:[]}}],
+        }},'pack:'+pointer);
+      }
       kv.put([{user_id:A,vocabulary_id:'r1a-word',rating:4}],'rows:'+A+':kg_chart_user_ratings');
       tx.objectStore('outbox').put({id:'r1a-event',ownerId:A,table:'kg_chart_user_ratings',kind:'upsert',sequence:1,
         at:'2026-11-18T00:00:00Z',row:{user_id:A,vocabulary_id:'r1a-word',rating:4}});
       tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error);
     });db.close();
-  },{A,email:email(A)});
+  },{A,B,C,email:email(A)});
 }
 const state=page=>page.evaluate(async({A,B,C})=>{
   const db=await new Promise((resolve,reject)=>{
@@ -175,6 +186,10 @@ const ownerIs=async(page,id)=>{
   await header(page).waitFor({timeout:15000});
   const menu=page.getByRole('button',{name:'👤',exact:true});
   await menu.click();await page.getByText(email(id),{exact:true}).waitFor();await menu.click();
+  assert.deepEqual(await page.evaluate(()=>window.KGOffline.status().readyLanguages),[id===A?'my':id===B?'ja':'zh']);
+  const ratings=await page.evaluate(()=>window.KGOffline.client.from('kg_chart_user_ratings').select('*'));
+  assert.equal(ratings.error,null);
+  assert.deepEqual(ratings.data,id===A?[{user_id:A,vocabulary_id:'r1a-word',rating:4}]:[]);
 };
 const assertRetained=s=>{
   assert.equal(s.pack,'r1a-pack');
@@ -214,7 +229,10 @@ async function scenario(name,config,run){
     });
     await seed(page);await page.goto(origin+'/',{waitUntil:'domcontentloaded'});
     await wait(page,()=>window.__r1a?.stats().subscriptions===1);
-    await run(page);
+    try{await run(page);}catch(error){
+      const diagnostic=await page.evaluate(()=>({root:document.querySelector('#root')?.innerText?.slice(0,1200),memory:window.KGOffline?.status(),sdk:window.__r1a?.stats()})).catch(()=>null);
+      console.error('R1A fictional fixture diagnostic',edition,name,JSON.stringify(diagnostic));throw error;
+    }
     console.log('PASS R1A',edition,name);
   }finally{await context.close();}
 }
@@ -245,7 +263,7 @@ try{
         const s=await state(page);assert.equal(s.active,target);assert.equal(s.sdk.owner,target);assertRetained(s);
         assert.equal(s.a.unlocked,target===A);
         if(target===A)assert(s.memory.readyLanguages.includes('my'));
-        else assert.equal(s.memory.readyLanguages.length,0);
+        else assert.deepEqual(s.memory.readyLanguages,['zh']);
       });
       await scenario('held enrollment B -> '+(target===A?'A':'C'),{online:false,sdkOwner:A},async page=>{
         await ownerIs(page,A);
