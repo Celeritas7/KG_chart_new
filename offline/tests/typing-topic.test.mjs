@@ -21,9 +21,11 @@ function page(saved, languageCode='my') {
   const React={
     createElement:(type,props,...children)=>({type,props:props||{},children}),
     useContext:c=>c, useRef:value=>refs[refCursor++]||=( {current:value} ),
+    useLayoutEffect(){},
   };
   const ctx={React,RulesContext:rules,PrivateLessonsContext:priv,LANGUAGE_FONTS:{},
     KGPreferenceContext:null,KGMediaScopeContext:null,useContext:c=>c,
+    KGStudyActivityContext:null,
     TYPING_SETTINGS_KEY:'settings',TYPING_DURATIONS:[30,60],TYPING_LANG_TAGS:{my:'my-MM'},
     useState(initial){const i=cursor++;if(!(i in states))states[i]=typeof initial==='function'?initial():initial;return [states[i],v=>{states[i]=typeof v==='function'?v(states[i]):v;}];},
     useEffect(){},useMemo:fn=>fn(),useCallback:fn=>fn,

@@ -197,8 +197,10 @@ function installFakeClient() {
     return state.ratingVersions[id];
   };
   let release;
+  const mediaCalls = [];
   const api = {
     snapshot: () => copy(state),
+    mediaCalls: () => copy(mediaCalls),
     fault: (table, mode) => { state.faults.push({table, mode}); persist(); },
     permit: value => { state.permitted = value; persist(); },
     destination: value => { state.destination = value; persist(); },
@@ -590,7 +592,7 @@ function installFakeClient() {
       return chain;
     },
   };
-  // Only the whole-App R1 route uses these controlled auth/session boundaries.
+  // Only the whole-App R1/R4A route uses these controlled auth/session boundaries.
   // Earlier component fixtures retain their original injected test contexts.
   if (new URLSearchParams(location.search).get('kind') === 'auth') {
     const other = '11000000-0000-4000-8000-000000000002';
@@ -639,7 +641,9 @@ function installFakeClient() {
     state.tables.kg_chart_languages = [{code:'my',name_english:'Burmese',is_active:true,sort_order:1}];
     state.tables.kg_chart_topics = [{id:'food',sort_order:1,title_english:'Food',
       translations:[{language_code:'my',title_native:'Food',question_native:'Which?',question_english:'Which?'}]}];
-    state.tables.kg_chart_vocabulary = words.map(w=>({...w,translations:[{language_code:'my',...w.translation}]}));
+    state.tables.kg_chart_vocabulary = words.map(w=>({...w,
+      ...(initial?.r4aImageAsset?{image_filename:'r4a-protected-fixture.png'}:{}),
+      translations:[{language_code:'my',...w.translation}]}));
     for (const table of ['kg_chart_settings','kg_chart_topic_unlocks','kg_chart_progress_resets','kg_chart_topic_completions']) state.tables[table]=[];
     window.__fakeClient = {...original,
       auth:{
@@ -654,24 +658,23 @@ function installFakeClient() {
           topics:[{language_code:'my',topic_id:'food'}],
           features:state.owner===owner?['chart',initial?.r4aMode==='typing'?'quiz.typing':'quiz.words']:['chart'],
         },error:null});
-        if(name==='kg_chart_my_private_lesson_visibility')return {data:{contract:1,topics:[],groups:[]},error:null};
+        if(name==='kg_chart_my_private_lesson_visibility')return request('private',{data:{contract:1,topics:[],groups:[]},error:null});
         if(name==='kg_chart_u3c2_my_sentence_groups')return {data:null,error:{message:'No sentence scope'}};
         if(name==='kg_chart_is_admin')return {data:false,error:null};
-        if(name==='kg_chart_f2_my_completion_path')return {data:{
+        if(name==='kg_chart_f2_my_completion_path')return request('path',{data:{
           owner_id:state.owner,language_code:'my',permission_revision:17,reset_at:null,
           bypass:false,unlocks:[],rules:{min_attempts:1,quiz_types:['native_to_image']},
           topics:[{topic_id:'food',version:0,complete:false,completed_at:null,eligible_at:state.pathEligible}],counts:[]
-        },error:null};
-        if(name==='kg_chart_f2_my_preferences')return {data:{
-          owner_id:state.owner,permission_revision:17,version:0,audio_voice:'f',audio_muted:false,typing_best:{}
-        },error:null};
+        },error:null});
+        if(name==='kg_chart_f2_my_preferences')return request('preferences',await original.rpc(name,args));
+        if(name==='kg_chart_f2_level_state')return request('level',await original.rpc(name,args));
         return original.rpc(name,args);
       }
     };
   }
   window.KGAudio = {
-    subscribe: () => () => {}, getVersion: () => 0, stop() {}, play() { return false; },
-    autoPlay() {}, has: () => false, stateOf: () => '', toast() {},
+    subscribe: () => () => {}, getVersion: () => 0, stop() {}, play(...args) { mediaCalls.push({kind:'play',args:copy(args)});return false; },
+    autoPlay(...args) { mediaCalls.push({kind:'autoPlay',args:copy(args)}); }, has: () => false, stateOf: () => '', toast() {},
     canUsePublicMedia: () => true, requireVerifiedMediaPolicy() {},
     setVerifiedMediaPolicy() {}, loadManifest() {}, initPrefs() {},
     setPreferenceScope() {}, applyPreferenceState() {},
@@ -1159,60 +1162,429 @@ try {
   },false,{authHolds:[]});
 
 
-  // R4A: actual AuthProvider/AuthGate/AppContent with held access replies.
-  // Forward regressions; the reviewed application is expected to fail.
+  // R4A: actual AuthProvider/AuthGate/AppContent with held access and
+  // dependent read replies. No component state or authorization is injected.
+  const r4aInitial=mode=>({r4aMode:mode,local:{kg_chart_view:'quiz',kg_chart_quiz_mode:mode,
+    ...(mode==='typing'?{kg_chart_typing:{mode:'copy',source:'words',duration:60,topicId:'all',languageCode:'my'}}:{})}});
   const r4aPending=page=>page.evaluate(()=>Object.fromEntries(
-    Object.keys(localStorage).filter(k=>k.startsWith('kg-chart-quiz-recovery-v1:'))
+    Object.keys(localStorage).filter(k=>/^kg-chart-(quiz|timed-quiz|colour-quiz|rating|completion|preference|flag)-recovery-v1:/.test(k))
       .sort().map(k=>[k,localStorage.getItem(k)])));
-  const r4aRefresh=async(page,trigger)=>{
+  const r4aMedia=page=>page.evaluate(()=>window.__kgF1.mediaCalls());
+  const r4aNoMutations=async page=>{
+    await noMutations(page);
+    const db=await snapshot(page);
+    assert.equal(db.flagRequests.length,0,'No flag submission during verification');
+    assert.equal(db.levelRequests.filter(r=>r.name!==levelStateRpc).length,0,'No difficulty mutation during verification');
+  };
+  const r4aRefresh=async(page,trigger,exclude=null)=>{
     await hold(page,'access');
     if(trigger==='token')await emit(page,authA,'TOKEN_REFRESHED');
     else await page.evaluate(type=>window.dispatchEvent(new Event(type)),trigger);
-    return held(page,'access',authA);
+    return held(page,'access',authA,exclude);
   };
-  for(const trigger of ['focus','online','token']){
-    await scenario('R4A real App retains answered MCQ on equivalent '+trigger+' refresh','auth',async page=>{
+  const r4aStart=async(page,mode)=>{
+    if(mode==='words'){
       await verifiedLevel(page);
       await page.getByRole('button',{name:/^Start Quiz/}).click();
       const prompt=page.getByText(/^Native [0-3]$/).first();
       await prompt.waitFor();
       const native=(await prompt.textContent()).trim();
-      await page.getByRole('button',{name:new RegExp('Word '+native.slice(-1)+'$')}).click();
-      const feedback=page.getByText('✅ Correct!',{exact:true});
-      await feedback.waitFor();
-      const original=await r4aPending(page);
-      assert.equal(Object.keys(original).length,1,'Capture the original answered draft before refresh');
-      const reply=await r4aRefresh(page,trigger);
-      await page.getByText('Verifying learning access...',{exact:true}).waitFor();
-      await page.keyboard.press('Enter');
-      assert.deepEqual(await r4aPending(page),original,'Unverified interaction cannot alter the draft');
-      await noMutations(page);
-      await releaseAuth(page,reply);
-      await feedback.waitFor();
-      assert.equal((await prompt.textContent()).trim(),native);
+      const selected=page.getByRole('button',{name:new RegExp('Word '+native.slice(-1)+'$')});
+      await selected.click();
+      await page.getByText('✅ Correct!',{exact:true}).waitFor();
+      return {mode,native,selectedClass:await selected.getAttribute('class'),original:await r4aPending(page)};
+    }
+    await page.getByText('Personal preferences verified.',{exact:true}).waitFor();
+    await page.getByRole('button',{name:'Start',exact:true}).click();
+    const input=page.getByRole('textbox',{name:'Type here'});
+    const native=await page.locator('[aria-label^="Native "]').getAttribute('aria-label');
+    await input.fill(native);
+    await input.fill('Nat');
+    assert.equal(await input.inputValue(),'Nat');
+    const original=await r4aPending(page);
+    assert.equal(Object.keys(original).length,1,'An actual completed word captures the typing session identity');
+    return {mode,native,original};
+  };
+  const r4aHidden=async(page,mode)=>{
+    assert.equal(await (mode==='typing'?page.getByRole('textbox',{name:'Type here'}):
+      page.getByText('✅ Correct!',{exact:true})).isVisible(),false,'Captured study content stays inaccessible while unverified');
+    assert.equal(await page.getByRole('button',{name:'← Back',exact:true}).isVisible(),false);
+  };
+  const r4aBlocked=async(page,captured)=>{
+    await page.getByText('Verifying learning access...',{exact:true}).waitFor();
+    await r4aHidden(page,captured.mode);
+    const media=await r4aMedia(page);
+    await page.keyboard.press('1');await page.keyboard.press('Enter');await page.keyboard.press('r');
+    await page.keyboard.type('X');
+    assert.deepEqual(await r4aPending(page),captured.original,'Unverified input cannot rewrite, seal or submit original events');
+    assert.deepEqual(await r4aMedia(page),media,'Unverified keyboard input cannot start protected media');
+    await r4aNoMutations(page);
+  };
+  const r4aResumed=async(page,captured)=>{
+    if(captured.mode==='words'){
+      await page.getByText('✅ Correct!',{exact:true}).waitFor();
+      assert.equal((await page.getByText(/^Native [0-3]$/).first().textContent()).trim(),captured.native);
       await page.getByText('1 / 4',{exact:true}).waitFor();
-      assert.deepEqual(await r4aPending(page),original,'Same-scope refresh must preserve original session and answers');
-      await noMutations(page);
-      await page.getByRole('button',{name:/^Next Question/}).click();
-      await page.getByText('2 / 4',{exact:true}).waitFor();
-    },true,{r4aMode:'words',local:{kg_chart_view:'quiz',kg_chart_quiz_mode:'words'}});
-    await scenario('R4A real App retains unfinished typing on equivalent '+trigger+' refresh','auth',async page=>{
-      await page.getByText('Personal preferences verified.',{exact:true}).waitFor();
-      await page.getByRole('button',{name:'Start',exact:true}).click();
+      const selected=page.getByRole('button',{name:new RegExp('Word '+captured.native.slice(-1)+'$')});
+      assert.equal(await selected.getAttribute('class'),captured.selectedClass,'The same selected answer and feedback remain');
+    }else{
       const input=page.getByRole('textbox',{name:'Type here'});
-      await input.fill('Nat');
-      assert.equal(await input.inputValue(),'Nat');
+      await input.waitFor();assert.equal(await input.inputValue(),'Nat');
+    }
+    assert.deepEqual(await r4aPending(page),captured.original,'Equivalent verification preserves IDs, owners, revisions, values and timestamps');
+    await r4aNoMutations(page);
+  };
+  for(const trigger of ['focus','online','token'])for(const mode of ['words','typing']){
+    await scenario('R4A real App retains '+(mode==='words'?'answered MCQ':'unfinished typing')+' on equivalent '+trigger+' refresh','auth',async page=>{
+      const captured=await r4aStart(page,mode);
+      if(mode==='typing'&&trigger==='focus')await page.locator('input[aria-label="Type here"]').evaluate(el=>
+        el.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true,data:'Nat'})));
       const reply=await r4aRefresh(page,trigger);
-      await page.getByText('Verifying learning access...',{exact:true}).waitFor();
-      await page.keyboard.type('X');
-      await noMutations(page);
+      await r4aBlocked(page,captured);
+      if(mode==='typing'&&trigger==='focus')await page.locator('input[aria-label="Type here"]').evaluate(el=>
+        el.dispatchEvent(new CompositionEvent('compositionend',{bubbles:true,data:'Nat'})));
       await releaseAuth(page,reply);
-      await input.waitFor();
-      assert.equal(await input.inputValue(),'Nat','Equivalent verification must not discard partial text');
-      await noMutations(page);
-    },true,{r4aMode:'typing',local:{kg_chart_view:'quiz',kg_chart_quiz_mode:'typing',
-      kg_chart_typing:{mode:'copy',source:'words',duration:60,topicId:'all',languageCode:'my'}}});
+      await r4aResumed(page,captured);
+      if(mode==='words'){
+        await page.getByRole('button',{name:/^Next Question/}).click();
+        await page.getByText('2 / 4',{exact:true}).waitFor();
+      }else if(trigger==='focus'){
+        // Composition can end while the native input is suspended. The next
+        // noncomposing key must use ordinary matching, not a stale IME flag.
+        await page.getByRole('textbox',{name:'Type here'}).fill('X');
+        await page.getByText('88%',{exact:true}).waitFor();
+        assert.deepEqual(await r4aPending(page),captured.original);
+      }
+    },true,r4aInitial(mode));
   }
+
+  await scenario('R4A real App suspends an active flag portal without losing its editor or quiz draft','auth',async page=>{
+    const captured=await r4aStart(page,'words');
+    const rootBefore=await page.locator('#root').evaluate(el=>({inert:el.getAttribute('inert'),hidden:el.getAttribute('aria-hidden')}));
+    await page.getByTitle('Flag wrong Devanagari, word, picture…',{exact:true}).last().click();
+    const editor=page.locator('[data-kg-modal][aria-label="Flag for review"]');
+    await editor.waitFor();
+    await editor.locator('textarea').fill('Retain this composed report 日本語 မြန်မာ');
+    await editor.locator('textarea').evaluate(el=>
+      el.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true,data:'日本語'})));
+    const reply=await r4aRefresh(page,'focus');
+    await page.getByText('Verifying learning access...',{exact:true}).waitFor();
+    assert.equal(await editor.isVisible(),false,'The portal must be hidden with the suspended protected study tree');
+    await page.keyboard.press('Escape');await page.keyboard.press('Enter');await page.keyboard.type('X');
+    await editor.locator('textarea').evaluate(el=>
+      el.dispatchEvent(new CompositionEvent('compositionend',{bubbles:true,data:'日本語'})));
+    assert.deepEqual(await r4aPending(page),captured.original);
+    await r4aNoMutations(page);
+    await releaseAuth(page,reply);
+    await editor.waitFor();
+    assert.equal(await editor.locator('textarea').inputValue(),'Retain this composed report 日本語 မြန်မာ');
+    assert.equal(await page.locator('#root').evaluate(el=>el.inert&&el.getAttribute('aria-hidden')==='true'),true);
+    await page.keyboard.press('Escape');
+    await editor.waitFor({state:'hidden'});
+    assert.deepEqual(await page.locator('#root').evaluate(el=>({inert:el.getAttribute('inert'),hidden:el.getAttribute('aria-hidden')})),rootBefore);
+    await r4aResumed(page,captured);
+  },true,r4aInitial('words'));
+
+  await scenario('R4A real App pauses the MCQ clock and replay media through held verification','auth',async page=>{
+    const began=Date.now();await page.clock.setFixedTime(began);
+    await verifiedLevel(page,'Normal');
+    await page.getByRole('button',{name:/Listen → Image/}).click();
+    await page.getByRole('button',{name:/^Start Quiz/}).click();
+    await page.getByText('20s',{exact:true}).waitFor();
+    await page.keyboard.press('r');
+    const media=await r4aMedia(page);
+    assert.ok(media.some(call=>call.kind==='play'),'Replay uses the actual media boundary before suspension');
+    await page.clock.setFixedTime(began+3000);
+    await page.getByText('17s',{exact:true}).waitFor();
+    const original=await r4aPending(page);
+    const reply=await r4aRefresh(page,'focus');
+    await page.getByText('Verifying learning access...',{exact:true}).waitFor();
+    await page.keyboard.press('1');await page.keyboard.press('r');
+    await page.clock.setFixedTime(began+123000);
+    // The real interval continues to tick against fixed Date; an unpaused
+    // timeout would record a wrong answer during this held network reply.
+    await page.waitForTimeout(250);
+    assert.deepEqual(await r4aPending(page),original);
+    assert.deepEqual(await r4aMedia(page),media);
+    await r4aNoMutations(page);
+    await releaseAuth(page,reply);
+    await page.getByText('17s',{exact:true}).waitFor();
+    await page.getByText('1 / 4',{exact:true}).waitFor();
+    await page.clock.setFixedTime(began+125000);
+    await page.getByText('15s',{exact:true}).waitFor();
+    assert.deepEqual(await r4aPending(page),original,'Only active elapsed time can trigger the original question timeout');
+    await page.clock.setFixedTime(began+140000);
+    await page.getByText(/Time.s up/).waitFor();
+    const draft=Object.values(await r4aPending(page)).map(JSON.parse)[0];
+    assert.equal(draft.answers.length,1);assert.equal(draft.answers[0].answer_text,'timeout');
+    assert.equal(draft.sealed,false);await r4aNoMutations(page);
+  },true,{...r4aInitial('words'),level:{level:2,unlocked:2,version:0}});
+
+  await scenario('R4A real App pauses typing time without resetting or inventing saved elapsed time','auth',async page=>{
+    const began=Date.now();await page.clock.setFixedTime(began);
+    const captured=await r4aStart(page,'typing');
+    await page.clock.setFixedTime(began+3000);
+    await page.getByText('57s',{exact:true}).waitFor();
+    const reply=await r4aRefresh(page,'online');
+    await r4aBlocked(page,captured);
+    await page.clock.setFixedTime(began+123000);await page.waitForTimeout(250);
+    assert.deepEqual(await r4aPending(page),captured.original);
+    await r4aNoMutations(page);
+    await releaseAuth(page,reply);await r4aResumed(page,captured);
+    await page.getByText('57s',{exact:true}).waitFor();
+    await page.clock.setFixedTime(began+125000);
+    await page.getByText('55s',{exact:true}).waitFor();
+    await page.getByRole('button',{name:'← Back',exact:true}).click();
+    await page.getByText('✓ Results saved',{exact:true}).waitFor();
+    const db=await snapshot(page),wire=db.requests.filter(r=>r.table==='kg_chart_f2_save_timed_quiz');
+    assert.equal(wire.length,1,'Only an explicit finish after reverification submits the captured typing run');
+    const original=JSON.parse(Object.values(captured.original)[0]);
+    assert.equal(wire[0].args.p_session.id,original.id);
+    assert.equal(wire[0].args.p_session.time_spent_seconds,5,'Suspended wall time is excluded from saved elapsed time');
+    assert.deepEqual(wire[0].args.p_answers,original.answers);
+    assert.equal(db.preferenceRequests.filter(r=>r.name==='kg_chart_f2_patch_preferences').length,0,
+      'A captured preference baseline from before verification is retained for explicit exact retry');
+    const pending=Object.entries(await r4aPending(page)).filter(([key])=>key.startsWith('kg-chart-preference-recovery-v1:'));
+    assert.equal(pending.length,1);
+    const preference=JSON.parse(pending[0][1]);
+    assert.equal(preference.ownerId,authA);assert.equal(preference.revision,17);assert.equal(preference.expectedVersion,0);
+    assert.deepEqual(preference.originalState,{audio_voice:'f',audio_muted:false,typing_best:{'my|copy|words':null}});
+    const metric=Object.values(preference.patch.typing_best)[0];
+    assert.equal(metric.last,84,'Seven typed characters over five active seconds produce 84 CPM');
+    await page.getByRole('button',{name:'Retry exact preference change',exact:true}).click();
+    await page.getByText('Preference change confirmed.',{exact:true}).waitFor();
+    const patches=(await snapshot(page)).preferenceRequests.filter(r=>r.name==='kg_chart_f2_patch_preferences');
+    assert.equal(patches.length,1);
+    assert.equal(patches[0].args.p_event_id,preference.eventId);
+    assert.equal(patches[0].args.p_expected_version,preference.expectedVersion);
+    assert.deepEqual(patches[0].args.p_patch,preference.patch,'Explicit retry preserves the original metric, timestamp and baseline');
+  },true,r4aInitial('typing'));
+
+  for(const mode of ['words','typing'])await scenario('R4A real App '+mode+' survives dependent reads that finish after main access','auth',async page=>{
+    const captured=await r4aStart(page,mode);
+    const kinds=['private','path','preferences',...(mode==='words'?['level']:[])];
+    for(const dependency of kinds)await hold(page,dependency);
+    const reply=await r4aRefresh(page,'focus');
+    await r4aBlocked(page,captured);
+    await releaseAuth(page,reply);
+    // Each outstanding dependency is released separately. A late loading
+    // transition must not recreate the active study tree or discard its draft.
+    assert.deepEqual(await r4aPending(page),captured.original);
+    for(const kind of kinds){
+      const dependency=await held(page,kind,authA);
+      assert.deepEqual(await r4aPending(page),captured.original);
+      await r4aNoMutations(page);
+      await releaseAuth(page,dependency);
+      assert.deepEqual(await r4aPending(page),captured.original);
+    }
+    await r4aResumed(page,captured);
+  },true,r4aInitial(mode));
+
+  for(const mode of ['words','typing'])for(const change of ['failure','denial','revision','removed grant']){
+    await scenario('R4A real App '+mode+' blocks stale study after '+change,'auth',async page=>{
+      const captured=await r4aStart(page,mode),reply=await r4aRefresh(page,'focus');
+      await r4aBlocked(page,captured);
+      const policy={contract:1,mode:'restricted',revision:change==='revision'?18:17,server_enforced:true,
+        languages:change==='denial'?[]:['my'],topics:change==='denial'?[]:[{language_code:'my',topic_id:'food'}],
+        features:change==='denial'?[]:change==='removed grant'?['chart']:['chart',mode==='typing'?'quiz.typing':'quiz.words']};
+      await releaseAuth(page,reply,change==='failure'?{data:null,error:{message:'Synthetic failed verification'}}:{data:policy,error:null});
+      await r4aHidden(page,mode);
+      const media=await r4aMedia(page);
+      await page.keyboard.press('Enter');await page.keyboard.press('1');await page.keyboard.press('r');
+      assert.deepEqual(await r4aPending(page),captured.original,'Changed or unverified scope cannot rebase, seal, replay or remove the captured event');
+      assert.deepEqual(await r4aMedia(page),media);
+      await r4aNoMutations(page);
+      if(change==='failure'||change==='denial'){
+        await page.getByRole('button',{name:'Sign out',exact:true}).click();
+        await welcome(page).waitFor();
+        assert.equal(await page.evaluate(()=>window.__kgAuth.signouts()),1,'The failure screen retains a working sign-out action');
+        assert.deepEqual(await r4aPending(page),captured.original);
+      }
+    },true,r4aInitial(mode));
+  }
+
+  for(const mode of ['words','typing'])await scenario('R4A real App '+mode+' rejects changed private visibility after an equivalent main reply','auth',async page=>{
+    const captured=await r4aStart(page,mode);
+    await hold(page,'private');
+    const reply=await r4aRefresh(page,'focus');
+    await r4aBlocked(page,captured);
+    await releaseAuth(page,reply);
+    const dependent=await held(page,'private',authA);
+    await releaseAuth(page,dependent,{data:{contract:1,topics:['food'],groups:[]},error:null});
+    await page.getByRole('heading',{name:'No permitted topics',exact:true}).waitFor();
+    await r4aHidden(page,mode);
+    await page.keyboard.press('Enter');await page.keyboard.press('1');
+    assert.deepEqual(await r4aPending(page),captured.original,'A dependent visibility change cannot adopt the old protected content or rewrite its work');
+    await r4aNoMutations(page);
+  },true,r4aInitial(mode));
+
+  for(const [mode,dependency] of [['words','preferences'],['typing','preferences'],['words','level']]){
+    await scenario('R4A real App '+mode+' fails closed with a usable exit after '+dependency+' verification fails','auth',async page=>{
+      const captured=await r4aStart(page,mode),reply=await r4aRefresh(page,'focus');
+      await r4aBlocked(page,captured);
+      // Install this hold only after the main reply is known pending, so it
+      // belongs to the new dependent scope created by main reverification.
+      await hold(page,dependency);
+      await releaseAuth(page,reply);
+      const dependent=await held(page,dependency,authA);
+      await releaseAuth(page,dependent,{data:null,error:{message:'Synthetic dependent verification failure'}});
+      await page.getByRole('heading',{name:'Study access unavailable',exact:true}).waitFor();
+      await r4aHidden(page,mode);
+      await page.keyboard.press('Enter');await page.keyboard.press('1');
+      assert.deepEqual(await r4aPending(page),captured.original,'A failed dependent verification cannot authorize, seal or rewrite the captured run');
+      await r4aNoMutations(page);
+      await page.getByRole('button',{name:'Sign out',exact:true}).click();
+      await welcome(page).waitFor();
+      assert.equal(await page.evaluate(()=>window.__kgAuth.signouts()),1);
+      assert.deepEqual(await r4aPending(page),captured.original);
+    },true,r4aInitial(mode));
+  }
+
+  await scenario('R4A real App still saves the original answered quiz when navigating normally to Chart','auth',async page=>{
+    const captured=await r4aStart(page,'words');
+    const draft=JSON.parse(Object.values(captured.original)[0]);
+    await page.getByRole('button',{name:/📊\s*Chart/}).click();
+    await page.locator('#chart-card-22000000-0000-4000-8000-000000000001').waitFor();
+    await page.waitForFunction(()=>window.__kgF1.snapshot().requests.some(r=>r.table==='kg_chart_f2_save_recovery_quiz'));
+    await page.waitForFunction(()=>!Object.keys(localStorage).some(key=>key.startsWith('kg-chart-quiz-recovery-v1:')));
+    const writes=(await snapshot(page)).requests;
+    assert.equal(writes.length,1);
+    assert.equal(writes[0].table,'kg_chart_f2_save_recovery_quiz');
+    const wireDraft={...draft,sealed:true};delete wireDraft.saveContext;
+    assert.deepEqual(writes[0].args.p_draft,wireDraft);
+    assert.equal(writes[0].args.p_expected_revision,17);
+  },true,r4aInitial('words'));
+
+  await scenario('R4A real App typing recall never publishes a public image fallback during main verification','auth',async page=>{
+    const imageRequests=[];
+    page.on('request',request=>{if(request.url().includes('r4a-protected-fixture.png'))imageRequests.push(request.url());});
+    await page.evaluate(()=>{
+      window.__r4aImageSources=[];
+      const inspect=node=>{
+        const images=node.nodeType===1?[...(node.matches('img[src]')?[node]:[]),...node.querySelectorAll('img[src]')]:[];
+        for(const image of images)if(image.getAttribute('src').includes('r4a-protected-fixture.png'))
+          window.__r4aImageSources.push(image.getAttribute('src'));
+      };
+      new MutationObserver(records=>records.forEach(record=>{
+        inspect(record.target);record.addedNodes.forEach(inspect);
+      })).observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:['src']});
+    });
+    await page.getByText('Personal preferences verified.',{exact:true}).waitFor();
+    await page.getByRole('button',{name:'Start',exact:true}).click();
+    const input=page.getByRole('textbox',{name:'Type here'});
+    const meaning=(await page.getByText(/^Word [0-3]$/).first().textContent()).trim();
+    await input.fill('Native '+meaning.slice(-1));await input.fill('Nat');
+    const captured={mode:'typing',original:await r4aPending(page)};
+    assert.equal(Object.keys(captured.original).length,1);
+    await page.getByRole('img',{name:'Image unavailable',exact:true}).waitFor();
+    const reply=await r4aRefresh(page,'focus');await r4aBlocked(page,captured);
+    assert.equal(await page.locator('img[src*="r4a-protected-fixture.png"]').count(),0);
+    await releaseAuth(page,reply);await r4aResumed(page,captured);
+    assert.deepEqual(await page.evaluate(()=>window.__r4aImageSources),[],
+      'Even a transient hidden img must not adopt a public URL when the live media policy becomes null');
+    assert.deepEqual(imageRequests,[],'The browser must not request the fake protected asset through a public fallback');
+  },true,{...r4aInitial('typing'),r4aImageAsset:true,local:{...r4aInitial('typing').local,
+    kg_chart_typing:{mode:'recall',source:'words',duration:60,topicId:'all',languageCode:'my'}}});
+
+  await scenario('R4A activation-off real App keeps an authorized legacy save through a same-owner token event','auth',async page=>{
+    await page.getByRole('button',{name:/^Start Quiz/}).click();
+    await page.locator('button').filter({has:page.locator('img')}).first().click({trial:true});
+    const native=(await page.getByText(/^Native [0-3]$/).first().textContent()).trim();
+    await page.getByRole('button',{name:new RegExp('Word '+native.slice(-1)+'$')}).click();
+    await page.getByText('✅ Correct!',{exact:true}).waitFor();
+    await page.evaluate(table=>window.__kgF1.fault(table,'hold'),sessions);
+    await page.getByRole('button',{name:'← Back',exact:true}).click();
+    await page.waitForFunction(table=>window.__kgF1.snapshot().requests.some(r=>r.table===table),sessions);
+    const original=Object.values(await r4aPending(page)).map(JSON.parse)[0];
+    assert.equal(original.sealed,true);
+    await emit(page,authA,'TOKEN_REFRESHED');await header(page).waitFor();
+    await page.evaluate(()=>window.__kgF1.release());
+    await page.waitForFunction(()=>!Object.keys(localStorage).some(key=>key.startsWith('kg-chart-quiz-recovery-v1:')));
+    const db=await snapshot(page);
+    assert.equal(db.requests.filter(r=>r.table===sessions).length,1);
+    assert.equal(db.requests.filter(r=>r.table===answers).length,1);
+    assert.deepEqual(db.tables[sessions],[original.session]);
+    assert.deepEqual(db.tables[answers],original.answers);
+    assert.equal(await page.evaluate(()=>window.__kgAuth.requests().filter(r=>r.kind==='access').length),0,
+      'Activation-off behavior must not acquire a permission snapshot or new save gate');
+  },false,{...r4aInitial('words'),policyState:'legacy'});
+
+  for(const mode of ['words','typing'])for(const transition of ['sign-out','A to B','A to B to A']){
+    await scenario('R4A real App '+mode+' fences captured study and late replies across '+transition,'auth',async page=>{
+      const captured=await r4aStart(page,mode),old=await r4aRefresh(page,'focus');
+      await r4aBlocked(page,captured);
+      let latest;
+      if(transition==='sign-out'){
+        await emit(page,null);await welcome(page).waitFor();
+      }else if(transition==='A to B'){
+        await emit(page,authB);await ownerIs(page,'b@example.invalid');
+      }else{
+        await hold(page,'access');
+        await page.evaluate(()=>{window.__kgAuth.emit(window.__kgAuth.b);window.__kgAuth.emit(window.__kgAuth.a);});
+        latest=await held(page,'access',authA,old.id);
+      }
+      await releaseAuth(page,old);
+      await r4aHidden(page,mode);
+      await page.keyboard.press('Enter');await page.keyboard.press('1');
+      assert.deepEqual(await r4aPending(page),captured.original);
+      await r4aNoMutations(page);await noSignout(page);
+      if(latest){
+        await releaseAuth(page,latest);
+        await page.getByRole('button',{name:mode==='typing'?'Start':/^Start Quiz/,exact:mode==='typing'}).waitFor();
+        await r4aHidden(page,mode);
+        assert.deepEqual(await r4aPending(page),captured.original,'A new auth epoch cannot adopt or replay an earlier A run');
+        await r4aNoMutations(page);
+      }
+    },true,r4aInitial(mode));
+  }
+
+  for(const mode of ['words','typing'])await scenario('R4A real App '+mode+' ignores an older held access reply after a newer refresh','auth',async page=>{
+    const captured=await r4aStart(page,mode),old=await r4aRefresh(page,'focus');
+    await r4aBlocked(page,captured);
+    const latest=await r4aRefresh(page,'online',old.id);
+    await releaseAuth(page,old,{data:null,error:{message:'Obsolete denied response'}});
+    await r4aBlocked(page,captured);
+    await releaseAuth(page,latest);await r4aResumed(page,captured);
+  },true,r4aInitial(mode));
+
+  await scenario('R4A real App fences an earlier quiz save reply and its automatic callbacks during verification','auth',async page=>{
+    await verifiedLevel(page);
+    await page.evaluate(()=>window.__kgF1.fault('kg_chart_f2_save_recovery_quiz','hold'));
+    await page.getByRole('button',{name:/^Start Quiz/}).click();
+    for(let index=0;index<4;index++){
+      await page.getByText((index+1)+' / 4',{exact:true}).waitFor();
+      await page.locator('button').filter({has:page.locator('img')}).first().click({trial:true});
+      const native=(await page.getByText(/^Native [0-3]$/).first().textContent()).trim();
+      const answer=index===0?(Number(native.slice(-1))+1)%4:Number(native.slice(-1));
+      await page.getByRole('button',{name:new RegExp('Word '+answer+'$')}).click();
+      await page.getByText(index===0?/^❌ Wrong!/:/^✅ Correct!/).waitFor();
+      await page.getByRole('button',{name:index===3?/^See Results/:/^Next Question/}).click();
+    }
+    await page.getByText('Quiz Completed!',{exact:true}).waitFor();
+    await page.waitForFunction(()=>window.__kgF1.snapshot().requests.some(r=>r.table==='kg_chart_f2_save_recovery_quiz'));
+    const original=await r4aPending(page);
+    assert.equal(Object.keys(original).length,1);
+    const draft=JSON.parse(Object.values(original)[0]);
+    assert.equal(draft.sealed,true);assert.equal(draft.answers.length,4);
+    assert.equal(draft.session.correct_answers,3,'A wrong answer would trigger the actual automatic rating callback if unfenced');
+    const writes=async()=>{
+      const db=await snapshot(page);
+      return {quiz:db.requests,ratings:db.ratingRequests.filter(r=>r.name==='kg_chart_f2_save_progress'),
+        levels:db.levelRequests.filter(r=>r.name!==levelStateRpc),
+        path:db.pathRequests.filter(r=>r.name==='kg_chart_f2_complete_topic'),
+        preferences:db.preferenceRequests.filter(r=>r.name==='kg_chart_f2_patch_preferences'),flags:db.flagRequests};
+    };
+    const before=await writes(),reply=await r4aRefresh(page,'focus');
+    await page.getByText('Verifying learning access...',{exact:true}).waitFor();
+    await page.evaluate(()=>window.__kgF1.release());
+    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+    assert.deepEqual(await r4aPending(page),original,'The old response cannot clear recovery while authorization is unresolved');
+    assert.deepEqual(await writes(),before,'No automatic difficulty, rating, completion or preference mutation from the obsolete callback');
+    await releaseAuth(page,reply);
+    await page.getByText('Quiz Completed!',{exact:true}).waitFor();
+    assert.deepEqual(await r4aPending(page),original,'Equivalent resumption does not revive or automatically replay the old save attempt');
+    assert.deepEqual(await writes(),before);
+  },true,r4aInitial('words'));
 
   for (const kind of ['word', 'sentence']) {
     await scenario(`${kind}: failed session, visible unsaved state, repeated retry clicks`, kind, async page => {

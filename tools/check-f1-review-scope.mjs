@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {execFileSync} from 'node:child_process';
 import {pathToFileURL} from 'node:url';
+import {createHash} from 'node:crypto';
 
 const ranges = [
   ['    function useLearningPath(', '\n    function LockedTopicPanel('],
@@ -452,6 +453,84 @@ function assertR3AFileScope(base){
   for(const path of paths)assert(R3A_ALLOWED_FILES.has(path),'Unreviewed R3A file: '+path);
 }
 
+// R4A has four new, explicitly bounded continuity helpers. All existing
+// source, including the exact added callsite fences and retained-tree wiring,
+// is fingerprinted after removing those helpers. This is intentionally stricter
+// than opening the whole access hook, save controller, quiz or AppContent.
+// Refresh the callsite pin only after reviewing each change against the base;
+// never derive an expected fingerprint from the file being checked at runtime.
+const R4A_REVIEW_BASE='a7a4f307a669566a0be5b6c61cb2facfbdf3ac63';
+const R4A_BASE_SOURCE_SHA256='cd858316835a799de0ada5cd73ed679172d17aa99a3ee71a757184e570ce01f0';
+const R4A_REVIEWED_CALLSITES_SHA256='2c7a50335a8f9ec0ec2f0b124a0a4ffcad515b0e6fb092f777bd5188aa831cf1';
+const R4A_ALLOWED_FILES=new Set([
+  'index.html','tools/tests/u4b2b3d-quiz-ui-browser.mjs',
+  'offline/tests/typing-topic.test.mjs',
+  'tools/check-f1-review-scope.mjs','tools/tests/u4b2b3d-review-scope.test.mjs',
+  'docs/U4B2B3D-QUIZ-SAVE-CORRECTION.md',
+]);
+const R4A_NEW_BLOCKS=[
+  [
+    "    // R4A: a retained study tree is presentation, never an authorization cache.\n",
+    "    function useLearnerAccess(user) {"
+  ],
+  [
+    "      // R4A: retain the opening order and editor state while verification\n",
+    "      let rootState = null, revision = 0, redirecting = false;"
+  ],
+  [
+    "      const hold = () => {\n",
+    "      const add = entry => {"
+  ],
+  [
+    "      // R4A: keep only captured word/typing presentation through verification.\n",
+    "      let screen = null;"
+  ]
+];
+const sourceFingerprint=source=>createHash('sha256').update(source).digest('hex');
+function r4aReviewedCallsites(source){
+  for(const [first,last] of R4A_NEW_BLOCKS){
+    const start=uniquePosition(source,first),end=uniquePosition(source,last);
+    assert(end>start,'Invalid R4A continuity boundary');
+    source=source.slice(0,start)+source.slice(end);
+  }
+  return source;
+}
+export function assertR4AReviewScope(before,after,helperBefore,helperAfter){
+  assert.equal(sourceFingerprint(before),R4A_BASE_SOURCE_SHA256,'R4A requires the reviewed merged R3A checkpoint');
+  uniquePosition(after,'const U3C1_SCOPED_UI_ENABLED = false;');
+  assert.equal(sourceFingerprint(r4aReviewedCallsites(after)),R4A_REVIEWED_CALLSITES_SHA256,
+    'R4A must preserve the exact reviewed callsite fences and all source outside its new continuity helpers');
+  assert.equal(helperAfter,helperBefore,'R4A must preserve every save, recovery and archive protocol byte');
+}
+// The extracted legacy TypingView fixture needs only the new context and
+// layout-hook stub. Its topic, storage and producer assertions stay exact.
+export function assertR4ATypingFixtureScope(before,after){
+  const insertions=[
+    ['    useContext:c=>c, useRef:value=>refs[refCursor++]||=( {current:value} ),\n','    useLayoutEffect(){},\n'],
+    ['    KGPreferenceContext:null,KGMediaScopeContext:null,useContext:c=>c,\n','    KGStudyActivityContext:null,\n'],
+  ];
+  let expected=before;
+  for(const [anchor,addition] of insertions){
+    uniquePosition(before,anchor);uniquePosition(after,anchor+addition);
+    expected=expected.replace(anchor,anchor+addition);
+  }
+  assert.equal(after,expected,'R4A may add only legacy fixture context/layout stubs, preserving every existing assertion');
+}
+export function assertR4AReviewFiles(paths){
+  for(const path of paths)assert(R4A_ALLOWED_FILES.has(path),'Unreviewed R4A file: '+path);
+}
+function assertR4AFileScope(base){
+  const paths=execFileSync('git',['diff','--name-only',base,'HEAD'],{encoding:'utf8'}).trim().split('\n').filter(Boolean);
+  assertR4AReviewFiles(paths);
+  const typingFixture='offline/tests/typing-topic.test.mjs';
+  const originalFixture=execFileSync('git',['show',base+':'+typingFixture],{encoding:'utf8'});
+  assertR4ATypingFixtureScope(originalFixture,readFileSync(typingFixture,'utf8'));
+  for(const path of ['js/kg-quiz-save.js','offline/runtime.js','js/kg-audio.js']){
+    const original=execFileSync('git',['show',base+':'+path],{encoding:'utf8',maxBuffer:1024*1024});
+    assert.equal(readFileSync(path,'utf8'),original,'R4A must preserve '+path);
+  }
+}
+
 export function assertF1ReviewScope(before, after) {
   assert(after.includes('const U3C1_SCOPED_UI_ENABLED = false;'), 'Restricted UI activation must remain OFF');
   assert.equal(normalizeF1Source(after), normalizeF1Source(before),
@@ -520,6 +599,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       const original=execFileSync('git',['show',base+':'+path],{encoding:'utf8',maxBuffer:1024*1024});
       assert.equal(readFileSync(path,'utf8'),original,'R3A must preserve '+path);
     }
+  } else if(base===R4A_REVIEW_BASE){
+    const helperBefore=execFileSync('git',['show',base+':js/kg-quiz-save.js'],{encoding:'utf8',maxBuffer:1024*1024});
+    assertR4AReviewScope(before,after,helperBefore,readFileSync('js/kg-quiz-save.js','utf8'));
+    assertR4AFileScope(base);
   } else assertF1ReviewScope(before, after);
   const audioBefore = execFileSync('git', ['show', `${base}:js/kg-audio.js`], {encoding: 'utf8', maxBuffer: 1024 * 1024});
   if(base===R1A_REVIEW_BASE||base===R1B_REVIEW_BASE||base===R2A_REVIEW_BASE||base===R3_REVIEW_BASE||base===R2B_REVIEW_BASE)assert.equal(audioBefore,readFileSync('js/kg-audio.js','utf8'),'R1A/R1B/R2A/R3/R2B audio source must be unchanged');

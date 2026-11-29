@@ -1,9 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {assertF1ReviewScope,assertAudioPreferenceReviewScope,assertR1ReviewScope,assertR2ReviewScope,assertR1ARuntimeReviewScope,assertR1BRuntimeReviewScope,assertR2AReviewScope,assertR3ReviewScope,assertR2BReviewScope,assertR3AReviewScope} from '../check-f1-review-scope.mjs';
+import {execFileSync} from 'node:child_process';
+import {assertF1ReviewScope,assertAudioPreferenceReviewScope,assertR1ReviewScope,assertR2ReviewScope,assertR1ARuntimeReviewScope,assertR1BRuntimeReviewScope,assertR2AReviewScope,assertR3ReviewScope,assertR2BReviewScope,assertR3AReviewScope,assertR4AReviewScope,assertR4AReviewFiles,assertR4ATypingFixtureScope} from '../check-f1-review-scope.mjs';
 
-const source = readFileSync(new URL('../../index.html', import.meta.url), 'utf8');
+// Historical guards retain their original wiring fixtures. R4A has its own
+// independent current-source contract and cannot broaden a prior exception.
+const source = execFileSync('git', ['show', 'a7a4f307a669566a0be5b6c61cb2facfbdf3ac63:index.html'],
+  {cwd:new URL('../..',import.meta.url),encoding:'utf8',maxBuffer:4*1024*1024});
+const r4aSource = readFileSync(new URL('../../index.html', import.meta.url), 'utf8');
 const audioSource = readFileSync(new URL('../../js/kg-audio.js', import.meta.url), 'utf8');
 
 test('reviewed F1 recovery and quiz behavior can change without broadening the surrounding source scope', () => {
@@ -498,4 +503,135 @@ test('R3A protects provenance validation remote save protocols helper neighbors 
     assert.notEqual(edited,source);
     assert.throws(()=>assertR3AReviewScope(source,edited,r3aHelper,r3aHelper));
   }
+});
+
+
+const r4aCheck=after=>assertR4AReviewScope(source,after,r3aHelper,r3aHelper);
+test('R4A accepts only its merged checkpoint, bounded new helpers and reviewed existing callsites',()=>{
+  assert.doesNotThrow(()=>r4aCheck(r4aSource));
+  for(const marker of [
+    '    const KGStudyActivityContext = React.createContext(null);',
+    '      const holds = new Set();',
+    '        const lease = {};',
+    '      const studyFrame = React.useRef(null), studySerial = React.useRef(0);',
+  ]){
+    const changed=r4aSource.replace(marker,marker+' /* reviewed new continuity helper */');
+    assert.notEqual(changed,r4aSource,marker);
+    assert.doesNotThrow(()=>r4aCheck(changed));
+  }
+  assert.throws(()=>assertR4AReviewScope(source+'\n',r4aSource,r3aHelper,r3aHelper),
+    'A different baseline cannot inherit the R4A exception');
+  assert.throws(()=>r4aCheck(source),'The old source alone is not the implemented correction');
+});
+
+test('R4A new helper boundaries fail closed when missing, duplicated, reordered or moved over protected source',()=>{
+  const bounds=[
+    ['    // R4A: a retained study tree is presentation, never an authorization cache.\n','    function useLearnerAccess(user) {'],
+    ['      // R4A: retain the opening order and editor state while verification\n','      let rootState = null, revision = 0, redirecting = false;'],
+    ['      const hold = () => {\n','      const add = entry => {'],
+    ['      // R4A: keep only captured word/typing presentation through verification.\n','      let screen = null;'],
+  ];
+  for(const [first,last] of bounds){
+    for(const marker of [first,last]){
+      assert.ok(r4aSource.includes(marker));
+      assert.throws(()=>r4aCheck(r4aSource.replace(marker,'/* missing R4A boundary */')));
+      assert.throws(()=>r4aCheck(r4aSource+'\n'+marker));
+    }
+    const moved=r4aSource.replace(first,'').replace(last,last+'\n'+first);
+    assert.throws(()=>r4aCheck(moved),'Reordering continuity boundaries must not hide existing source');
+  }
+  const moved=r4aSource.replace(bounds[0][0],'').replace('    function AuthProvider({ children }) {',
+    bounds[0][0]+'    function AuthProvider({ children }) {');
+  assert.throws(()=>r4aCheck(moved),'The study helper cannot absorb the R1 authentication provider');
+});
+
+test('R4A preserves R1 authority, R2 focus and queue, R4B groups, F4 navigation and mutation payloads',()=>{
+  for(const [before,after] of [
+    ['const U3C1_SCOPED_UI_ENABLED = false;','const U3C1_SCOPED_UI_ENABLED = true;'],
+    ['    function AuthProvider({ children }) {','    function AuthProvider({ children }) { /* unauthorized */'],
+    ['    function AuthGate({ children }) {','    function AuthGate({ children }) { /* unauthorized */'],
+    ['const current = call => !stopped && call === sequence && isCurrentAuth(owner, authGeneration);',
+      'const current = call => !stopped && call === sequence;'],
+    ['    function useSentenceTopicAccess(user, languageCode, policy) {','    function useSentenceTopicAccess(user, languageCode, policy) { /* R4B */'],
+    ['    function Header({','    function Header(/* F4 */{'],
+    ['onViewChange={view => { if (window.KGLearnerAccess.canView(policy, view)) setActiveView(view); }}',
+      'onViewChange={view => { setActiveView(view); }}'],
+    ["onGoQuiz={window.KGLearnerAccess.canView(policy, 'quiz') ? () => setActiveView('quiz') : null}",
+      "onGoQuiz={() => setActiveView('quiz')}"],
+    ['          controls[next].focus();','          controls[next].focus({preventScroll:true});'],
+    ['      const focusInside=()=>((busy || cancelButton.current?.disabled)?dialog.current:cancelButton.current)?.focus();',
+      '      const focusInside=()=>dialog.current?.focus();'],
+    ['        (close || dialog.current)?.focus();','        (close || dialog.current)?.focus({preventScroll:true});'],
+    ['        queue.push(entry);','        queue.unshift(entry);'],
+    ['if (composing.current ||','if (false ||'],
+    ['quizSaveStore.start({ ownerId: user.id, languageCode, kind, session, colourMode,',
+      'quizSaveStore.start({ ownerId: "other", languageCode, kind, session, colourMode,'],
+    ['const sealed = { ...draft, sealed: true };','const sealed = { ...draft, id: crypto.randomUUID(), sealed: true };'],
+    ['quizSaveStore.append(draftRef.current, answer, seconds)','quizSaveStore.append(draftRef.current, answer, 0)'],
+    ['    const preferenceMemory = new Map();','    const preferenceMemory = new Map(); /* archive mutation */'],
+    ['    function SentenceQuizView(','    function SentenceQuizView(/* outside R4A */'],
+    ['    function SpeakView(','    function SpeakView(/* outside R4A */'],
+    ['    function ColourQuizView(','    function ColourQuizView(/* outside R4A */'],
+  ]){
+    const changed=r4aSource.replace(before,after);
+    assert.notEqual(changed,r4aSource,'Exercise a real protected source boundary: '+before);
+    assert.throws(()=>r4aCheck(changed));
+  }
+});
+
+test('R4A requires exact current authority fences while preserving the entire save helper',()=>{
+  for(const [before,after] of [
+    ['getAccess: () => canStudy(activityTicket) ? accessRef.current : null', 'getAccess: () => accessRef.current'],
+    ['if (!canStudy() || !draft?.answers.length) return;', 'if (!draft?.answers.length) return;'],
+    ['const capturedPolicy = study?.policy || accessRef.current;', 'const capturedPolicy = accessRef.current;'],
+    ['if (!canStudy() || kgModalOpen()) return;', 'if (kgModalOpen()) return;'],
+    ['getScope: () => current(token) && (!study || study.current(activityTicket)) ?', 'getScope: () => current(token) ?'],
+    ['if (study && !study.current() || !restricted || isEmoji || !media?.ownerId || !item?.id ||',
+      'if (!restricted || isEmoji || !media?.ownerId || !item?.id ||'],
+  ]){
+    const changed=r4aSource.replace(before,after);
+    assert.notEqual(changed,r4aSource,before);
+    assert.throws(()=>r4aCheck(changed));
+  }
+  for(const marker of ['root.KGRatingSave=','root.KGLevelState=',
+    "  const PREFIX='kg-chart-preference-recovery-v1:',ARCHIVE='kg-chart-preference-archive-v1:';",
+    '  root.KGPreferenceSave={createStore,parseState,read,save,validate,typingKey,instant,']){
+    const changed=r3aHelper.replace(marker,marker+' /* outside R4A */');
+    assert.notEqual(changed,r3aHelper,marker);
+    assert.throws(()=>assertR4AReviewScope(source,r4aSource,r3aHelper,changed));
+  }
+});
+
+test('R4A file boundary excludes runtime, helpers, workflows, dependencies, schema and separate phase files',()=>{
+  assert.doesNotThrow(()=>assertR4AReviewFiles([
+    'index.html','tools/tests/u4b2b3d-quiz-ui-browser.mjs',
+    'offline/tests/typing-topic.test.mjs',
+    'tools/check-f1-review-scope.mjs','tools/tests/u4b2b3d-review-scope.test.mjs',
+    'docs/U4B2B3D-QUIZ-SAVE-CORRECTION.md',
+  ]));
+  for(const path of ['offline/runtime.js','offline/sw.js','js/kg-quiz-save.js','js/kg-audio.js',
+    'js/kg-learner-access.js','js/kg-sentence-access.js','.github/workflows/kg-dual-edition.yml',
+    'package.json','package-lock.json','sql/new-migration.sql','supabase/functions/test/index.ts',
+    'docs/R4A-PERMISSION-REFRESH-CONTINUITY.md','docs/R4B.md'])
+    assert.throws(()=>assertR4AReviewFiles(['index.html',path]),path);
+});
+
+
+test('R4A adapts the legacy extracted typing fixture without weakening any topic or storage assertions',()=>{
+  const path='offline/tests/typing-topic.test.mjs';
+  const before=execFileSync('git',['show','a7a4f307a669566a0be5b6c61cb2facfbdf3ac63:'+path],
+    {cwd:new URL('../..',import.meta.url),encoding:'utf8'});
+  const after=readFileSync(new URL('../../'+path,import.meta.url),'utf8');
+  assert.doesNotThrow(()=>assertR4ATypingFixtureScope(before,after));
+  for(const [first,last] of [
+    ['    useLayoutEffect(){},\n',''],
+    ['    KGStudyActivityContext:null,\n','    KGStudyActivityContext:{current:()=>true},\n'],
+    ["    assert.equal(p.begun.length,1);","    assert.equal(p.begun.length,0);"],
+    ["    assert.equal(p.begun[0].time_spent_seconds,0);",''],
+  ]){
+    const changed=after.replace(first,last);assert.notEqual(changed,after,first);
+    assert.throws(()=>assertR4ATypingFixtureScope(before,changed));
+  }
+  assert.throws(()=>assertR4ATypingFixtureScope(before,after+'\n    useLayoutEffect(){},\n'));
+  assert.throws(()=>assertR4ATypingFixtureScope(before,after+'\n    KGStudyActivityContext:null,\n'));
 });
