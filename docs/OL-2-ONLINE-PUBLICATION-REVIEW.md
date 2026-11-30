@@ -11,13 +11,15 @@ administrator entry prepares an explicit existing-operator review.
 - Select an existing allowlisted operator; enter their exact independently
   obtained Auth UID and an external ownership-review reference. No identity
   inference, new account, Auth roster query, automatic adoption, or live grant.
-- Choose active languages and explicit visible translated topics. A separate
+- Choose active languages and explicit globally non-hidden translated topics.
+  This preparation does not calculate private-lesson exclusions or effective access. A separate
   chart-only proposal is deliberately conservative. It is not a claim that chart
   controls or media are release-ready. No quiz, typing, colour, pronunciation,
   admin reset, progress, rating or offline feature grant controls are introduced.
 - The sole RPC is the existing OL-1B `kg_chart_ol1b_review_learner`; no mutation
-  endpoint is called or exposed. Verify the authenticated admin UID before and
-  after, rely on the backend verified-admin check, and validate exact target,
+  endpoint is called or exposed. Verify the authenticated admin UID before showing the new selector and before
+  and after the review, clear the projected catalog on auth changes, and rely
+  on the backend verified-admin check for the RPC, and validate exact target,
   confirmation, safe revision/floor and manifest digests. A digest is not
   ownership proof; the reference is administrator-entered, not verified.
 - Changing target, inputs, navigating, closing, auth changes and offline events

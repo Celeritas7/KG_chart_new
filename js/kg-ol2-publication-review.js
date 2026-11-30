@@ -67,8 +67,8 @@
       '<label>External ownership-review reference<input required data-ol2-reference maxlength="500" autocomplete="off" type="text" style="display:block;width:100%;min-width:0"></label>'+
       '<p style="font-size:12px">Obtain the UID and ownership-review reference separately. The history digest checks consistency only; it does not establish ownership.</p>'+
       '<fieldset style="min-width:0"><legend>Selected languages</legend><div data-ol2-languages style="display:grid;gap:8px"></div></fieldset>'+
-      '<fieldset style="min-width:0"><legend>Translated topics</legend><div data-ol2-topics style="display:grid;gap:8px"></div></fieldset>'+
-      '<p>Proposed feature: Chart only. No automatic all-language or all-topic grants.</p>'+
+      '<fieldset style="min-width:0"><legend>Globally available translated topics</legend><div data-ol2-topics style="display:grid;gap:8px"></div></fieldset>'+
+      '<p>Proposed feature: Chart only. No automatic all-language or all-topic grants. Private lesson exclusions and effective access still require server enforcement.</p>'+
       '<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-accent" type="submit">Read history and prepare proposal</button>'+
       '<button class="btn" type="button" data-ol2-close>Close</button></div></form>'+
       '<p role="status" data-ol2-status style="margin-top:12px" aria-live="polite"></p>'+
@@ -77,33 +77,50 @@
       uid=q('[data-ol2-uid]'),reference=q('[data-ol2-reference]'),langs=q('[data-ol2-languages]'),
       topics=q('[data-ol2-topics]'),status=q('[data-ol2-status]'),result=q('[data-ol2-result]'),
       submit=form.querySelector('[type=submit]');
-    let generation=0,disposed=false,locked=false,subscription;
+    let generation=0,disposed=false,locked=false,ready=false,subscription;
     const isCurrent=()=>!disposed&&!locked&&container.isConnected&&current();
     const live=g=>isCurrent()&&generation===g&&navigator.onLine!==false;
-    const clear=message=>{generation++;result.replaceChildren();result.hidden=true;status.textContent=message;submit.disabled=locked;};
+    const clear=message=>{generation++;result.replaceChildren();result.hidden=true;status.textContent=message;submit.disabled=locked||!ready;};
     function lock(message){
       locked=true;clear(message);
       // Sensitive review inputs are not left visible after an account change.
-      select.value='';uid.value='';reference.value='';
-      for(const el of form.querySelectorAll('input'))if(el.type==='checkbox')el.checked=false;
-      topics.replaceChildren();
+      select.replaceChildren();uid.value='';reference.value='';langs.replaceChildren();topics.replaceChildren();
       for(const el of form.querySelectorAll('input,select,button[type=submit]'))el.disabled=true;
     }
     function close(){
       disposed=true;generation++;result.replaceChildren();result.hidden=true;
       subscription?.unsubscribe();window.removeEventListener('offline',offline);
     }
-    function offline(){if(isCurrent())clear('Offline. Review discarded; reconnect and request a fresh review.');}
+    function offline(){if(isCurrent()){if(!ready)lock('Offline before administrator verification. Close and reopen after reconnecting.');else clear('Offline. Review discarded; reconnect and request a fresh review.');}}
     window.addEventListener('offline',offline);
     const first=document.createElement('option');first.value='';first.textContent='Choose an existing learner';select.append(first);
-    for(const u of operators(catalog)){
-      const option=document.createElement('option');option.value=u.email;option.textContent=u.email;select.append(option);
-    }
     const checkbox=(parent,label,value)=>{
       const row=document.createElement('label'),input=document.createElement('input');
       input.type='checkbox';input.value=value;row.append(input,document.createTextNode(' '+label));parent.append(row);return input;
     };
-    for(const l of activeLanguages(catalog))checkbox(langs,l.name_english||l.code,l.code);
+    // Authenticate before projecting the existing admin page's loaded catalog.
+    // Backend verified-admin authority is additionally checked by the review RPC.
+    for(const el of form.querySelectorAll('input,select,button[type=submit]'))el.disabled=true;
+    async function initialise(){
+      const g=generation;
+      status.textContent='Verifying the current administrator…';
+      try{
+        const response=await sb.auth.getUser();
+        if(!isCurrent()||generation!==g)return;
+        if(!live(g)||response?.error||response?.data?.user?.id!==actorId){
+          lock('Current administrator could not be verified. Close and reopen after signing in.');return;
+        }
+        for(const u of operators(catalog)){
+          const option=document.createElement('option');option.value=u.email;option.textContent=u.email;select.append(option);
+        }
+        for(const l of activeLanguages(catalog))checkbox(langs,l.name_english||l.code,l.code);
+        ready=true;
+        for(const el of form.querySelectorAll('input,select,button[type=submit]'))el.disabled=false;
+        status.textContent='Select the exact learner and proposed online scope.';
+      }catch{
+        if(isCurrent()&&generation===g)lock('Current administrator could not be verified. Close and reopen after signing in.');
+      }
+    }
     const checked=el=>[...el.querySelectorAll('input:checked')].map(x=>x.value);
     function updateTopics(){
       const keep=new Set(checked(topics));topics.replaceChildren();
@@ -132,7 +149,7 @@
     }
     async function read(e){
       e.preventDefault();
-      if(!isCurrent()||submit.disabled)return;
+      if(!isCurrent()||!ready||submit.disabled)return;
       clear('');
       if(navigator.onLine===false){status.textContent='Offline. No review requested.';return;}
       let proposal;try{proposal=readIntent();}catch(error){status.textContent=error.message;return;}
@@ -158,7 +175,7 @@
       }
     }
     form.addEventListener('input',e=>{
-      if(!isCurrent())return;
+      if(!isCurrent()||!ready)return;
       if(e.target===select){uid.value='';reference.value='';for(const el of langs.querySelectorAll('input'))el.checked=false;updateTopics();}
       else if(langs.contains(e.target))updateTopics();
       clear('Inputs changed. Request a fresh history review.');
@@ -174,6 +191,7 @@
       subscription=sub?.data?.subscription;
       if(!subscription||typeof subscription.unsubscribe!=='function')lock('Authentication monitoring unavailable. Close and reopen.');
     }catch{lock('Authentication monitoring unavailable. Close and reopen.');}
+    if(!locked)initialise();
     return {close};
   }
   root.KGOL2PublicationReview={intent,verifiedReview,mount};

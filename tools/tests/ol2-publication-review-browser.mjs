@@ -85,7 +85,7 @@ async function scenario(name,run,enabled=true){
     await p.goto(origin+'/kg-chart-admin.html'+(enabled?'?enabled=1':''));
     await p.locator('#badge-topics').getByText('3',{exact:true}).waitFor();
     // Existing sidebar is collapsed on narrow devices; open with the actual menu function.
-    if(!await p.locator('.nav-item[data-page="access"]').isVisible())await p.evaluate(()=>toggleSidebar());
+    if(!await p.locator('#sidebar').evaluate(el=>el.classList.contains('open')))await p.evaluate(()=>toggleSidebar());
     await p.locator('.nav-item[data-page="access"]').click();
     await run(p);
     assert.deepEqual(errors,[]);
@@ -162,6 +162,24 @@ try{
       assert.equal(await result(p).isVisible(),false);assert.equal((await calls(p)).length,1);
     });
   }
+  await scenario('wrong administrator before opening cannot see learner options',async p=>{
+    await p.evaluate(id=>window.__admin.actor(id,'SIGNED_IN'),other);
+    await open(p);
+    await status(p).filter({hasText:'Current administrator could not be verified'}).waitFor();
+    assert.equal(await panel(p).getByLabel('Learner',{exact:true}).locator('option').count(),0);
+    assert.equal(await read(p).isDisabled(),true);assert.deepEqual(await calls(p),[]);
+  });
+  await scenario('delayed initial administrator read cannot project an obsolete catalog',async p=>{
+    await p.evaluate(()=>window.__admin.hold('user'));
+    await open(p);
+    await p.waitForFunction(()=>window.__admin.waiting().some(r=>r.name==='user'));
+    assert.equal(await panel(p).getByLabel('Learner',{exact:true}).locator('option').count(),1);
+    await p.evaluate(id=>window.__admin.actor(id,'SIGNED_IN'),other);
+    await p.evaluate(()=>{const held=window.__admin.waiting().find(r=>r.name==='user');window.__admin.release(held.id);});
+    await status(p).filter({hasText:'Authentication changed'}).waitFor();
+    assert.equal(await panel(p).getByLabel('Learner',{exact:true}).locator('option').count(),0);
+    assert.deepEqual(await calls(p),[]);
+  });
   await scenario('wrong administrator blocks dispatch',async p=>{
     await prepare(p);await p.evaluate(id=>window.__admin.actor(id,'SIGNED_IN'),other);
     assert.equal(await read(p).isDisabled(),true);assert.deepEqual(await calls(p),[]);
@@ -183,6 +201,13 @@ try{
   await scenario('close while pending unsubscribes and does not restore review',async p=>{
     await prepare(p);await p.evaluate(()=>window.__ol2.hold());await read(p).click();await waitHeld(p);
     await panel(p).getByRole('button',{name:'Close',exact:true}).click();await release(p);
+    assert.equal(await panel(p).count(),0);assert.equal(await p.evaluate(()=>window.__admin.subscribers()),0);
+  });
+  await scenario('navigation while pending closes and invalidates review',async p=>{
+    await prepare(p);await p.evaluate(()=>window.__ol2.hold());await read(p).click();await waitHeld(p);
+    // Dispatch the actual navigation action rather than clicking behind the modal.
+    await p.evaluate(()=>document.querySelector('.nav-item[data-page="topics"]').click());
+    await release(p);
     assert.equal(await panel(p).count(),0);assert.equal(await p.evaluate(()=>window.__admin.subscribers()),0);
   });
   await scenario('offline while pending invalidates; explicit reconnect read required',async p=>{
