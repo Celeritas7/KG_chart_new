@@ -111,6 +111,8 @@ jobs:
             RV34_BASELINE="$BASE" node --experimental-strip-types --test tools/tests/u4b2-rv34-pronunciation-edge.test.mjs
           elif [ "$BASE" = "b943c81425e6807ac1dc13d0dc54e36eadc0a336" ]; then
             node tools/check-rv35-receipt-revisions-scope.mjs "$BASE"
+          elif [ "$BASE" = "9e5f5203e60de4c8f7bb3c719c6fec70840d2006" ]; then
+            node tools/check-rv36-safe-revision-limits-scope.mjs "$BASE"
           else
             # Explicit allowlist for U3D1 and the separately reviewed U3D2A source-disabled candidate.
             while IFS= read -r path; do
