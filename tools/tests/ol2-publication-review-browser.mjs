@@ -94,7 +94,7 @@ async function scenario(name,run,enabled=true){
     assert.deepEqual(db.mutations,[],'review never invokes admin mutations');
     assert.deepEqual(db.history,{answers:['old-answer'],ratings:['old-rating'],completions:['old-completion']});
     ++passed;console.log('PASS '+name);
-  }finally{await context.close();}
+  }catch(error){console.error('FAIL '+name+': '+error.message);console.error((await p.locator('body').innerText()).slice(-5500));console.error('Browser errors: '+JSON.stringify(errors));throw error;}finally{await context.close();}
 }
 async function open(p){
   await p.getByRole('button',{name:'Prepare online learner review'}).click();

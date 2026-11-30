@@ -62,9 +62,9 @@
     container.innerHTML='<section data-ol2-review><h2>Prepare online learner review</h2>'+
       '<p>Review only. No learner permission or account will be changed. Chart is a provisional proposal, not a released feature. Quiz, ratings, pronunciation, progress changes and offline tools are not offered here.</p>'+
       '<form data-ol2-form style="display:grid;gap:12px;margin-top:16px">'+
-      '<label>Learner<select required data-ol2-email style="display:block;width:100%"></select></label>'+
-      '<label>Confirmed Auth UID<input required data-ol2-uid type="text" autocomplete="off" spellcheck="false" style="display:block;width:100%;min-width:0"></label>'+
-      '<label>External ownership-review reference<input required data-ol2-reference maxlength="500" autocomplete="off" type="text" style="display:block;width:100%;min-width:0"></label>'+
+      '<div><label for="ol2-learner-email">Learner</label><select id="ol2-learner-email" required data-ol2-email style="display:block;width:100%"></select></div>'+
+      '<div><label for="ol2-learner-uid">Confirmed Auth UID</label><input id="ol2-learner-uid" required data-ol2-uid type="text" autocomplete="off" spellcheck="false" style="display:block;width:100%;min-width:0"></div>'+
+      '<div><label for="ol2-review-reference">External ownership-review reference</label><input id="ol2-review-reference" required data-ol2-reference maxlength="500" autocomplete="off" type="text" style="display:block;width:100%;min-width:0"></div>'+
       '<p style="font-size:12px">Obtain the UID and ownership-review reference separately. The history digest checks consistency only; it does not establish ownership.</p>'+
       '<fieldset style="min-width:0"><legend>Selected languages</legend><div data-ol2-languages style="display:grid;gap:8px"></div></fieldset>'+
       '<fieldset style="min-width:0"><legend>Globally available translated topics</legend><div data-ol2-topics style="display:grid;gap:8px"></div></fieldset>'+
@@ -157,13 +157,13 @@
       try{
         const a=await sb.auth.getUser();
         if(!live(g))return;
-        if(a?.error||a?.data?.user?.id!==actorId)throw Error('administrator');
+        if(a?.error||a?.data?.user?.id!==actorId){lock('Current administrator could not be verified. Close and reopen after signing in.');return;}
         const reply=await sb.rpc('kg_chart_ol1b_review_learner',{p_uid:proposal.p_uid,p_email:proposal.p_email});
         if(!live(g))return;
         if(reply?.error)throw Error('review');
         const b=await sb.auth.getUser();
         if(!live(g))return;
-        if(b?.error||b?.data?.user?.id!==actorId)throw Error('administrator');
+        if(b?.error||b?.data?.user?.id!==actorId){lock('Current administrator could not be verified. Close and reopen after signing in.');return;}
         const plan=verifiedReview(reply?.data,proposal);
         renderProposal(plan);
         status.textContent='History review received. No publication or permission change was requested.';
