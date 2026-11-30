@@ -1,0 +1,105 @@
+name: KG Chart OL-1B - online authorization candidate (no production)
+on:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  ol1b-isolated-production-authorization:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Verify submitted head and bounded phase scope
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          python3 tools/check-ol1b-scope.py
+          grep -Fq 'const U3C1_SCOPED_UI_ENABLED = false;' index.html
+          grep -Fq 'const U3D1_OFFLINE_ACCESS_ENABLED = false;' offline/runtime.js
+          python3 -m py_compile tools/build-ol1b-candidate.py tools/tests/ol1b-concurrency.py
+          python3 tools/build-ol1b-candidate.py > /tmp/kg-chart-ol1b-candidate.sql
+          sha256sum /tmp/kg-chart-ol1b-candidate.sql
+      - name: Start disposable PostgreSQL 17 without database networking
+        run: |
+          set -euo pipefail
+          docker run -d --name kg-ol1b-test-db --network none \
+            -e POSTGRES_PASSWORD=synthetic-ci-only \
+            -e POSTGRES_DB=kg_ol1a_fixture postgres:17-alpine
+          for i in {1..50}; do
+            if docker exec kg-ol1b-test-db psql -X -At -v ON_ERROR_STOP=1 \
+               -U postgres -d kg_ol1a_fixture -c 'SELECT 1' >/dev/null 2>&1; then exit 0; fi
+            sleep 1
+          done
+          exit 1
+      - name: Install full production shape and prove atomic preflight refusal
+        run: |
+          set -euo pipefail
+          psql_db() { docker exec -i kg-ol1b-test-db psql -X -qAt -v ON_ERROR_STOP=1 -U postgres -d "$1"; }
+          psql_db kg_ol1a_fixture < tools/tests/ol1a-production-shape.sql
+          psql_db kg_ol1a_fixture < tools/tests/ol1b-production-shape.sql
+          psql_db kg_ol1a_fixture < sql/kg-chart-ol1a-draft-foundation.sql
+          psql_db kg_ol1a_fixture < tools/tests/ol1b-preservation.sql > /tmp/ol1b-source-before
+          psql_db postgres <<'SQL'
+          CREATE DATABASE kg_ol1b_drift TEMPLATE kg_ol1a_fixture;
+          CREATE DATABASE kg_ol1b_leak TEMPLATE kg_ol1a_fixture;
+          SQL
+          psql_db kg_ol1b_drift <<'SQL'
+          ALTER TABLE public.kg_chart_user_prefs ADD COLUMN unreviewed_column text;
+          SQL
+          if psql_db kg_ol1b_drift < /tmp/kg-chart-ol1b-candidate.sql > /tmp/ol1b-drift 2>&1; then
+            echo 'Unreviewed schema accepted'; exit 1
+          fi
+          grep -Fq 'OL1B source column drift' /tmp/ol1b-drift
+          test "$(psql_db kg_ol1b_drift <<< "SELECT to_regnamespace('kg_chart_ol1b_private') IS NULL;")" = t
+          psql_db kg_ol1b_leak <<'SQL'
+          CREATE ROLE kg_ol1b_inherited NOLOGIN;
+          GRANT kg_ol1b_inherited TO authenticated;
+          ALTER DEFAULT PRIVILEGES FOR ROLE postgres GRANT SELECT ON TABLES TO kg_ol1b_inherited;
+          SQL
+          if psql_db kg_ol1b_leak < /tmp/kg-chart-ol1b-candidate.sql > /tmp/ol1b-leak 2>&1; then
+            echo 'Inherited private privilege accepted'; exit 1
+          fi
+          grep -Eiq 'inherited|effective|private.*privilege|private.*access' /tmp/ol1b-leak
+          test "$(psql_db kg_ol1b_leak <<< "SELECT to_regnamespace('kg_chart_ol1b_private') IS NULL;")" = t
+          psql_db kg_ol1b_leak <<'SQL'
+          REVOKE kg_ol1b_inherited FROM authenticated;
+          DROP OWNED BY kg_ol1b_inherited;
+          DROP ROLE kg_ol1b_inherited;
+          SQL
+          echo 'OL1B_ATOMIC_PREFLIGHT_PASS: schema drift and inherited privilege rejected without partial installation'
+      - name: Verify exact assembled candidate and all online behavior contracts
+        run: |
+          set -euo pipefail
+          psql_fixture() { docker exec -i kg-ol1b-test-db psql -X -qAt -v ON_ERROR_STOP=1 -U postgres -d kg_ol1a_fixture; }
+          psql_fixture < /tmp/kg-chart-ol1b-candidate.sql
+          if psql_fixture < /tmp/kg-chart-ol1b-candidate.sql > /tmp/ol1b-reapply 2>&1; then
+            echo 'Repeat installation unexpectedly accepted'; exit 1
+          fi
+          grep -Fq 'OL1B source function drift' /tmp/ol1b-reapply
+          psql_fixture < tools/tests/ol1b-lifecycle.sql
+          psql_fixture < tools/tests/ol1b-authorization.sql
+          psql_fixture < tools/tests/ol1b-saves.sql
+          psql_fixture < tools/tests/ol1b-save-edge-cases.sql
+          psql_fixture < tools/tests/ol1b-preservation.sql > /tmp/ol1b-source-after
+          diff -u /tmp/ol1b-source-before /tmp/ol1b-source-after
+          test "$(psql_fixture <<< "SELECT count(*) FROM kg_chart_ol1b_private.learners;")" = 0
+          test "$(psql_fixture <<< "SELECT count(*) FROM pg_constraint WHERE conname='kg_ol1a_legacy_only' AND convalidated;")" = 1
+          echo 'OL1B_PRESERVATION_PASS: all 21 source tables, original shapes/policies/triggers, Auth and private-lesson hotfix preserved'
+      - name: Verify actual concurrent source, lifecycle, and learner saves
+        run: timeout 180s python3 tools/tests/ol1b-concurrency.py
+      - name: Save review-only assembled SQL
+        uses: actions/upload-artifact@v4
+        with:
+          name: ol1b-reviewed-sql-${{ github.event.pull_request.head.sha || github.sha }}
+          path: /tmp/kg-chart-ol1b-candidate.sql
+          if-no-files-found: error
+      - name: Dispose fictional database
+        if: always()
+        run: docker rm -f kg-ol1b-test-db || true
+# No Supabase credentials, project writes, production data or deployment action.
