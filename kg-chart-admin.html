@@ -286,6 +286,7 @@ const BUCKET='vocabulary-assets';
 const ADMIN_USER_ID='d469efb7-f9e1-4b49-8b14-75a42b4d22e0';
 const KG_ADMIN_PATH_CONTROLS_ENABLED = false;
 const KG_OL2_ONLINE_REVIEW_ENABLED = false;
+const KG_OL2_ONLINE_PUBLISH_ENABLED = false;
 let ol2Review=null;
 function openOl2Review(){
   if(!KG_OL2_ONLINE_REVIEW_ENABLED||S.page!=='access')return;
@@ -295,6 +296,8 @@ function openOl2Review(){
   ol2Review=window.KGOL2PublicationReview.mount(container,{sb,actorId:ADMIN_USER_ID,
     catalog:{users:S.users,languages:S.languages,topics:S.topics,topicTranslations:S.topicTrans},
     current:()=>S.page==='access'&&document.getElementById('kg-ol2-review')===container,
+    publishInitial:KG_OL2_ONLINE_PUBLISH_ENABLED&&window.KGOL2InitialPublication?
+      (plan,current)=>window.KGOL2InitialPublication.publish({sb,actorId:ADMIN_USER_ID,plan,current}):null,
     onClose:closeModal});
 }
 // F2E2g — bounded, source-disabled administrative path controls.
@@ -2105,5 +2108,6 @@ function renderQuiz(el){
 <script src="./js/kg-admin-access-core.js"></script>
 <script src="./js/kg-admin-access-ui.js"></script>
 <script src="./js/kg-ol2-publication-review.js"></script>
+<script src="./js/kg-ol2-initial-publication.js"></script>
 </body>
 </html>
