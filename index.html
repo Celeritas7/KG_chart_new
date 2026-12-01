@@ -9041,11 +9041,297 @@
       return <div className="min-h-screen bg-jade-700"><AuthModal onClose={() => {}} /></div>;
     }
 
+    // OL-2 online Chart reader: separate from the historical scoped/offline route.
+    // Only a later reviewed release may enable this immutable source flag.
+    const KG_OL2_ONLINE_CHART_ENABLED = false;
+    const OL2_CHART_MAX_REVISION = 9007199254740990;
+    const OL2_CHART_RECHECK_MS = 60000;
+    const ol2ChartUuid = v => typeof v === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(v);
+    const ol2ChartLanguage = v => typeof v === 'string' && /^[a-z]{2,3}$/.test(v);
+    const ol2ChartTopic = v => typeof v === 'string' && v.length > 0 && v.length <= 50 && v === v.trim();
+    const ol2ChartText = v => v === null || typeof v === 'string';
+    const ol2ChartKeys = (v, names) => !!v && typeof v === 'object' && !Array.isArray(v) &&
+      Object.keys(v).length === names.length && names.every(k => Object.hasOwn(v, k));
+    const ol2ChartList = (v, max, valid) => Array.isArray(v) && v.length <= max && v.every(valid);
+    const ol2ChartUnique = values => new Set(values).size === values.length;
+    const ol2ChartSameSet = (a,b) => a.length === b.length && ol2ChartUnique(a) &&
+      ol2ChartUnique(b) && a.every(x => b.includes(x));
+    const ol2ChartKey = (language, topic) => JSON.stringify([language,topic]);
+    const ol2ChartBound = v => new TextEncoder().encode(JSON.stringify(v)).length <= 2097152;
+    const ol2ChartReject = () => { throw Error('Unverified online Chart response'); };
+
+    function ol2ChartParseSnapshot(v) {
+      if (!ol2ChartKeys(v, ['contract','mode','revision','server_enforced','languages','topics','features']) ||
+          v.contract !== 1 || !Number.isSafeInteger(v.revision) || v.revision < 0 ||
+          v.revision > OL2_CHART_MAX_REVISION || !ol2ChartBound(v)) ol2ChartReject();
+      if (v.mode === 'legacy') {
+        if (v.server_enforced !== false || v.languages !== null || v.topics !== null || v.features !== null) ol2ChartReject();
+        return v;
+      }
+      if (v.mode !== 'restricted' || v.server_enforced !== true || v.revision < 1 ||
+          !ol2ChartList(v.languages, 100, ol2ChartLanguage) || !ol2ChartUnique(v.languages) ||
+          !ol2ChartList(v.features, 100, x => typeof x === 'string' && /^[a-z][a-z0-9.]*$/.test(x)) ||
+          !ol2ChartUnique(v.features) || v.features.includes('offline.pack') ||
+          !ol2ChartList(v.topics, 2000, t => ol2ChartKeys(t,['language_code','topic_id']) &&
+            v.languages.includes(t.language_code) && ol2ChartTopic(t.topic_id)) ||
+          !ol2ChartUnique(v.topics.map(t => ol2ChartKey(t.language_code,t.topic_id)))) ol2ChartReject();
+      return v;
+    }
+    function ol2ChartEnvelope(v, names, owner, revision) {
+      return ol2ChartKeys(v,names) && v.contract === 1 && v.mode === 'restricted' &&
+        v.server_enforced === true && ol2ChartUuid(owner) && v.owner_id === owner &&
+        v.permission_revision === revision && Number.isSafeInteger(revision) &&
+        revision >= 1 && revision <= OL2_CHART_MAX_REVISION && ol2ChartBound(v);
+    }
+    function ol2ChartParseCatalog(v, owner, policy) {
+      if (policy.mode !== 'restricted' || !policy.features.includes('chart') ||
+          !ol2ChartEnvelope(v,['contract','mode','server_enforced','owner_id','permission_revision','languages','topics'],owner,policy.revision) ||
+          !ol2ChartList(v.languages,100,l => ol2ChartKeys(l,['code','name_english','name_native','flag_emoji']) &&
+            ol2ChartLanguage(l.code) && typeof l.name_english === 'string' &&
+            ol2ChartText(l.name_native) && ol2ChartText(l.flag_emoji)) ||
+          !ol2ChartSameSet(v.languages.map(l => l.code),policy.languages) ||
+          !ol2ChartList(v.topics,2000,t => ol2ChartKeys(t,['language_code','topic_id','title_native','title_devanagari','pinyin']) &&
+            policy.languages.includes(t.language_code) && ol2ChartTopic(t.topic_id) &&
+            typeof t.title_native === 'string' && ol2ChartText(t.title_devanagari) && ol2ChartText(t.pinyin)) ||
+          !ol2ChartSameSet(v.topics.map(t => ol2ChartKey(t.language_code,t.topic_id)),
+            policy.topics.map(t => ol2ChartKey(t.language_code,t.topic_id)))) ol2ChartReject();
+      return v;
+    }
+    function ol2ChartParseLesson(v, owner, catalog, language, topic) {
+      const expected = catalog.topics.find(t => t.language_code === language && t.topic_id === topic);
+      const header = v?.topic;
+      if (!expected || !ol2ChartEnvelope(v,['contract','mode','server_enforced','owner_id','permission_revision','language_code','topic','words'],owner,catalog.permission_revision) ||
+          v.language_code !== language ||
+          !ol2ChartKeys(header,['topic_id','language_code','title_native','title_devanagari','pinyin','question_english','question_native','question_devanagari','question_pinyin']) ||
+          !Object.keys(expected).every(k => header[k] === expected[k]) ||
+          !['question_english','question_native','question_devanagari','question_pinyin'].every(k => ol2ChartText(header[k])) ||
+          !ol2ChartList(v.words,2000,w => ol2ChartKeys(w,['id','topic_id','language_code','english_text','native_text','devanagari','pinyin']) &&
+            ol2ChartUuid(w.id) && w.language_code === language && w.topic_id === topic &&
+            typeof w.english_text === 'string' && typeof w.native_text === 'string' &&
+            ol2ChartText(w.devanagari) && ol2ChartText(w.pinyin)) ||
+          !ol2ChartUnique(v.words.map(w => w.id))) ol2ChartReject();
+      return v;
+    }
+
+    // One owner/generation-bound controller. A request can only publish into its
+    // own current frame; refreshing, switching selection, sign-out and auth
+    // transitions invalidate all prior work. Nothing is saved to browser storage.
+    function OL2OnlineChartRoute() {
+      const { user, authGeneration, isCurrentAuth, signOut } = useAuth();
+      const owner = user?.id;
+      const controller = React.useRef(null);
+      const [frame,setFrame] = useState(null);
+      React.useLayoutEffect(() => {
+        const c = {view:null};
+        controller.current = c;
+        let sequence = 0, disposed = false, catalog = null;
+        let language = null, topic = null, mode = null;
+        const authCurrent = () => !disposed && controller.current === c && isCurrentAuth(owner,authGeneration);
+        const reachable = () => navigator.onLine !== false && !document.hidden;
+        const current = ticket => authCurrent() && reachable() && ticket === sequence;
+        const publish = data => {
+          if (!authCurrent()) return;
+          c.view = { ...data, owner, generation:authGeneration };
+          setFrame(c.view);
+        };
+        const invalidate = message => {
+          ++sequence;
+          catalog = null;
+          mode = null;
+          window.KGAudio.stop();
+          publish({state:'blocked',message});
+        };
+        const check = ticket => { if (!current(ticket)) ol2ChartReject(); };
+        async function verifyUser(ticket) {
+          check(ticket);
+          const response = await supabase.auth.getUser();
+          check(ticket);
+          if (response?.error || response?.data?.user?.id !== owner) ol2ChartReject();
+        }
+        async function read(ticket,name,args) {
+          await verifyUser(ticket);
+          check(ticket);
+          const response = await supabase.rpc(name,args);
+          check(ticket);
+          if (response?.error) ol2ChartReject();
+          await verifyUser(ticket);
+          check(ticket);
+          return response?.data;
+        }
+        const hasTopic = (cat,lang,id) => cat.topics.some(t => t.language_code === lang && t.topic_id === id);
+        const ready = (loading=false,lesson=null) => publish({state:'ready',catalog,language,topic,loading,lesson});
+        const failed = ticket => {
+          if (!current(ticket)) return;
+          invalidate('Chart access could not be verified. Refresh access to try again.');
+          language = topic = null;
+        };
+        async function openTopic(ticket,cat,lang,id) {
+          try {
+            const body = await read(ticket,'kg_chart_ol2_my_chart_topic',{
+              p_expected_revision:cat.permission_revision,p_language:lang,p_topic:id
+            });
+            const lesson = ol2ChartParseLesson(body,owner,cat,lang,id);
+            check(ticket);
+            if (catalog !== cat || language !== lang || topic !== id) ol2ChartReject();
+            ready(false,lesson);
+          } catch (_) { failed(ticket); }
+        }
+        async function refresh() {
+          if (!authCurrent()) return;
+          const ticket = ++sequence;
+          catalog = null;
+          mode = null;
+          window.KGAudio.stop();
+          if (!reachable()) {
+            publish({state:'blocked',message:'Online Chart requires a visible, connected session. Refresh when online.'});
+            return;
+          }
+          publish({state:'checking'});
+          try {
+            const policy = ol2ChartParseSnapshot(await read(ticket,'kg_chart_u3_my_access_snapshot'));
+            check(ticket);
+            if (policy.mode === 'legacy') {
+              mode = 'legacy';
+              language = topic = null;
+              publish({state:'legacy'});
+              return;
+            }
+            mode = 'restricted';
+            if (!policy.features.includes('chart')) {
+              language = topic = null;
+              publish({state:'blocked',message:'No Chart access assigned. Ask the administrator to review your access.'});
+              return;
+            }
+            const next = ol2ChartParseCatalog(await read(ticket,'kg_chart_ol2_my_chart_catalog'),owner,policy);
+            check(ticket);
+            catalog = next;
+            if (!next.languages.some(l => l.code === language)) {
+              language = next.languages[0]?.code ?? null;
+              topic = null;
+            }
+            if (!hasTopic(next,language,topic)) topic = null;
+            ready(!!topic);
+            if (topic) await openTopic(ticket,next,language,topic);
+          } catch (_) { failed(ticket); }
+        }
+        const actionCurrent = view => authCurrent() && reachable() && c.view === view &&
+          view.state === 'ready' && view.catalog === catalog;
+        c.pickLanguage = (view,lang) => {
+          if (!actionCurrent(view) || !catalog.languages.some(l => l.code === lang)) return;
+          ++sequence;
+          language = lang;
+          topic = null;
+          ready();
+        };
+        c.pickTopic = (view,id) => {
+          if (!actionCurrent(view) || !hasTopic(catalog,language,id)) return;
+          const ticket = ++sequence;
+          topic = id;
+          ready(true);
+          void openTopic(ticket,catalog,language,id);
+        };
+        c.refresh = view => { if (authCurrent() && (!view || c.view === view)) void refresh(); };
+        const onOffline = () => invalidate('Offline. Online Chart content is hidden until access is verified again.');
+        const onVisibility = () => document.hidden ? invalidate('Chart access is paused while this page is hidden.') : void refresh();
+        const onFocus = () => { if (reachable()) void refresh(); };
+        const onPageHide = () => invalidate('Chart access is paused. Refresh before continuing.');
+        const onPageShow = e => { if (e.persisted) void refresh(); };
+        window.addEventListener('offline',onOffline);
+        window.addEventListener('online',onFocus);
+        window.addEventListener('focus',onFocus);
+        window.addEventListener('pagehide',onPageHide);
+        window.addEventListener('pageshow',onPageShow);
+        document.addEventListener('visibilitychange',onVisibility);
+        // Recheck managed/blocked sessions, including revoked permissions. The
+        // legacy route is reclassified on auth/focus/visibility, not on a timer.
+        const timer = setInterval(() => { if (mode !== 'legacy' && reachable()) void refresh(); },OL2_CHART_RECHECK_MS);
+        void refresh();
+        return () => {
+          disposed = true; ++sequence; catalog = null; language = topic = null;
+          clearInterval(timer);
+          window.removeEventListener('offline',onOffline);
+          window.removeEventListener('online',onFocus);
+          window.removeEventListener('focus',onFocus);
+          window.removeEventListener('pagehide',onPageHide);
+          window.removeEventListener('pageshow',onPageShow);
+          document.removeEventListener('visibilitychange',onVisibility);
+          if (controller.current === c) controller.current = null;
+          window.KGAudio.stop();
+        };
+      },[owner,authGeneration,isCurrentAuth]);
+      const c = controller.current;
+      const view = frame && frame === c?.view && frame.owner === owner &&
+        frame.generation === authGeneration && isCurrentAuth(owner,authGeneration) ? frame : null;
+      if (view?.state === 'legacy') return <AppContent />;
+      const selected = view?.state === 'ready' ? view : null;
+      const choices = selected?.catalog.topics.filter(t => t.language_code === selected.language) || [];
+      const lesson = selected?.lesson;
+      const fontClass = LANGUAGE_FONTS[selected?.language] || 'font-body';
+      return (
+        <div data-ol2-online-chart data-ol2-state={view?.state || 'checking'} className="min-h-screen bg-gray-50 text-gray-800">
+          <style>{'body:has([data-ol2-online-chart]) [data-kg-install-prompt]{display:none!important}'}</style>
+          <header className="bg-jade-800 text-white px-4 py-4">
+            <div className="max-w-4xl mx-auto flex flex-wrap items-center justify-between gap-3">
+              <div><h1 className="text-xl font-bold">KG Chart</h1><p className="text-sm">Online learner · Chart</p></div>
+              <div className="flex flex-wrap gap-2">
+                <button type="button" className="px-3 py-2 rounded-lg border border-white" onClick={() => c?.refresh(view)}>Refresh access</button>
+                <button type="button" className="px-3 py-2 rounded-lg border border-white" onClick={() => void signOut()}>Sign out</button>
+              </div>
+            </div>
+          </header>
+          <main className="max-w-4xl mx-auto p-4 space-y-4">
+            <p className="text-sm text-gray-600">Read assigned lessons online. Audio, pictures, learning progress, quizzes and downloads are not available in this reader.</p>
+            {!view || view.state === 'checking' ? <p role="status">Verifying online Chart access…</p> :
+              view.state === 'blocked' ? <p role="alert" className="bg-white rounded-xl border border-gray-200 p-4">{view.message}</p> :
+              <>
+                {selected.catalog.languages.length === 0 ? <p role="status">No assigned languages are available.</p> :
+                  <div className="bg-white rounded-xl border border-gray-200 p-4">
+                    <label htmlFor="ol2-chart-language" className="block font-semibold mb-2">Assigned language</label>
+                    <select id="ol2-chart-language" value={selected.language || ''} className="w-full border rounded-lg p-2"
+                      onChange={e => c.pickLanguage(selected,e.target.value)}>
+                      {selected.catalog.languages.map(l => <option key={l.code} value={l.code}>{l.name_english}</option>)}
+                    </select>
+                    <label htmlFor="ol2-chart-topic" className="block font-semibold mt-4 mb-2">Assigned topic</label>
+                    <select id="ol2-chart-topic" value={selected.topic || ''} className="w-full border rounded-lg p-2"
+                      onChange={e => c.pickTopic(selected,e.target.value)}>
+                      <option value="" disabled>Choose a topic</option>
+                      {choices.map(t => <option key={t.topic_id} value={t.topic_id}>{t.title_native || t.topic_id}</option>)}
+                    </select>
+                    {choices.length === 0 && <p role="status" className="mt-3 text-sm">No available assigned topics for this language.</p>}
+                  </div>}
+                {selected.loading && <p role="status">Verifying selected lesson…</p>}
+                {lesson && <section data-ol2-chart-lesson className="space-y-3" aria-label="Assigned Chart lesson">
+                  <div className="bg-white rounded-xl border border-gray-200 p-4 break-words">
+                    <h2 className={'text-2xl font-bold '+fontClass} lang={selected.language}>{lesson.topic.title_native}</h2>
+                    {lesson.topic.title_devanagari && <p className="font-devanagari text-blue-700">{lesson.topic.title_devanagari}</p>}
+                    {lesson.topic.pinyin && <p>{lesson.topic.pinyin}</p>}
+                    {lesson.topic.question_native && <p className={fontClass} lang={selected.language}>{lesson.topic.question_native}</p>}
+                    {lesson.topic.question_devanagari && <p className="font-devanagari">{lesson.topic.question_devanagari}</p>}
+                    {lesson.topic.question_pinyin && <p>{lesson.topic.question_pinyin}</p>}
+                    {lesson.topic.question_english && <p className="text-gray-600">{lesson.topic.question_english}</p>}
+                  </div>
+                  {lesson.words.length === 0 ? <p role="status">No translated words in this assigned lesson.</p> :
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      {lesson.words.map(w => <article key={w.id} className="bg-white rounded-xl border border-gray-200 p-4 break-words">
+                        <h3 lang={selected.language} className={'text-xl font-semibold '+fontClass}>{w.native_text}</h3>
+                        {w.devanagari && <p className="font-devanagari text-blue-700">{w.devanagari}</p>}
+                        {w.pinyin && <p className="text-sm">{w.pinyin}</p>}
+                        <p className="text-gray-600">{w.english_text}</p>
+                      </article>)}
+                    </div>}
+                </section>}
+              </>}
+          </main>
+        </div>
+      );
+    }
+    // End OL-2 online Chart reader.
+
     function App() {
       return (
         <AuthProvider>
           <AuthGate>
-            <AppContent />
+            {KG_OL2_ONLINE_CHART_ENABLED && !window.KGOffline ? <OL2OnlineChartRoute /> : <AppContent />}
           </AuthGate>
         </AuthProvider>
       );
