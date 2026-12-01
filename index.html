@@ -9337,6 +9337,9 @@
     // OL-2-S4A: one current-lesson text-only word quiz. This does not
     // authorize any other quiz mode, earned progress, or historical reads.
     const KG_OL2_ONLINE_QUIZ_ENABLED = false;
+    // S4B: independently gated Picture → Native mode; no other image mode.
+    const KG_OL2_ONLINE_PICTURE_QUIZ_ENABLED = false;
+    const ol2PictureQuizEnabled = KG_OL2_ONLINE_QUIZ_ENABLED && KG_OL2_ONLINE_MEDIA_ENABLED && KG_OL2_ONLINE_PICTURE_QUIZ_ENABLED;
     function ol2QuizPool(lesson) {
       const rows=(lesson?.words || []).filter(w=>[w.english_text,w.native_text].every(t=>
         typeof t==='string' && t.trim().length>0 && t.length<=1000 && !t.includes('\u0000')));
@@ -9413,8 +9416,23 @@
           const entry=c.flag; c.flag=null;
           entry?.abort.abort();
         };
+        // A quiz has its own single picture slot. Release even a detached
+        // image element, and fence transports that ignore AbortSignal.
+        const clearQuizPicture = entry => {
+          const picture=entry?.picture;
+          if (!picture) return;
+          entry.picture=null;
+          clearTimeout(picture.timer);
+          picture.abort?.abort();
+          if (picture.element) {
+            picture.element.removeAttribute('src');
+            picture.element=null;
+          }
+          if (picture.url) { URL.revokeObjectURL(picture.url); picture.url=null; }
+        };
         const clearQuiz = () => {
           const entry=c.quiz; c.quiz=null;
+          clearQuizPicture(entry);
           entry?.abort.abort();
         };
         const publish = data => {
@@ -9532,10 +9550,11 @@
                 JSON.stringify(c.view.lesson)===JSON.stringify(carry.view.lesson)) {
               // Rebind only after a fresh, exact positive proof. Any aborted
               // POST can have committed; retry the same immutable request.
-              const entry={...carry,view:c.view,abort:new AbortController(),phase:carry.phase==='saving'?'uncertain':carry.phase};
+              const entry={...carry,view:c.view,abort:new AbortController(),picture:null,phase:carry.phase==='saving'?'uncertain':carry.phase};
               quizNotice=null;
               c.view.quizNotice=null;
               c.quiz=entry; quizUpdate(c.view,entry);
+              if (entry.quizType==='image_to_native' && entry.phase==='answering') void loadQuizPicture(c.view,entry);
             }
           } catch (_) { failed(ticket); }
           finally { if (ticket===sequence) suspendedQuiz=null; }
@@ -9546,13 +9565,73 @@
         // quiz. No legacy quiz engine or persistence is mounted here.
         const quizCurrent = (view,entry) => KG_OL2_ONLINE_QUIZ_ENABLED &&
           actionCurrent(view) && view.quizAllowed && quizGrant && !view.loading && !!view.lesson &&
-          entry.view===view && c.quiz===entry && !entry.abort.signal.aborted;
+          entry.view===view && c.quiz===entry && !entry.abort.signal.aborted &&
+          (entry.quizType==='english_to_native' || (entry.quizType==='image_to_native' && ol2PictureQuizEnabled));
         const quizUpdate = (view,entry) => {
           if (quizCurrent(view,entry)) setQuizFrame({view,entry});
         };
-        c.startQuiz = view => {
+        const quizPictureCurrent = (view,entry,picture) => ol2PictureQuizEnabled &&
+          quizCurrent(view,entry) && entry.quizType==='image_to_native' && entry.phase==='answering' &&
+          !!picture && entry.picture===picture && picture.abort && !picture.abort.signal.aborted &&
+          entry.questions[entry.answers.length]===picture.question &&
+          view.lesson.words.some(w=>w.id===picture.question.wordId && w.english_text===picture.question.prompt);
+        const quizPictureDecoded = picture => picture?.state==='ready' && !!picture.element &&
+          picture.element.complete && picture.element.naturalWidth>0 &&
+          picture.element.getAttribute('src')===picture.url;
+        const quizPictureFailed = (view,entry,picture) => {
+          if (!quizPictureCurrent(view,entry,picture)) return;
+          clearQuizPicture(entry);
+          entry.picture={question:picture.question,state:'unavailable'};
+          quizUpdate(view,entry);
+        };
+        async function loadQuizPicture(view,entry) {
+          if (!quizCurrent(view,entry) || entry.quizType!=='image_to_native' ||
+              entry.phase!=='answering' || (entry.picture && entry.picture.state!=='unavailable')) return;
+          const question=entry.questions[entry.answers.length];
+          if (!question || !view.lesson.words.some(w=>w.id===question.wordId && w.english_text===question.prompt)) return;
+          clearQuizPicture(entry);
+          const picture={question,state:'loading',abort:new AbortController(),url:null,element:null,timer:null};
+          entry.picture=picture;
+          picture.timer=setTimeout(()=>quizPictureFailed(view,entry,picture),15000);
+          quizUpdate(view,entry);
+          const checkPicture=()=>{if (!quizPictureCurrent(view,entry,picture)) ol2MediaUnavailable();};
+          const request={permission_revision:view.catalog.permission_revision,language_code:view.language,
+            topic_id:view.topic,word_id:question.wordId,kind:'image',voice:null};
+          try {
+            const blob=await ol2ChartLoadMedia({client:supabase,projectUrl:SUPABASE_URL,anonKey:SUPABASE_ANON_KEY,
+              owner,request,signal:picture.abort.signal,check:checkPicture});
+            checkPicture();
+            picture.url=URL.createObjectURL(blob);
+            picture.state='decoding';
+            quizUpdate(view,entry);
+          } catch(error) {
+            if (!quizPictureCurrent(view,entry,picture)) return;
+            if (error?.message==='denied') {
+              void refresh(null,null,null,'Quiz picture access could not be verified. The unsaved attempt was not retained.');
+              return;
+            }
+            quizPictureFailed(view,entry,picture);
+          }
+        }
+        c.retryQuizPicture = (view,entry) => { void loadQuizPicture(view,entry); };
+        c.bindQuizPicture = (view,entry,picture,element) => {
+          if (!element) return;
+          if (!quizPictureCurrent(view,entry,picture)) { element.removeAttribute('src'); return; }
+          picture.element=element;
+        };
+        c.quizPictureLoaded = (view,entry,picture,element) => {
+          if (!quizPictureCurrent(view,entry,picture) || picture.state!=='decoding' ||
+              picture.element!==element || !element.complete || element.naturalWidth<=0 ||
+              element.getAttribute('src')!==picture.url) return;
+          clearTimeout(picture.timer);
+          picture.state='ready';
+          quizUpdate(view,entry);
+        };
+        c.quizPictureError = quizPictureFailed;
+        c.startQuiz = (view,quizType='english_to_native') => {
           if (!KG_OL2_ONLINE_QUIZ_ENABLED || !actionCurrent(view) || !view.quizAllowed ||
-              !quizGrant || view.loading || !view.lesson || c.quiz) return;
+              !quizGrant || view.loading || !view.lesson || c.quiz ||
+              !(quizType==='english_to_native' || (quizType==='image_to_native' && ol2PictureQuizEnabled))) return;
           const pool=ol2QuizPool(view.lesson);
           if (pool.length<2) return;
           const questions=ol2QuizShuffle(pool).slice(0,10).map(w=>Object.freeze({
@@ -9560,33 +9639,37 @@
             choices:Object.freeze(ol2QuizShuffle([w,...ol2QuizShuffle(pool.filter(x=>x.id!==w.id)).slice(0,3)])
               .map(x=>Object.freeze({id:x.id,text:x.native_text})))
           }));
-          const entry={view,abort:new AbortController(),phase:'answering',id:crypto.randomUUID(),
+          const entry={view,abort:new AbortController(),phase:'answering',quizType,picture:null,id:crypto.randomUUID(),
             createdAt:new Date().toISOString(),questions:Object.freeze(questions),answers:[],request:null};
           clearMedia();
           if (KG_OL2_ONLINE_MEDIA_ENABLED) setMediaFrame(null);
           window.KGAudio.stop();
           c.quiz=entry; quizUpdate(view,entry);
+          if (quizType==='image_to_native') void loadQuizPicture(view,entry);
         };
         c.answerQuiz = (view,entry,index,questionId,choiceId) => {
           if (!quizCurrent(view,entry) || entry.phase!=='answering' || entry.answers.length!==index) return;
           const q=entry.questions[index],choice=q?.choices.find(x=>x.id===choiceId);
           if (!q || q.wordId!==questionId || !choice ||
+              (entry.quizType==='image_to_native' && (!quizPictureCurrent(view,entry,entry.picture) || !quizPictureDecoded(entry.picture))) ||
               !view.lesson.words.some(w=>w.id===q.wordId && w.english_text===q.prompt) ||
               !view.lesson.words.some(w=>w.id===choice.id && w.native_text===choice.text)) return;
           const last=entry.answers[entry.answers.length-1]?.answered_at || entry.createdAt;
           const now=new Date(Math.max(Date.now(),Date.parse(last))).toISOString();
+          clearQuizPicture(entry);
           entry.answers.push(Object.freeze({id:crypto.randomUUID(),vocabulary_id:q.wordId,
             user_answer_vocabulary_id:choice.id,selected_vocabulary_id:choice.id,answer_text:choice.text,
             is_correct:choice.id===q.wordId,created_at:now,answered_at:now}));
           if (entry.answers.length===entry.questions.length) {
             const session=Object.freeze({id:entry.id,language_code:view.language,topic_id:view.topic,
-              quiz_type:'english_to_native',total_questions:entry.answers.length,
+              quiz_type:entry.quizType,total_questions:entry.answers.length,
               correct_answers:entry.answers.filter(a=>a.is_correct).length,created_at:entry.createdAt,completed_at:now});
             entry.request=Object.freeze({p_expected_revision:view.catalog.permission_revision,
               p_payload:Object.freeze({session,answers:Object.freeze(entry.answers.slice())})});
             entry.phase='review';
           }
           quizUpdate(view,entry);
+          if (entry.quizType==='image_to_native' && entry.phase==='answering') void loadQuizPicture(view,entry);
         };
         c.saveQuiz = async (view,entry,retry=false) => {
           if (!quizCurrent(view,entry) || !entry.request ||
@@ -9861,7 +9944,7 @@
         };
         // Slots are deliberately bounded: one image and one audio in memory.
         const mediaCurrent = (view,entry) => KG_OL2_ONLINE_MEDIA_ENABLED &&
-          actionCurrent(view) && view.lesson && entry.view === view &&
+          actionCurrent(view) && !c.quiz && view.lesson && entry.view === view &&
           c.media[entry.kind] === entry && !entry.abort.signal.aborted &&
           (entry.kind!=='audio' || audioPrefsCanPlay(view)) &&
           view.lesson.words.some(w => w.id === entry.word.id && w === entry.word);
@@ -9887,7 +9970,7 @@
           entry.element = element;
         };
         c.openMedia = async (view,word,kind,voice) => {
-          if (!KG_OL2_ONLINE_MEDIA_ENABLED || !actionCurrent(view) ||
+          if (!KG_OL2_ONLINE_MEDIA_ENABLED || !actionCurrent(view) || c.quiz ||
               !view.lesson?.words.includes(word) ||
               word.language_code !== view.language || word.topic_id !== view.topic ||
               (kind==='audio' && !audioPrefsCanPlay(view)) ||
@@ -9991,6 +10074,8 @@
       const activeQuiz = KG_OL2_ONLINE_QUIZ_ENABLED && quizFrame?.view===selected ? quizFrame.entry : null;
       const quizIndex=activeQuiz?.answers.length ?? 0;
       const quizQuestion=activeQuiz?.questions[quizIndex];
+      const pictureQuiz=activeQuiz?.quizType==='image_to_native';
+      const quizPicture=pictureQuiz ? activeQuiz.picture : null;
       const quizScore=activeQuiz?.answers.filter(a=>a.is_correct).length ?? 0;
       const showAudioPrefs=KG_OL2_ONLINE_AUDIO_PREFS_ENABLED && KG_OL2_ONLINE_MEDIA_ENABLED;
       const activePrefs=showAudioPrefs && audioPrefFrame?.view===selected ? audioPrefFrame.entry : null;
@@ -10011,7 +10096,7 @@
             </div>
           </header>
           <main className="max-w-4xl mx-auto p-4 space-y-4">
-            <p className="text-sm text-gray-600">{KG_OL2_ONLINE_QUIZ_ENABLED ? 'Study assigned lessons online. Where granted, take the supported text word quiz; quiz results do not unlock difficulty or completion. Downloads remain unavailable.' : KG_OL2_ONLINE_MEDIA_ENABLED ? 'Read assigned lessons and open available word pictures or pronunciation online. Learning progress, quizzes and downloads are not available in this reader.' : 'Read assigned lessons online. Audio, pictures, learning progress, quizzes and downloads are not available in this reader.'}</p>
+            <p className="text-sm text-gray-600">{KG_OL2_ONLINE_QUIZ_ENABLED ? 'Study assigned lessons online. Where granted, take a supported word quiz; quiz results do not unlock difficulty or completion. Downloads remain unavailable.' : KG_OL2_ONLINE_MEDIA_ENABLED ? 'Read assigned lessons and open available word pictures or pronunciation online. Learning progress, quizzes and downloads are not available in this reader.' : 'Read assigned lessons online. Audio, pictures, learning progress, quizzes and downloads are not available in this reader.'}</p>
             {!view || view.state === 'checking' ? <p role="status">Verifying online Chart access…</p> :
               view.state === 'blocked' ? <p role="alert" className="bg-white rounded-xl border border-gray-200 p-4">{view.message}</p> :
               <>
@@ -10092,19 +10177,38 @@
                 {KG_OL2_ONLINE_QUIZ_ENABLED && selected.quizAllowed && lesson && !selected.loading &&
                   <section data-ol2-word-quiz data-ol2-quiz-state={activeQuiz?.phase || 'idle'} aria-label="Online word quiz"
                     className="bg-white rounded-xl border border-gray-200 p-4 space-y-3 break-words">
-                    <h2 className="font-semibold">Word quiz · English → Native</h2>
+                    <h2 className="font-semibold">{pictureQuiz ? 'Word quiz · Picture → Native' : 'Word quiz · English → Native'}</h2>
                     {!activeQuiz && <>
                       <p className="text-sm">Practice this assigned lesson. Up to 10 questions; at least two distinct words are needed. Each saved attempt is separate.</p>
                       <button type="button" data-ol2-start-quiz className="border rounded-lg px-3 py-2 disabled:opacity-50"
                         disabled={ol2QuizPool(lesson).length<2} onClick={()=>c.startQuiz(selected)}>Start word quiz</button>
+                      {ol2PictureQuizEnabled && <div className="border-t pt-3 space-y-2">
+                        <h3 className="text-sm font-semibold">Picture → Native</h3>
+                        <p className="text-sm">Choose the native word for the picture. If a picture is unavailable, retry it or cancel the unsaved attempt.</p>
+                        <button type="button" className="border rounded-lg px-3 py-2 disabled:opacity-50"
+                          disabled={ol2QuizPool(lesson).length<2} onClick={()=>c.startQuiz(selected,'image_to_native')}>Start picture quiz</button>
+                      </div>}
                     </>}
                     {activeQuiz?.phase==='answering' && quizQuestion && <>
                       <p data-ol2-quiz-position className="text-sm">Question {quizIndex+1} of {activeQuiz.questions.length}</p>
-                      <p data-ol2-quiz-prompt className="text-xl font-semibold">{quizQuestion.prompt}</p>
-                      <div className="grid gap-2">{quizQuestion.choices.map(choice=>
+                      {pictureQuiz ? <div data-ol2-quiz-picture-state={quizPicture?.state || 'loading'} className="space-y-2">
+                        {(!quizPicture || ['loading','decoding'].includes(quizPicture.state)) && <p role="status">Verifying question picture…</p>}
+                        {quizPicture?.url && ['decoding','ready'].includes(quizPicture.state) &&
+                          <img key={quizPicture.url} data-ol2-quiz-picture alt="Quiz picture" src={quizPicture.url}
+                            className="max-h-64 max-w-full mx-auto object-contain rounded-lg"
+                            ref={element=>c.bindQuizPicture(selected,activeQuiz,quizPicture,element)}
+                            onLoad={event=>c.quizPictureLoaded(selected,activeQuiz,quizPicture,event.currentTarget)}
+                            onError={()=>c.quizPictureError(selected,activeQuiz,quizPicture)}/>}
+                        {quizPicture?.state==='unavailable' && <>
+                          <p role="alert">Question picture unavailable. No answer has been recorded for this question.</p>
+                          <button type="button" className="border rounded-lg px-3 py-2"
+                            onClick={()=>c.retryQuizPicture(selected,activeQuiz)}>Retry question picture</button>
+                        </>}
+                      </div> : <p data-ol2-quiz-prompt className="text-xl font-semibold">{quizQuestion.prompt}</p>}
+                      {(!pictureQuiz || quizPicture?.state==='ready') && <div className="grid gap-2">{quizQuestion.choices.map(choice=>
                         <button type="button" key={choice.id} data-ol2-quiz-choice={choice.id} lang={selected.language}
                           className={'border rounded-lg px-3 py-2 text-left '+fontClass}
-                          onClick={()=>c.answerQuiz(selected,activeQuiz,quizIndex,quizQuestion.wordId,choice.id)}>{choice.text}</button>)}</div>
+                          onClick={()=>c.answerQuiz(selected,activeQuiz,quizIndex,quizQuestion.wordId,choice.id)}>{choice.text}</button>)}</div>}
                     </>}
                     {activeQuiz && activeQuiz.phase!=='answering' && <>
                       <p data-ol2-quiz-score className="font-semibold">Result: {quizScore} / {activeQuiz.questions.length}</p>

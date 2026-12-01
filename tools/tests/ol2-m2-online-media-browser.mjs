@@ -22,6 +22,8 @@ const flagTests=process.env.KG_OL2_FLAG_TEST==='1';
 const flagGate='const KG_OL2_ONLINE_FLAGS_ENABLED = false;';
 const quizTests=process.env.KG_OL2_QUIZ_TEST==='1';
 const quizGate='const KG_OL2_ONLINE_QUIZ_ENABLED = false;';
+const pictureQuizTests=process.env.KG_OL2_PICTURE_QUIZ_TEST==='1';
+const pictureQuizGate='const KG_OL2_ONLINE_PICTURE_QUIZ_ENABLED = false;';
 const client='const supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);';
 for(const anchor of [gate,mediaGate,client])assert.equal(script.split(anchor).length,2);
 const config=source.match(/<script>\s*(tailwind\.config\s*=[\s\S]*?)<\/script>/)?.[1];
@@ -123,7 +125,9 @@ function extend(){
     '/+MYxDsAAANIAAAAAF'+'V'.repeat(53)+'MQU1FMy4xMDB'+'V'.repeat(13),
     ...['HY','LE','MQ','MQ'].map(x=>'/+MYx'+x+'AAANIAAAAAF'+'V'.repeat(78))].join('');
   if(mp3.length!==576)throw Error('Synthetic MP3 fixture length');
-  const bytes=kind=>Uint8Array.from(atob(kind==='image'?png:mp3),x=>x.charCodeAt(0));
+  const secondPng='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgaPgPAAIDAYAkYfWXAAAAAElFTkSuQmCC';
+  const bytes=(kind,wordId)=>kind==='image' && window.__ol2Initial?.badPicture ? Uint8Array.from([1,2,3,4]) :
+    Uint8Array.from(atob(kind==='image'?(window.__ol2Initial?.pictureWords && wordId?.endsWith('2')?secondPng:png):mp3),x=>x.charCodeAt(0));
   const asset='33000000-0000-4000-8000-000000000001';
   let mediaFault=null;
   const fetches=[],proofCalls=[],created=[],revoked=[];
@@ -136,10 +140,11 @@ function extend(){
     const p=accounts[id];
     if(!p||p.mode!=='restricted'||!p.features.includes('chart')||p.revision!==b.permission_revision||
        !p.topics.some(([l,t])=>l===b.language_code&&t===b.topic_id)||
-       b.word_id!=='22000000-0000-4000-8000-000000000001')return null;
-    const data=bytes(b.kind);
+       !(b.word_id==='22000000-0000-4000-8000-000000000001' ||
+         (window.__ol2Initial?.pictureWords && window.__ol2Initial?.quizWords && b.word_id==='22000000-0000-4000-8000-000000000002')))return null;
+    const data=bytes(b.kind,b.word_id);
     const sha256_hex=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',data)),x=>x.toString(16).padStart(2,'0')).join('');
-    return {contract:1,owner_id:id,...b,asset_id:asset,mime_type:b.kind==='image'?'image/png':'audio/mpeg',byte_size:data.length,sha256_hex};
+    return {contract:1,owner_id:id,...b,asset_id:window.__ol2Initial?.pictureWords && b.word_id.endsWith('2')?'33000000-0000-4000-8000-000000000002':asset,mime_type:b.kind==='image'?'image/png':'audio/mpeg',byte_size:data.length,sha256_hex};
   }
   window.__fakeClient={...adapted,auth:{...adapted.auth,
     getSession:async()=>{
@@ -160,7 +165,7 @@ function extend(){
     if(!p)return boundary('proof',denied());
     if(f==='missing')return boundary('proof',response(null));
     if(f==='wrong-owner')p.owner_id=id===a?'11000000-0000-4000-8000-000000000002':a;
-    if(f==='wrong-word')p.word_id='22000000-0000-4000-8000-000000000002';
+    if(f==='wrong-word')p.word_id=p.word_id.endsWith('2')?'22000000-0000-4000-8000-000000000001':'22000000-0000-4000-8000-000000000002';
     if(f==='wrong-revision')p.permission_revision++;
     return boundary('proof',response(p));
   }};
@@ -321,7 +326,7 @@ function extend(){
        !p.topics.some(([l,t])=>l===s?.language_code&&t===s?.topic_id))return ratingJson({code:'42501'},403);
     if(p.revision!==args.p_expected_revision||f==='conflict')return ratingJson({code:'40001'},500);
     const allowed=['22000000-0000-4000-8000-000000000001','22000000-0000-4000-8000-000000000002'];
-    if(s.quiz_type!=='english_to_native'||!Array.isArray(answers)||answers.length!==s.total_questions||
+    if(!(s.quiz_type==='english_to_native'||(window.__ol2Initial?.pictureWords&&s.quiz_type==='image_to_native'))||!Array.isArray(answers)||answers.length!==s.total_questions||
        answers.filter(x=>x.is_correct).length!==s.correct_answers||
        answers.some(x=>!allowed.includes(x.vocabulary_id)||!allowed.includes(x.selected_vocabulary_id)||
           x.user_answer_vocabulary_id!==x.selected_vocabulary_id))return ratingJson({code:'22023'},400);
@@ -366,9 +371,9 @@ function extend(){
     const headers={'Content-Type':p.mime_type,'X-KG-Media-Owner':id,'X-KG-Media-Revision':String(p.permission_revision),'X-KG-Media-Asset':p.asset_id};
     if(f==='wrong-owner')headers['X-KG-Media-Owner']=id===a?'11000000-0000-4000-8000-000000000002':a;
     if(f==='wrong-revision')headers['X-KG-Media-Revision']='999';
-    if(f==='wrong-asset')headers['X-KG-Media-Asset']='33000000-0000-4000-8000-000000000002';
+    if(f==='wrong-asset')headers['X-KG-Media-Asset']=p.asset_id.endsWith('2')?'33000000-0000-4000-8000-000000000001':'33000000-0000-4000-8000-000000000002';
     if(f==='wrong-type')headers['Content-Type']='text/html';
-    const data=bytes(b.kind);
+    const data=bytes(b.kind,b.word_id);
     if(f==='wrong-bytes')data[data.length-1]^=1;
     // Hold the response even when AbortSignal is aborted: stale-generation
     // fencing must work independently of cooperative cancellation.
@@ -402,7 +407,7 @@ const assets=new Map([
   ['/app-off.js',compiledOff],['/app-on.js',compiledOn],['/app-media.js',compiledMedia],['/app.css',styles],
   ['/js/install.js',await readFile('js/install.js')]
 ]);
-if(quizTests){
+if(quizTests||pictureQuizTests){
   assert.equal(script.split(quizGate).length,2);
   const compileQuiz=async s=>(await transform(s.replace(quizGate,quizGate.replace('false','true')),{loader:'jsx',target:'es2022',format:'iife'})).code;
   assets.set('/app-quiz.js',await compileQuiz(chartOn));
@@ -410,6 +415,15 @@ if(quizTests){
   assets.set('/app-quiz-all.js',await compileQuiz(mediaOn.replace(pathGate,pathGate.replace('false','true'))
     .replace(ratingGate,ratingGate.replace('false','true')).replace(audioPrefGate,audioPrefGate.replace('false','true'))
     .replace(flagGate,flagGate.replace('false','true'))));
+}
+if(pictureQuizTests){
+  assert.equal(script.split(pictureQuizGate).length,2);
+  const compilePicture=async s=>(await transform(s.replace(pictureQuizGate,pictureQuizGate.replace('false','true')),{loader:'jsx',target:'es2022',format:'iife'})).code;
+  const quizOn=s=>s.replace(quizGate,quizGate.replace('false','true'));
+  assets.set('/app-picture-quiz.js',await compilePicture(quizOn(mediaOn)));
+  assets.set('/app-picture-media-off.js',await compilePicture(quizOn(chartOn)));
+  assets.set('/app-picture-quiz-off.js',await compilePicture(mediaOn));
+  assets.set('/app-picture-chart-off.js',await compilePicture(quizOn(normal.replace(mediaGate,mediaGate.replace('false','true')))));
 }
 if(flagTests){
   assert.equal(script.split(flagGate).length,2);
@@ -445,7 +459,7 @@ for(const name of ['kg-shared.js','kg-learner-access.js','kg-sentence-access.js'
 const server=createServer((req,res)=>{
   const url=new URL(req.url,'http://localhost');
   const html='<!doctype html><html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="/app.css"></head><body><div id="root"></div>'+
-    ['/react.js','/react-dom.js','/fixture.js','/kg-shared.js','/kg-learner-access.js','/kg-sentence-access.js','/kg-quiz-save.js','/kg-pronunciation.js',url.searchParams.has('quiz')?(url.searchParams.has('enabled')?(url.searchParams.has('media')?'/app-quiz-all.js':'/app-quiz.js'):'/app-quiz-chart-off.js'):url.searchParams.has('flags')?(url.searchParams.has('enabled')?(url.searchParams.has('media')?'/app-flags-all.js':'/app-flags.js'):'/app-flags-chart-off.js'):url.searchParams.has('audioPrefs')?(url.searchParams.has('enabled')?(url.searchParams.has('media')?(url.searchParams.has('rating')?'/app-audio-pref-all.js':'/app-audio-pref.js'):'/app-audio-pref-media-off.js'):'/app-audio-pref-chart-off.js'):url.searchParams.has('rating')?(url.searchParams.has('enabled')?(url.searchParams.has('media')?'/app-rating-all.js':'/app-rating.js'):'/app-rating-chart-off.js'):url.searchParams.has('path')?(url.searchParams.has('enabled')?(url.searchParams.has('media')?'/app-path-media.js':'/app-path.js'):'/app-path-chart-off.js'):url.searchParams.has('media')?'/app-media.js':url.searchParams.has('enabled')?'/app-on.js':'/app-off.js','/js/install.js']
+    ['/react.js','/react-dom.js','/fixture.js','/kg-shared.js','/kg-learner-access.js','/kg-sentence-access.js','/kg-quiz-save.js','/kg-pronunciation.js',url.searchParams.has('pictureQuiz')?(url.searchParams.has('enabled')?(url.searchParams.has('quiz')?(url.searchParams.has('media')?'/app-picture-quiz.js':'/app-picture-media-off.js'):'/app-picture-quiz-off.js'):'/app-picture-chart-off.js'):url.searchParams.has('quiz')?(url.searchParams.has('enabled')?(url.searchParams.has('media')?'/app-quiz-all.js':'/app-quiz.js'):'/app-quiz-chart-off.js'):url.searchParams.has('flags')?(url.searchParams.has('enabled')?(url.searchParams.has('media')?'/app-flags-all.js':'/app-flags.js'):'/app-flags-chart-off.js'):url.searchParams.has('audioPrefs')?(url.searchParams.has('enabled')?(url.searchParams.has('media')?(url.searchParams.has('rating')?'/app-audio-pref-all.js':'/app-audio-pref.js'):'/app-audio-pref-media-off.js'):'/app-audio-pref-chart-off.js'):url.searchParams.has('rating')?(url.searchParams.has('enabled')?(url.searchParams.has('media')?'/app-rating-all.js':'/app-rating.js'):'/app-rating-chart-off.js'):url.searchParams.has('path')?(url.searchParams.has('enabled')?(url.searchParams.has('media')?'/app-path-media.js':'/app-path.js'):'/app-path-chart-off.js'):url.searchParams.has('media')?'/app-media.js':url.searchParams.has('enabled')?'/app-on.js':'/app-off.js','/js/install.js']
       .map(path=>'<script src="'+path+'"></script>').join('')+'</body></html>';
   const body=url.pathname==='/'?html:assets.get(url.pathname);
   if(body===undefined){res.writeHead(404);res.end();return;}
@@ -468,7 +482,7 @@ async function hold(p,kind){await p.evaluate(k=>window.__ol2.hold(k),kind);}
 async function held(p,kind){const v=await p.waitForFunction(k=>window.__ol2.waiting().find(x=>x.kind===k),kind);return v.jsonValue();}
 async function release(p,row){await p.evaluate(id=>window.__ol2.release(id),row.id);await p.evaluate(()=>new Promise(resolve=>setTimeout(resolve,0)));}
 async function open(p,id='food'){await topic(p).selectOption(id);await lesson(p).waitFor();}
-async function scenario(name,run,{enabled=true,media=true,path=false,rating=false,audioPrefs=false,flags=false,quiz=false,initial={},legacy=false}={}){
+async function scenario(name,run,{enabled=true,media=true,path=false,rating=false,audioPrefs=false,flags=false,quiz=false,pictureQuiz=false,initial={},legacy=false}={}){
   const context=await browser.newContext({serviceWorkers:'block',viewport:{width:390,height:844}});
   await context.addInitScript(value=>{
     window.__ol2Initial=value;
@@ -480,7 +494,7 @@ async function scenario(name,run,{enabled=true,media=true,path=false,rating=fals
   await context.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():route.abort('blockedbyclient'));
   const p=await context.newPage(),errors=[];p.setDefaultTimeout(12000);p.on('pageerror',e=>errors.push(e.message));
   try{
-    await p.goto(origin+'/?kind=auth'+(enabled?'&enabled=1':'')+(enabled&&media?'&media=1':'')+(path?'&path=1':'')+(rating?'&rating=1':'')+(audioPrefs?'&audioPrefs=1':'')+(flags?'&flags=1':'')+(quiz?'&quiz=1':''));
+    await p.goto(origin+'/?kind=auth'+(enabled?'&enabled=1':'')+(enabled&&media?'&media=1':'')+(path?'&path=1':'')+(rating?'&rating=1':'')+(audioPrefs?'&audioPrefs=1':'')+(flags?'&flags=1':'')+(quiz?'&quiz=1':'')+(pictureQuiz?'&pictureQuiz=1':''));
     await run(p);
     assert.deepEqual(errors,[],'No uncaught actual App errors');
     if(!legacy){
@@ -629,6 +643,10 @@ try {
     assert.equal((await fetches(p)).length,0);assert.equal((await urls(p)).created.length,0);
   });
   console.log('OL2_ONLINE_MEDIA_PLAYER_BROWSER_PASS '+passed);
+  if(pictureQuizTests){
+    const {runPictureQuizTests}=await import('./ol2-s4b-picture-quiz-browser.mjs');
+    await runPictureQuizTests({scenario,route,lesson,lang,topic,refresh,waitReady,waitBlocked,open,hold,held,release,urls,proofs,fetches,fault});
+  }
   if(quizTests){
     const {runOnlineQuizTests}=await import('./ol2-s4a-quiz-browser.mjs');
     await runOnlineQuizTests({scenario,route,lesson,lang,topic,refresh,waitReady,waitBlocked,open,hold,held,release});
