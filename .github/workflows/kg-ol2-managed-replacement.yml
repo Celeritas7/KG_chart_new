@@ -1,0 +1,102 @@
+name: KG Chart OL-2 - managed grant replacement (no activation)
+on:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  ol2-managed-replacement:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - name: Exact source scope and pure contracts
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          python3 tools/check-ol2-managed-replacement-scope.py
+          node --check js/kg-ol2-managed-replacement.js
+          node --test tools/tests/ol2-managed-replacement.test.mjs
+          python3 -m py_compile tools/tests/ol2-replacement-concurrency.py
+          python3 tools/build-ol1b-candidate.py > /tmp/ol1b.sql
+          echo '83b9664fe43dfd26ba02122de5f723edbc7a046cfb96605eba38833afe108a12  /tmp/ol1b.sql' | sha256sum -c -
+          echo '47a1b2ccc4b07e56684abb1af7c9b3eacc1b65d2a0e7794f8c67e5af5a938a3e  sql/kg-chart-ol2-chart-read.sql' | sha256sum -c -
+          sha256sum sql/kg-chart-ol2-managed-grants.sql
+      - name: Disposable PostgreSQL, no network
+        run: |
+          set -euo pipefail
+          docker run -d --name kg-ol1b-test-db --network none -e POSTGRES_PASSWORD=synthetic-ci-only -e POSTGRES_DB=kg_ol1a_fixture postgres:17-alpine
+          for i in {1..50}; do
+            if docker exec kg-ol1b-test-db psql -X -At -v ON_ERROR_STOP=1 -U postgres -d kg_ol1a_fixture -c 'SELECT 1' >/dev/null 2>&1; then exit 0; fi
+            sleep 1
+          done
+          exit 1
+      - name: Install inactive prerequisites, verify additive overlay and refusal
+        run: |
+          set -euo pipefail
+          pgdb() { docker exec -i kg-ol1b-test-db psql -X -qAt -v ON_ERROR_STOP=1 -U postgres -d "$1"; }
+          pgdb kg_ol1a_fixture < tools/tests/ol1a-production-shape.sql
+          pgdb kg_ol1a_fixture < tools/tests/ol1b-production-shape.sql
+          pgdb kg_ol1a_fixture < sql/kg-chart-ol1a-draft-foundation.sql
+          pgdb kg_ol1a_fixture < /tmp/ol1b.sql
+          pgdb kg_ol1a_fixture < sql/kg-chart-ol2-chart-read.sql
+          pgdb postgres <<'SQL'
+          CREATE DATABASE kg_ol2_admin_drift TEMPLATE kg_ol1a_fixture;
+          CREATE DATABASE kg_ol2_admin_leak TEMPLATE kg_ol1a_fixture;
+          SQL
+          pgdb kg_ol2_admin_drift <<< "ALTER FUNCTION kg_chart_ol1b_private.require_admin() SECURITY INVOKER;"
+          if pgdb kg_ol2_admin_drift < sql/kg-chart-ol2-managed-grants.sql >/tmp/admin-drift 2>&1; then echo 'Drift accepted'; exit 1; fi
+          grep -Fq 'OL2 admin reviewed helper drift' /tmp/admin-drift
+          test "$(pgdb kg_ol2_admin_drift <<< "SELECT to_regprocedure('public.kg_chart_ol2_admin_managed_grants(uuid,text)') IS NULL;")" = t
+          pgdb kg_ol2_admin_leak <<'SQL'
+          CREATE ROLE kg_ol2_admin_leak_role NOLOGIN;
+          GRANT kg_ol2_admin_leak_role TO anon;
+          ALTER DEFAULT PRIVILEGES FOR ROLE postgres GRANT EXECUTE ON FUNCTIONS TO kg_ol2_admin_leak_role;
+          SQL
+          if pgdb kg_ol2_admin_leak < sql/kg-chart-ol2-managed-grants.sql >/tmp/admin-leak 2>&1; then echo 'Inherited access accepted'; exit 1; fi
+          grep -Fq 'Unexpected effective OL2 administrator read access' /tmp/admin-leak
+          test "$(pgdb kg_ol2_admin_leak <<< "SELECT to_regprocedure('public.kg_chart_ol2_admin_managed_grants(uuid,text)') IS NULL;")" = t
+          pgdb kg_ol2_admin_leak <<'SQL'
+          REVOKE kg_ol2_admin_leak_role FROM anon;
+          DROP OWNED BY kg_ol2_admin_leak_role;
+          DROP ROLE kg_ol2_admin_leak_role;
+          SQL
+          pgdb kg_ol1a_fixture < tools/tests/ol2-replacement-preservation.sql >/tmp/before
+          pgdb kg_ol1a_fixture < sql/kg-chart-ol2-managed-grants.sql
+          if pgdb kg_ol1a_fixture < sql/kg-chart-ol2-managed-grants.sql >/tmp/admin-repeat 2>&1; then echo 'Reapplication accepted'; exit 1; fi
+          grep -Fq 'OL2 admin read object collision' /tmp/admin-repeat
+          pgdb kg_ol1a_fixture < tools/tests/ol2-managed-replacement.sql
+          pgdb kg_ol1a_fixture < tools/tests/ol1b-lifecycle.sql
+          pgdb kg_ol1a_fixture < tools/tests/ol2-chart-read.sql
+          pgdb kg_ol1a_fixture < tools/tests/ol2-replacement-preservation.sql >/tmp/after
+          diff -u /tmp/before /tmp/after
+          test "$(pgdb kg_ol1a_fixture <<< "SELECT count(*) FROM kg_chart_ol1b_private.learners;")" = 0
+          test "$(pgdb kg_ol1a_fixture <<< "SELECT count(*) FROM pg_constraint WHERE conname='kg_ol1a_legacy_only' AND convalidated;")" = 1
+          echo 'OL2_REPLACEMENT_PRESERVATION_PASS'
+      - name: Actual replacement and read transaction order
+        run: timeout 180s python3 tools/tests/ol2-replacement-concurrency.py
+      - run: npm ci
+      - name: Actual administrator UI, fictional RPC, isolated Chromium
+        run: |
+          docker run --rm --pull=always --network none --read-only --tmpfs /tmp:rw,exec,size=1024m \
+            --shm-size=1g --mount type=bind,source="$GITHUB_WORKSPACE",target=/work,readonly \
+            --workdir /work -e CI=true -e HOME=/tmp -e PLAYWRIGHT_BROWSERS_PATH=/ms-playwright \
+            mcr.microsoft.com/playwright:v1.56.1-noble \
+            node tools/tests/ol2-managed-replacement-browser.mjs
+      - name: Retain review-only overlay
+        uses: actions/upload-artifact@v4
+        with:
+          name: ol2-managed-grants-${{ github.event.pull_request.head.sha || github.sha }}
+          path: sql/kg-chart-ol2-managed-grants.sql
+      - name: Dispose invented database
+        if: always()
+        run: docker rm -f kg-ol1b-test-db || true
