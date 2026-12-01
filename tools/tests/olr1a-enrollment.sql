@@ -181,7 +181,7 @@ RESET ROLE;
 DROP TRIGGER olr1a_observe_staged ON public.kg_chart_users;
 SET LOCAL ROLE authenticated;
 SELECT set_config('request.jwt.claim.sub','10000000-0000-0000-0000-000000000001',true);
-DO $ DECLARE r jsonb; u uuid:='10000000-0000-0000-0000-000000000006'; e text:='outsider@example.invalid'; BEGIN
+DO $$ DECLARE r jsonb; u uuid:='10000000-0000-0000-0000-000000000006'; e text:='outsider@example.invalid'; BEGIN
  r:=public.kg_chart_ol2_admin_lifecycle_state(u,e);
  IF r->>'state'<>'active' OR r->'last_transition'->>'from_state'<>'unbound' THEN RAISE EXCEPTION 'Existing admin readback incompatible'; END IF;
  PERFORM public.kg_chart_ol1b_learner_lifecycle(u,e,(r->>'revision')::bigint,'revoked');
