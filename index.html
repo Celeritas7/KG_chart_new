@@ -9214,6 +9214,103 @@
       }
     }
 
+    // OL-2-S1: versioned online rating only; no offline or legacy fallback.
+    const KG_OL2_ONLINE_RATING_ENABLED = false;
+    const ol2RatingReject = () => { throw Error('rating-unverified'); };
+    const ol2RatingVersion = v => Number.isSafeInteger(v) && v >= 0 && v <= OL2_CHART_MAX_REVISION;
+    const ol2RatingValue = v => v === null || (Number.isInteger(v) && v >= 1 && v <= 5);
+    const ol2RatingTime = v => v === null || (typeof v === 'string' && v.length <= 100 && Number.isFinite(Date.parse(v)));
+    function ol2RatingState(v,revision) {
+      if (!ol2ChartKeys(v,['contract','permission_revision','record_version','value']) ||
+          v.contract !== 1 || v.permission_revision !== revision || !ol2RatingVersion(v.record_version) ||
+          !(v.value === null || (ol2ChartKeys(v.value,['rating','review_count','last_reviewed_at','next_review_at']) &&
+            v.value.rating !== null && ol2RatingValue(v.value.rating) &&
+            (v.value.review_count === null || (Number.isSafeInteger(v.value.review_count) && v.value.review_count >= 0)) &&
+            ol2RatingTime(v.value.last_reviewed_at) && ol2RatingTime(v.value.next_review_at)))) ol2RatingReject();
+      return {version:v.record_version,rating:v.value?.rating ?? null};
+    }
+    function ol2RatingAck(v,request) {
+      if (!ol2ChartKeys(v,['contract','event_id','permission_revision','record_version','saved']) ||
+          v.contract !== 1 || v.saved !== true || v.event_id !== request.p_event_id ||
+          v.permission_revision !== request.p_expected_revision || !ol2RatingVersion(v.record_version) ||
+          v.record_version !== request.p_expected_version + 1) ol2RatingReject();
+    }
+    async function ol2RatingRpc({client,projectUrl,anonKey,owner,operation,args,signal,check}) {
+      // The existing OL1B state/receipt projections do not echo UID or word.
+      // Pin each POST to the verified owner's bearer, rather than allow a
+      // mutable SDK client to select a different account during dispatch.
+      const name = operation === 'state' ? 'kg_chart_ol1b_progress_state' :
+        operation === 'save' ? 'kg_chart_ol1b_save_progress' : null;
+      if (!name) ol2RatingReject();
+      async function verifiedToken(expected) {
+        check();
+        const result = await client.auth.getSession();
+        check();
+        const session = result?.data?.session, token = session?.access_token;
+        if (result?.error || session?.user?.id !== owner || typeof token !== 'string' || !token ||
+            /\s/.test(token) || (expected !== undefined && token !== expected)) throw Error('rating-denied');
+        const verified = await client.auth.getUser(token);
+        check();
+        if (verified?.error || verified?.data?.user?.id !== owner) throw Error('rating-denied');
+        return token;
+      }
+      const token = await verifiedToken();
+      check();
+      const requestAbort = new AbortController();
+      const stop = () => requestAbort.abort();
+      signal.addEventListener('abort',stop,{once:true});
+      const timeout = setTimeout(stop,15000);
+      if (signal.aborted) stop();
+      let response;
+      try {
+        check();
+        response = await fetch(projectUrl+'/rest/v1/rpc/'+name,{
+          method:'POST', headers:{Authorization:'Bearer '+token,apikey:anonKey,'Content-Type':'application/json',
+            'Content-Profile':'public','Accept':'application/json'},
+          body:JSON.stringify(args),signal:requestAbort.signal,cache:'no-store',credentials:'omit',
+          redirect:'error',referrerPolicy:'no-referrer'
+        });
+        check();
+        if (response.status === 401 || response.status === 403) throw Error('rating-denied');
+        // A 40001 can be a record conflict OR a permission-revision change.
+        // Do not guess which, silently rebase or mint a replacement event.
+        if (response.status === 409) throw Error('rating-conflict');
+        if (!/^application\/json(?:\s*;|$)/i.test(response.headers.get('Content-Type') || '') || !response.body)
+          ol2RatingReject();
+        const reader = response.body.getReader(), decoder = new TextDecoder('utf-8',{fatal:true});
+        let size=0,raw='';
+        try {
+          for (;;) {
+            check();
+            const {value,done}=await reader.read();
+            check();
+            if (done) break;
+            size+=value.byteLength;
+            if (size>8192) ol2RatingReject();
+            raw+=decoder.decode(value,{stream:true});
+          }
+          raw+=decoder.decode();
+        } finally {
+          await reader.cancel().catch(()=>{});
+          reader.releaseLock();
+        }
+        const value=JSON.parse(raw);
+        check();
+        if (response.status !== 200) {
+          if (value?.code === '40001') throw Error('rating-conflict');
+          if (value?.code === '42501') throw Error('rating-denied');
+          ol2RatingReject();
+        }
+        await verifiedToken(token);
+        check();
+        return value;
+      } finally {
+        clearTimeout(timeout);
+        signal.removeEventListener('abort',stop);
+        if (response && !response.bodyUsed) await response.body?.cancel().catch(()=>{});
+      }
+    }
+
     // One owner/generation-bound controller. A request can only publish into its
     // own current frame; refreshing, switching selection, sign-out and auth
     // transitions invalidate all prior work. Nothing is saved to browser storage.
@@ -9223,11 +9320,13 @@
       const controller = React.useRef(null);
       const [frame,setFrame] = useState(null);
       const [mediaFrame,setMediaFrame] = useState(null);
+      const [ratingFrame,setRatingFrame] = useState(null);
       React.useLayoutEffect(() => {
-        const c = {view:null,media:{image:null,audio:null}};
+        const c = {view:null,media:{image:null,audio:null},rating:null};
         controller.current = c;
         let sequence = 0, disposed = false, catalog = null;
         let language = null, topic = null, mode = null;
+        let ratingGrant=false, ratingNotice=null;
         const authCurrent = () => !disposed && controller.current === c && isCurrentAuth(owner,authGeneration);
         const reachable = () => navigator.onLine !== false && !document.hidden;
         const current = ticket => authCurrent() && reachable() && ticket === sequence;
@@ -9247,10 +9346,16 @@
             const entry = c.media[kind]; c.media[kind] = null; releaseMedia(entry);
           }
         };
+        const clearRating = () => {
+          const entry=c.rating; c.rating=null;
+          entry?.abort.abort();
+        };
         const publish = data => {
           clearMedia();
+          clearRating();
           if (!authCurrent()) return;
           if (KG_OL2_ONLINE_MEDIA_ENABLED) setMediaFrame(null);
+          if (KG_OL2_ONLINE_RATING_ENABLED) setRatingFrame(null);
           c.view = { ...data, owner, generation:authGeneration };
           setFrame(c.view);
         };
@@ -9279,7 +9384,8 @@
           return response?.data;
         }
         const hasTopic = (cat,lang,id) => cat.topics.some(t => t.language_code === lang && t.topic_id === id);
-        const ready = (loading=false,lesson=null) => publish({state:'ready',catalog,language,topic,loading,lesson});
+        const ready = (loading=false,lesson=null) => publish({state:'ready',catalog,language,topic,loading,lesson,
+          ratingAllowed:KG_OL2_ONLINE_RATING_ENABLED && ratingGrant,ratingNotice});
         const failed = ticket => {
           if (!current(ticket)) return;
           invalidate('Chart access could not be verified. Refresh access to try again.');
@@ -9296,9 +9402,10 @@
             ready(false,lesson);
           } catch (_) { failed(ticket); }
         }
-        async function refresh() {
+        async function refresh(notice=null) {
           if (!authCurrent()) return;
           const ticket = ++sequence;
+          ratingGrant=false; ratingNotice=notice;
           catalog = null;
           mode = null;
           window.KGAudio.stop();
@@ -9325,6 +9432,7 @@
             const next = ol2ChartParseCatalog(await read(ticket,'kg_chart_ol2_my_chart_catalog'),owner,policy);
             check(ticket);
             catalog = next;
+            ratingGrant=policy.features.includes('progress');
             if (!next.languages.some(l => l.code === language)) {
               language = next.languages[0]?.code ?? null;
               topic = null;
@@ -9336,6 +9444,80 @@
         }
         const actionCurrent = view => authCurrent() && reachable() && c.view === view &&
           view.state === 'ready' && view.catalog === catalog;
+        // Only the exact current positive lesson can open a rating record.
+        // One transient editor; no persistence, auto-rebase, batch or retry queue.
+        const ratingCurrent = (view,entry) => KG_OL2_ONLINE_RATING_ENABLED &&
+          actionCurrent(view) && view.ratingAllowed && ratingGrant && entry.view === view &&
+          c.rating === entry && !entry.abort.signal.aborted && view.lesson?.words.includes(entry.word) &&
+          entry.word.language_code === view.language && entry.word.topic_id === view.topic;
+        const ratingUpdate = (view,entry) => {
+          if (ratingCurrent(view,entry)) setRatingFrame({view,entry});
+        };
+        const ratingArgs = (view,entry) => ({p_expected_revision:view.catalog.permission_revision,
+          p_kind:'rating',p_language:view.language,p_vocabulary:entry.word.id});
+        const ratingRpc = (view,entry,operation,args) => ol2RatingRpc({client:supabase,projectUrl:SUPABASE_URL,
+          anonKey:SUPABASE_ANON_KEY,owner,operation,args,signal:entry.abort.signal,
+          check:()=>{if (!ratingCurrent(view,entry)) ol2RatingReject();}});
+        async function ratingRead(view,entry) {
+          return ol2RatingState(await ratingRpc(view,entry,'state',ratingArgs(view,entry)),view.catalog.permission_revision);
+        }
+        const ratingFailure = (view,entry,error,uncertain) => {
+          if (!ratingCurrent(view,entry)) return;
+          if (error?.message === 'rating-denied' || error?.message === 'rating-conflict') {
+            void refresh('Rating not confirmed. Access or rating changed; reopen the rating to read the current server value.');
+            return;
+          }
+          entry.phase=uncertain?'uncertain':'error'; ratingUpdate(view,entry);
+        };
+        c.openRating = async (view,word) => {
+          if (!KG_OL2_ONLINE_RATING_ENABLED || !actionCurrent(view) || !view.ratingAllowed || !ratingGrant ||
+              !view.lesson?.words.includes(word) || word.language_code!==view.language || word.topic_id!==view.topic ||
+              c.rating?.phase==='saving' || c.rating?.phase==='uncertain') return;
+          clearRating();
+          const entry={view,word,abort:new AbortController(),phase:'loading',baseline:null,draft:'',event:null,notice:null};
+          c.rating=entry; ratingUpdate(view,entry);
+          try {
+            const baseline=await ratingRead(view,entry);
+            if (!ratingCurrent(view,entry)) return;
+            entry.baseline=baseline; entry.phase='ready'; ratingUpdate(view,entry);
+          } catch(error) { ratingFailure(view,entry,error,false); }
+        };
+        c.closeRating = (view,entry) => {
+          if (!ratingCurrent(view,entry)) return;
+          clearRating(); setRatingFrame(null);
+        };
+        c.chooseRating = (view,entry,draft) => {
+          if (!ratingCurrent(view,entry) || entry.phase!=='ready' ||
+              !['','1','2','3','4','5','clear'].includes(draft)) return;
+          entry.draft=draft; entry.notice=null; ratingUpdate(view,entry);
+        };
+        c.saveRating = async (view,entry,retry=false) => {
+          if (!ratingCurrent(view,entry)) return;
+          if (retry) {
+            if (entry.phase!=='uncertain' || !entry.event) return;
+          } else {
+            if (entry.phase!=='ready' || !entry.baseline || entry.event ||
+                entry.baseline.version>=OL2_CHART_MAX_REVISION || !['1','2','3','4','5','clear'].includes(entry.draft) ||
+                (entry.draft==='clear' && entry.baseline.rating===null)) return;
+            entry.event=Object.freeze({...ratingArgs(view,entry),p_event_id:crypto.randomUUID(),
+              p_expected_version:entry.baseline.version,p_value:Object.freeze({rating:entry.draft==='clear'?null:Number(entry.draft)})});
+          }
+          const request=entry.event;
+          entry.phase='saving'; entry.notice=null; ratingUpdate(view,entry);
+          try {
+            const ack=await ratingRpc(view,entry,'save',request);
+            ol2RatingAck(ack,request);
+            // A replay ACK is not a current record snapshot. A different
+            // device may have saved since the original commit.
+            const baseline=await ratingRead(view,entry);
+            if (!ratingCurrent(view,entry)) return;
+            if (baseline.version<ack.record_version ||
+                (baseline.version===ack.record_version && baseline.rating!==request.p_value.rating)) ol2RatingReject();
+            entry.baseline=baseline; entry.event=null; entry.draft=''; entry.phase='ready';
+            entry.notice=baseline.version===ack.record_version?'Rating saved.':'Save confirmed. Showing the newer server rating.';
+            ratingUpdate(view,entry);
+          } catch(error) { ratingFailure(view,entry,error,true); }
+        };
         // Slots are deliberately bounded: one image and one audio in memory.
         const mediaCurrent = (view,entry) => KG_OL2_ONLINE_MEDIA_ENABLED &&
           actionCurrent(view) && view.lesson && entry.view === view &&
@@ -9391,12 +9573,14 @@
           ++sequence;
           language = lang;
           topic = null;
+          ratingNotice=null;
           ready();
         };
         c.pickTopic = (view,id) => {
           if (!actionCurrent(view) || !hasTopic(catalog,language,id)) return;
           const ticket = ++sequence;
           topic = id;
+          ratingNotice=null;
           ready(true);
           void openTopic(ticket,catalog,language,id);
         };
@@ -9431,6 +9615,7 @@
         return () => {
           disposed = true; ++sequence; catalog = null; language = topic = null;
           clearMedia();
+          clearRating();
           clearInterval(timer);
           window.removeEventListener('offline',onOffline);
           window.removeEventListener('online',onFocus);
@@ -9451,6 +9636,7 @@
       const pathIndex = KG_OL2_ONLINE_PATH_ENABLED ? choices.findIndex(t => t.topic_id === selected?.topic) : -1;
       const lesson = selected?.lesson;
       const activeMedia = KG_OL2_ONLINE_MEDIA_ENABLED && mediaFrame?.view === selected ? mediaFrame : null;
+      const activeRating = KG_OL2_ONLINE_RATING_ENABLED && ratingFrame?.view === selected ? ratingFrame.entry : null;
       const fontClass = LANGUAGE_FONTS[selected?.language] || 'font-body';
       return (
         <div data-ol2-online-chart data-ol2-state={view?.state || 'checking'} className="min-h-screen bg-gray-50 text-gray-800">
@@ -9501,6 +9687,7 @@
                         </div>
                       </nav>}
                   </div>}
+                {KG_OL2_ONLINE_RATING_ENABLED && selected.ratingNotice && <p role="status" className="text-sm text-gray-700">{selected.ratingNotice}</p>}
                 {selected.loading && <p role="status">Verifying selected lesson…</p>}
                 {lesson && <section data-ol2-chart-lesson className="space-y-3" aria-label="Assigned Chart lesson">
                   <div className="bg-white rounded-xl border border-gray-200 p-4 break-words">
@@ -9519,6 +9706,43 @@
                         {w.devanagari && <p className="font-devanagari text-blue-700">{w.devanagari}</p>}
                         {w.pinyin && <p className="text-sm">{w.pinyin}</p>}
                         <p className="text-gray-600">{w.english_text}</p>
+                        {KG_OL2_ONLINE_RATING_ENABLED && selected.ratingAllowed &&
+                          <div data-ol2-rating-word={w.id} className="mt-3 space-y-2">
+                            {activeRating?.word!==w ?
+                              <button type="button" className="border rounded-lg px-3 py-2 disabled:opacity-50"
+                                disabled={['saving','uncertain'].includes(activeRating?.phase)} onClick={()=>void c.openRating(selected,w)}>Open rating</button> :
+                              <div data-ol2-rating-state={activeRating.phase} className="border rounded-lg p-3 space-y-2">
+                                <h4 className="font-semibold text-sm">Word rating</h4>
+                                {activeRating.phase==='loading' && <p role="status">Reading current server rating…</p>}
+                                {activeRating.phase==='error' && <p role="alert">Rating unavailable. Close and reopen to read it again.</p>}
+                                {activeRating.phase==='saving' && <p role="status">Confirming rating save…</p>}
+                                {activeRating.phase==='uncertain' && <>
+                                  <p role="alert">Save not confirmed. Retry this exact save, or close and reopen to check the current server rating. Do not assume the save failed.</p>
+                                  <button type="button" className="border rounded-lg px-3 py-2" onClick={()=>void c.saveRating(selected,activeRating,true)}>Retry exact save</button>
+                                </>}
+                                {activeRating.phase==='ready' && <>
+                                  <p data-ol2-rating-current className="text-sm">Current rating: {activeRating.baseline.rating===null?'Not rated':getRatingById(activeRating.baseline.rating).label}</p>
+                                  {activeRating.notice && <p role="status">{activeRating.notice}</p>}
+                                  {activeRating.baseline.version>=OL2_CHART_MAX_REVISION ?
+                                    <p role="status">Rating version limit reached. Changes are unavailable.</p> :
+                                    <>
+                                      <label className="block text-sm">New rating
+                                        <select data-ol2-rating-select className="block w-full border rounded-lg p-2 mt-1"
+                                          value={activeRating.draft} onChange={e=>c.chooseRating(selected,activeRating,e.target.value)}>
+                                          <option value="">Choose rating</option>
+                                          {RATINGS.map(r=><option key={r.id} value={String(r.id)}>{r.label}</option>)}
+                                          <option value="clear" disabled={activeRating.baseline.rating===null}>Remove rating</option>
+                                        </select>
+                                      </label>
+                                      <button type="button" className="border rounded-lg px-3 py-2 disabled:opacity-50"
+                                        disabled={!activeRating.draft} onClick={()=>void c.saveRating(selected,activeRating)}>Save rating</button>
+                                    </>}
+                                </>}
+                                <button type="button" className="block underline text-sm" onClick={()=>c.closeRating(selected,activeRating)}>
+                                  {['saving','uncertain'].includes(activeRating.phase)?'Close and check later':'Close rating'}
+                                </button>
+                              </div>}
+                          </div>}
                         {KG_OL2_ONLINE_MEDIA_ENABLED && <div className="mt-3 space-y-2" data-ol2-word-media={w.id}>
                           <div className="flex flex-wrap gap-2">
                             <button type="button" className="border rounded-lg px-3 py-2"

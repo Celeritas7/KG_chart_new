@@ -14,6 +14,8 @@ const gate='const KG_OL2_ONLINE_CHART_ENABLED = false;';
 const mediaGate='const KG_OL2_ONLINE_MEDIA_ENABLED = false;';
 const pathGate='const KG_OL2_ONLINE_PATH_ENABLED = false;';
 const pathTests=process.env.KG_OL2_PATH_TEST==='1';
+const ratingTests=process.env.KG_OL2_RATING_TEST==='1';
+const ratingGate='const KG_OL2_ONLINE_RATING_ENABLED = false;';
 const client='const supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);';
 for(const anchor of [gate,mediaGate,client])assert.equal(script.split(anchor).length,2);
 const config=source.match(/<script>\s*(tailwind\.config\s*=[\s\S]*?)<\/script>/)?.[1];
@@ -39,6 +41,7 @@ function extend(){
   if(window.__ol2Initial?.noChart)accounts[a].features=['quiz.words'];
   if(window.__ol2Initial?.empty){accounts[a].languages=[];accounts[a].topics=[];}
   if(window.__ol2Initial?.offlineAdapter)window.KGOffline={};
+  if(window.__ol2Initial?.ratingGrant)for(const p of Object.values(accounts))p.features.push('progress');
   let online=true,hidden=false,fault=null,serial=0,promptCalls=0;
   const holds=[],waiting=new Map(),calls=[],raw=[],userCalls=[];
   Object.defineProperty(navigator,'onLine',{configurable:true,get:()=>online});
@@ -149,8 +152,61 @@ function extend(){
     if(f==='wrong-revision')p.permission_revision++;
     return boundary('proof',response(p));
   }};
+  // Synthetic OL1B state and receipt model. The token, not the fixture's
+  // current mutable account, determines the target of each POST.
+  const ratingCalls=[],ratingRows=new Map(),ratingReceipts=new Map();
+  let ratingFault=null;
+  const rowKey=(id,b)=>[id,b.p_language,b.p_vocabulary].join(':');
+  const word='22000000-0000-4000-8000-000000000001';
+  ratingRows.set(rowKey(a,{p_language:'ja',p_vocabulary:word}),{version:0,rating:4,count:3});
+  const ratingJson=(v,status=200)=>new Response(JSON.stringify(v),{status,headers:{'Content-Type':'application/json; charset=utf-8'}});
+  const ratingRow=(id,b)=>ratingRows.get(rowKey(id,b))||{version:0,rating:null,count:0};
+  async function ratingFetch(url,init,operation){
+    const id=String(init.headers.Authorization).replace(/^Bearer fictional-/,'');
+    const p=accounts[id],b=JSON.parse(init.body),key=rowKey(id,b),r=ratingRow(id,b);
+    ratingCalls.push({operation,id,args:clone(b),method:init.method,cache:init.cache,credentials:init.credentials,
+      redirect:init.redirect,profile:init.headers['Content-Profile'],url});
+    const f=ratingFault?.operation===operation?ratingFault.type:null;if(f)ratingFault=null;
+    if(!p||p.mode!=='restricted'||!p.features.includes('progress')||!p.topics.some(([l])=>l===b.p_language)||
+       b.p_kind!=='rating'||b.p_vocabulary!==word||f==='deny')return ratingJson({code:'42501'},403);
+    if(p.revision!==b.p_expected_revision||f==='conflict')return ratingJson({code:'40001'},500);
+    if(operation==='state'){
+      const v={contract:1,permission_revision:p.revision,record_version:r.version,value:r.rating===null?null:
+        {rating:r.rating,review_count:r.count,last_reviewed_at:'2026-12-01T00:00:00Z',next_review_at:null}};
+      if(f==='revision')v.permission_revision++;
+      if(f==='bad-version')v.record_version=-1;
+      if(f==='bad-value')v.value={rating:8,review_count:0,last_reviewed_at:null,next_review_at:null};
+      if(f==='network')throw Error('synthetic transport');
+      if(f==='extra')v.owner_id=id;
+      return boundary('rating-state',ratingJson(v));
+    }
+    const eventKey=id+':'+b.p_event_id,prior=ratingReceipts.get(eventKey);
+    let ack;
+    if(prior){
+      if(JSON.stringify(prior.args)!==JSON.stringify(b))return ratingJson({code:'40001'},500);
+      ack=clone(prior.ack);
+    }else{
+      if(r.version!==b.p_expected_version)return ratingJson({code:'40001'},500);
+      ratingRows.set(key,{version:r.version+1,rating:b.p_value.rating,count:b.p_value.rating===null?0:r.count+1});
+      ack={contract:1,event_id:b.p_event_id,permission_revision:p.revision,record_version:r.version+1,saved:true};
+      ratingReceipts.set(eventKey,{args:clone(b),ack:clone(ack)});
+    }
+    if(f==='lost')throw Error('synthetic commit without ACK');
+    if(f==='wrong-event')ack.event_id='66000000-0000-4000-8000-000000000001';
+    if(f==='wrong-version')ack.record_version++;
+    if(f==='wrong-revision')ack.permission_revision++;
+    return boundary('rating-save',ratingJson(ack));
+  }
+  window.__ol2Ratings={
+    calls:()=>clone(ratingCalls),receiptCount:()=>ratingReceipts.size,
+    record:(id,language)=>clone(ratingRow(id,{p_language:language,p_vocabulary:word})),
+    setRecord:(id,language,record)=>ratingRows.set(rowKey(id,{p_language:language,p_vocabulary:word}),clone(record)),
+    fault:(operation,type)=>{ratingFault={operation,type};}
+  };
   const originalFetch=window.fetch.bind(window);
   window.fetch=async(url,init)=>{
+    if(String(url).endsWith('/rest/v1/rpc/kg_chart_ol1b_progress_state'))return ratingFetch(url,init,'state');
+    if(String(url).endsWith('/rest/v1/rpc/kg_chart_ol1b_save_progress'))return ratingFetch(url,init,'save');
     if(!String(url).endsWith('/functions/v1/kg-ol2-chart-media'))return originalFetch(url,init);
     const b=JSON.parse(init.body),id=owner();
     fetches.push({url,body:b,auth:init.headers.Authorization,method:init.method,cache:init.cache,credentials:init.credentials,
@@ -199,6 +255,13 @@ const assets=new Map([
   ['/app-off.js',compiledOff],['/app-on.js',compiledOn],['/app-media.js',compiledMedia],['/app.css',styles],
   ['/js/install.js',await readFile('js/install.js')]
 ]);
+if(ratingTests){
+  assert.equal(script.split(ratingGate).length,2);
+  const compileRating=async s=>(await transform(s.replace(ratingGate,ratingGate.replace('false','true')),{loader:'jsx',target:'es2022',format:'iife'})).code;
+  assets.set('/app-rating.js',await compileRating(chartOn));
+  assets.set('/app-rating-all.js',await compileRating(mediaOn.replace(pathGate,pathGate.replace('false','true'))));
+  assets.set('/app-rating-chart-off.js',await compileRating(normal));
+}
 if(pathTests){
   assert.equal(script.split(pathGate).length,2);
   assets.set('/app-path.js',await compilePath(chartOn));
@@ -210,7 +273,7 @@ for(const name of ['kg-shared.js','kg-learner-access.js','kg-sentence-access.js'
 const server=createServer((req,res)=>{
   const url=new URL(req.url,'http://localhost');
   const html='<!doctype html><html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="/app.css"></head><body><div id="root"></div>'+
-    ['/react.js','/react-dom.js','/fixture.js','/kg-shared.js','/kg-learner-access.js','/kg-sentence-access.js','/kg-quiz-save.js','/kg-pronunciation.js',url.searchParams.has('path')?(url.searchParams.has('enabled')?(url.searchParams.has('media')?'/app-path-media.js':'/app-path.js'):'/app-path-chart-off.js'):url.searchParams.has('media')?'/app-media.js':url.searchParams.has('enabled')?'/app-on.js':'/app-off.js','/js/install.js']
+    ['/react.js','/react-dom.js','/fixture.js','/kg-shared.js','/kg-learner-access.js','/kg-sentence-access.js','/kg-quiz-save.js','/kg-pronunciation.js',url.searchParams.has('rating')?(url.searchParams.has('enabled')?(url.searchParams.has('media')?'/app-rating-all.js':'/app-rating.js'):'/app-rating-chart-off.js'):url.searchParams.has('path')?(url.searchParams.has('enabled')?(url.searchParams.has('media')?'/app-path-media.js':'/app-path.js'):'/app-path-chart-off.js'):url.searchParams.has('media')?'/app-media.js':url.searchParams.has('enabled')?'/app-on.js':'/app-off.js','/js/install.js']
       .map(path=>'<script src="'+path+'"></script>').join('')+'</body></html>';
   const body=url.pathname==='/'?html:assets.get(url.pathname);
   if(body===undefined){res.writeHead(404);res.end();return;}
@@ -233,7 +296,7 @@ async function hold(p,kind){await p.evaluate(k=>window.__ol2.hold(k),kind);}
 async function held(p,kind){const v=await p.waitForFunction(k=>window.__ol2.waiting().find(x=>x.kind===k),kind);return v.jsonValue();}
 async function release(p,row){await p.evaluate(id=>window.__ol2.release(id),row.id);await p.evaluate(()=>new Promise(resolve=>setTimeout(resolve,0)));}
 async function open(p,id='food'){await topic(p).selectOption(id);await lesson(p).waitFor();}
-async function scenario(name,run,{enabled=true,media=true,path=false,initial={},legacy=false}={}){
+async function scenario(name,run,{enabled=true,media=true,path=false,rating=false,initial={},legacy=false}={}){
   const context=await browser.newContext({serviceWorkers:'block',viewport:{width:390,height:844}});
   await context.addInitScript(value=>{
     window.__ol2Initial=value;
@@ -245,7 +308,7 @@ async function scenario(name,run,{enabled=true,media=true,path=false,initial={},
   await context.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():route.abort('blockedbyclient'));
   const p=await context.newPage(),errors=[];p.setDefaultTimeout(12000);p.on('pageerror',e=>errors.push(e.message));
   try{
-    await p.goto(origin+'/?kind=auth'+(enabled?'&enabled=1':'')+(enabled&&media?'&media=1':'')+(path?'&path=1':''));
+    await p.goto(origin+'/?kind=auth'+(enabled?'&enabled=1':'')+(enabled&&media?'&media=1':'')+(path?'&path=1':'')+(rating?'&rating=1':''));
     await run(p);
     assert.deepEqual(errors,[],'No uncaught actual App errors');
     if(!legacy){
@@ -394,6 +457,11 @@ try {
     assert.equal((await fetches(p)).length,0);assert.equal((await urls(p)).created.length,0);
   });
   console.log('OL2_ONLINE_MEDIA_PLAYER_BROWSER_PASS '+passed);
+  if(ratingTests){
+    const {runOnlineRatingTests}=await import('./ol2-s1-rating-browser.mjs');
+    await runOnlineRatingTests({scenario,route,lesson,lang,topic,refresh,calls,waitReady,waitBlocked,waitChecking,
+      open,hold,held,release,show,loadAudio,audio,img,urls,proofs,fetches});
+  }
   if(pathTests){
     const {runAssignedPathTests}=await import('./ol2-p1-assigned-path-browser.mjs');
     await runAssignedPathTests({scenario,route,lesson,lang,topic,refresh,calls,waitReady,waitBlocked,waitChecking,
