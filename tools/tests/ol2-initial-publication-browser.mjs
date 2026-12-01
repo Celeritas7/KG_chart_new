@@ -19,7 +19,7 @@ const start=older.indexOf('function installFixture(){'),end=older.indexOf('\n\nc
 assert.ok(start>=0&&end>start,'Reviewed fictional Auth fixture boundary');
 function extendFixture(){
   const calls=[],pending=[],writes=[],audits=[];
-  let fault='',hold=false,publishFault='',holdPublish=false,holdAudit=false;
+  let fault='',hold=false,publishFault='',holdPublish=false,holdAudit=false,wrongUserOnce=false;
   const fixtureActor='11000000-0000-4000-8000-000000000001';
   const users={'alice@example.invalid':'22000000-0000-4000-8000-000000000001','bob@example.invalid':'22000000-0000-4000-8000-000000000002'};
   window.__admin.tables({
@@ -32,10 +32,11 @@ function extendFixture(){
   });
   const create=window.supabase.createClient;
   window.supabase.createClient=()=>{
-    const client=create(),oldRpc=client.rpc,oldFrom=client.from;
+    const client=create(),oldRpc=client.rpc,oldFrom=client.from,oldGetUser=client.auth.getUser;
+    client.auth.getUser=()=>{if(wrongUserOnce){wrongUserOnce=false;return Promise.resolve({data:{user:{id:'11000000-0000-4000-8000-000000000099'}},error:null});}return oldGetUser();};
     client.from=table=>{
       if(table!=='kg_chart_access_draft_audit')return oldFrom.call(client,table);
-      const filters=[];const chain={select(fields){filters.push(['select',fields]);return this;},eq(k,v){filters.push([k,v]);return this;},limit(n){filters.push(['limit',n]);return this;},then(resolve,reject){
+      const filters=[];const chain={select(fields){filters.push(['select',fields]);return this;},eq(k,v){filters.push([k,v]);return this;},order(){return this;},limit(n){filters.push(['limit',n]);return this;},then(resolve,reject){
         const state=window.__admin.snapshot();
         const selected=audits.filter(row=>filters.filter(f=>f[0]==='email'||f[0]==='revision').every(([k,v])=>row[k]===v));
         const response=state.actor===fixtureActor&&state.isAdmin?{data:JSON.parse(JSON.stringify(selected)),error:null}: {data:null,error:{code:'42501'}};
@@ -61,6 +62,7 @@ function extendFixture(){
           if(f==='wrong-ack')response.data.uid='99000000-0000-4000-8000-000000000001';
           if(f==='lost-ack')response={data:null,error:{message:'Fictional transport failure'}};
         }
+        if(f==='wrong-current-actor')wrongUserOnce=true;
         if(holdPublish){holdPublish=false;return new Promise(resolve=>pending.push(()=>resolve(response)));}
         return response;
       }
@@ -85,7 +87,7 @@ function extendFixture(){
     };
     return client;
   };
-  window.__ol2={calls:()=>calls.slice(),writes:()=>writes.slice(),publishFault:v=>{publishFault=v;},holdPublish:()=>{holdPublish=true;},holdAudit:()=>{holdAudit=true;},fault:v=>{fault=v;},hold:()=>{hold=true;},
+  window.__ol2={calls:()=>calls.slice(),writes:()=>writes.slice(),wrongUserOnce:()=>{wrongUserOnce=true;},publishFault:v=>{publishFault=v;},holdPublish:()=>{holdPublish=true;},holdAudit:()=>{holdAudit=true;},fault:v=>{fault=v;},hold:()=>{hold=true;},
     waiting:()=>pending.length,release:()=>pending.shift()?.()};
 }
 const assets=new Map([['/fixture.js',older.slice(start,end)+'\ninstallFixture();\n('+extendFixture.toString()+')();']]);
@@ -211,6 +213,18 @@ try{
     await p.evaluate(id=>window.__admin.actor(id),other);
     await outcome(p,'Authentication changed');assert.equal(await result(p).isVisible(),false);
     assert.deepEqual(await writes(p),[]);
+  });
+  await scenario('silent wrong getUser before dispatch clears reviewed identity',async p=>{
+    await prepare(p);await reviewed(p);await p.evaluate(()=>window.__ol2.wrongUserOnce());await explicit(p);
+    await outcome(p,'Current administrator could not be verified before dispatch');
+    assert.equal(await result(p).isVisible(),false);assert.deepEqual(await writes(p),[]);
+    assert.equal(await panel(p).getByLabel('Confirmed Auth UID').inputValue(),'');
+  });
+  await scenario('silent wrong getUser after dispatch clears reviewed identity',async p=>{
+    await prepare(p);await reviewed(p);await p.evaluate(()=>window.__ol2.publishFault('wrong-current-actor'));await explicit(p);
+    await outcome(p,'Current administrator could not be verified after dispatch');
+    assert.equal(await result(p).isVisible(),false);assert.equal((await writes(p)).length,1);
+    assert.equal(await panel(p).getByLabel('Confirmed Auth UID').inputValue(),'');
   });
   await scenario('auth A-B-A during publication reply fences result',async p=>{
     await prepare(p);await reviewed(p);await p.evaluate(()=>window.__ol2.holdPublish());await explicit(p);await waitHeld(p);

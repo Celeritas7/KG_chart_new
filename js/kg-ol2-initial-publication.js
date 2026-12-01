@@ -55,7 +55,7 @@
         return live()&&!a?.error&&a?.data?.user?.id===actorId&&uuid(actorId);
       }catch{return false;}
     };
-    if(!await verify()||!live())return {kind:'not-sent'};
+    if(!await verify()||!live())return {kind:'actor-unverified',dispatched:false};
     let reply,ack=false,rejected=false;
     try{
       // The existing backend revalidates digest, exact unbound UID/email,
@@ -64,15 +64,14 @@
       ack=!reply?.error&&ackMatches(reply?.data,args,revision);
       rejected=reply?.data===null&&['40001','42501','22023','22003','23514'].includes(reply?.error?.code);
     }catch{/* Unknown transport outcome; never retry. */}
-    if(!live()||!await verify()||!live())return {kind:'unknown',auditMatches:false};
+    if(!live()||!await verify()||!live())return {kind:'actor-unverified',dispatched:true};
     let matched=false;
     try{
       const audit=await sb.from('kg_chart_access_draft_audit')
         .select('email,revision,changed_by,snapshot').eq('email',args.p_email).eq('revision',revision).limit(2);
-      if(!live()||!await verify()||!live())return {kind:'unknown',auditMatches:false};
       matched=!audit?.error&&auditMatches(audit?.data,args,revision,actorId);
     }catch{/* No authoritative evidence, even if the RPC replied. */}
-    if(!live())return {kind:'unknown',auditMatches:false};
+    if(!live()||!await verify()||!live())return {kind:'actor-unverified',dispatched:true};
     if(ack&&matched)return {kind:'confirmed',revision};
     if(rejected&&!matched)return {kind:'rejected'};
     // Audit alone does not expose the reviewed Auth UID or ownership reference.

@@ -21,7 +21,9 @@ button action are required; editable intent must still match the reviewed
 proposal. Freeze controls for that single attempt. Revalidate the current
 administrator and view generation before dispatch, after the RPC and after
 the authoritative readback. Auth changes, close, navigation and offline
-invalidate outstanding continuations. Closing a dialog cannot cancel an
+invalidate outstanding continuations. A failed explicit administrator check
+also clears reviewed identity and catalog fields even without an auth event.
+Closing a dialog cannot cancel an
 already-dispatched server transaction.
 
 Reuse `kg_chart_ol1b_publish_learner` exactly; expected result revision is the
@@ -52,7 +54,10 @@ A new exact-head GitHub workflow checks the bounded file list, exact admin
 wiring, source-disabled flags, one existing publish RPC and one read-only
 audit table, pure contract tests and the actual administrator HTML/browser
 scenarios with invented accounts, mocked RPC/audit, no external network.
-Prior CI workflows and tests are unchanged. The OL1B backend and OL2 positive
+Prior CI workflows and tests are unchanged. The first draft passed 44 unit
+tests and the scope check; its browser adapter omitted U2's existing order()
+read method. The corrected adapter retains that method and adds silent
+getUser mismatch scenarios before and after publication. The OL1B backend and OL2 positive
 read SQL artifacts and legacy-only CHECK remain byte-for-byte unchanged.
 Synthetic browser evidence does not establish real hosted Supabase/PostgREST
 or physical-device acceptance. Supabase current external documentation could

@@ -44,11 +44,11 @@ test('RPC then exact immutable audit with verified actor',async()=>{
  assert.deepEqual(x.filters,[['select','email,revision,changed_by,snapshot'],['email',email],['revision',4],['limit',2]]);
 });
 for(const [name,opts,expected] of [
- ['wrong initial actor',{authIds:[uid]},'not-sent'],
- ['wrong actor after RPC',{authIds:[actor,uid]},'unknown'],
- ['wrong actor after audit',{authIds:[actor,actor,uid]},'unknown'],
- ['generation changed after RPC',{afterRpc:invalidate=>invalidate()},'unknown'],
- ['generation changed after audit',{afterAudit:invalidate=>invalidate()},'unknown'],
+ ['wrong initial actor',{authIds:[uid]},'actor-unverified'],
+ ['wrong actor after RPC',{authIds:[actor,uid]},'actor-unverified'],
+ ['wrong actor after audit',{authIds:[actor,actor,uid]},'actor-unverified'],
+ ['generation changed after RPC',{afterRpc:invalidate=>invalidate()},'actor-unverified'],
+ ['generation changed after audit',{afterAudit:invalidate=>invalidate()},'actor-unverified'],
  ['stale SQL refusal',{reply:{data:null,error:{code:'40001'}},audit:{data:[],error:null}},'rejected'],
  ['activation CHECK refusal',{reply:{data:null,error:{code:'23514'}},audit:{data:[],error:null}},'rejected'],
  ['lost acknowledgement',{reply:new Error('network')},'unknown'],
@@ -59,7 +59,8 @@ for(const [name,opts,expected] of [
 ])test(name,async()=>{
  const x=fixture(opts),result=await x.run();assert.equal(result.kind,expected);
  assert.ok(x.calls.filter(c=>c[0]==='kg_chart_ol1b_publish_learner').length<=1);
- if(expected==='not-sent')assert.deepEqual(x.calls,[]);
+ if(name==='wrong initial actor'){assert.deepEqual(x.calls,[]);assert.equal(result.dispatched,false);}
+ else if(expected==='actor-unverified')assert.equal(result.dispatched,true);
  if(name==='lost acknowledgement')assert.equal(result.auditMatches,true);
  if(name==='generation changed after RPC'||name==='wrong actor after RPC')assert.equal(x.calls.length,1);
 });

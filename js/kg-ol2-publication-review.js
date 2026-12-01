@@ -1,5 +1,6 @@
-/* OL-2: review-only preparation for explicit existing-operator adoption.
- * No mutation, storage, offline, public-media or fallback path.
+/* OL-2: review preparation for explicit existing-operator adoption.
+ * The original review RPC is read-only; the separately gated initial-publication
+ * callback requires explicit confirmation. No storage/offline/fallback path.
  * The containing admin entry is source-disabled; server authority is required.
  */
 (function(root){
@@ -171,6 +172,9 @@
           let outcome;
           try{outcome=await publishInitial(plan,()=>live(g));}catch{outcome={kind:'unknown',auditMatches:false};}
           if(!live(g))return;
+          if(outcome?.kind==='actor-unverified'){
+            lock(outcome.dispatched?'Current administrator could not be verified after dispatch. Outcome may be unknown. Do not resend; inspect the authoritative record after verifying the administrator.':'Current administrator could not be verified before dispatch. No publication was sent. Close and reopen after signing in.');return;
+          }
           if(outcome?.kind==='confirmed'){
             heading.textContent='Initial publication confirmed';
             status.textContent='Initial publication confirmed at revision '+outcome.revision+'. Matching historical grant audit verified. This is not a current-access or release guarantee.';
