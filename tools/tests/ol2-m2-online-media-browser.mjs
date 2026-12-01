@@ -18,6 +18,8 @@ const ratingTests=process.env.KG_OL2_RATING_TEST==='1';
 const ratingGate='const KG_OL2_ONLINE_RATING_ENABLED = false;';
 const audioPrefTests=process.env.KG_OL2_AUDIO_PREF_TEST==='1';
 const audioPrefGate='const KG_OL2_ONLINE_AUDIO_PREFS_ENABLED = false;';
+const flagTests=process.env.KG_OL2_FLAG_TEST==='1';
+const flagGate='const KG_OL2_ONLINE_FLAGS_ENABLED = false;';
 const client='const supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);';
 for(const anchor of [gate,mediaGate,client])assert.equal(script.split(anchor).length,2);
 const config=source.match(/<script>\s*(tailwind\.config\s*=[\s\S]*?)<\/script>/)?.[1];
@@ -254,8 +256,53 @@ function extend(){
     record:id=>clone(audioPrefRow(id)),setRecord:(id,record)=>audioPrefRows.set(id,{...audioPrefRow(id),...clone(record)}),
     fault:(operation,type)=>{audioPrefFault={operation,type};}
   };
+  // S3 fictional flag store: accepted event and row IDs are independent,
+  // exact replay never changes an administrator's later status.
+  const flagCalls=[],flagRows=new Map(),flagReceipts=new Map();
+  let flagFault=null;
+  const fixtureOldFlag={id:'77000000-0000-4000-8000-000000000001',language_code:'ja',
+    vocabulary_id:'22000000-0000-4000-8000-000000000001',reason:'wrong_word',notes:'old report',
+    status:'resolved',resolved_at:'2026-11-30T00:00:00Z'};
+  flagRows.set(fixtureOldFlag.id,fixtureOldFlag);
+  async function flagFetch(url,init){
+    const id=String(init.headers.Authorization).replace(/^Bearer fictional-/,'');
+    const p=accounts[id],b=JSON.parse(init.body),f=flagFault;flagFault=null;
+    flagCalls.push({id,args:clone(b),method:init.method,cache:init.cache,credentials:init.credentials,
+      redirect:init.redirect,profile:init.headers['Content-Profile'],url});
+    if(!p||p.mode!=='restricted'||f==='deny')return ratingJson({code:'42501'},403);
+    if(p.revision!==b.p_expected_revision||f==='conflict')return ratingJson({code:'40001'},500);
+    if(!Array.isArray(b.p_flags)||b.p_flags.length!==1)return ratingJson({code:'22023'},400);
+    const row=b.p_flags[0];
+    if(Object.keys(row).sort().join(',')!=='id,language_code,notes,reason,shown_devanagari,suggestion,vocabulary_id'||
+       row.vocabulary_id!=='22000000-0000-4000-8000-000000000001'||
+       !p.topics.some(([l])=>l===row.language_code))return ratingJson({code:'42501'},403);
+    const key=id+':'+b.p_event_id,prior=flagReceipts.get(key);
+    let ack;
+    if(prior){
+      if(JSON.stringify(prior.args)!==JSON.stringify(b))return ratingJson({code:'40001'},500);
+      ack=clone(prior.ack);
+    }else{
+      if(flagRows.has(row.id))return ratingJson({code:'40001'},500);
+      flagRows.set(row.id,{...clone(row),status:'open',resolved_at:null});
+      ack={contract:1,event_id:b.p_event_id,permission_revision:p.revision,flag_count:1,saved:true};
+      flagReceipts.set(key,{args:clone(b),ack:clone(ack)});
+    }
+    if(f==='lost')throw Error('synthetic flag commit without ACK');
+    if(f==='wrong-event')ack.event_id='66000000-0000-4000-8000-000000000001';
+    if(f==='wrong-count')ack.flag_count=2;
+    if(f==='wrong-revision')ack.permission_revision++;
+    if(f==='not-saved')ack.saved=false;
+    if(f==='extra')ack.owner_id=id;
+    return boundary('flag-save',ratingJson(ack));
+  }
+  window.__ol2Flags={
+    calls:()=>clone(flagCalls),rows:()=>clone([...flagRows.values()]),receiptCount:()=>flagReceipts.size,
+    resolve:(id,status)=>{const row=flagRows.get(id);if(row){row.status=status;row.resolved_at='2026-12-01T00:00:00Z';}},
+    fault:type=>{flagFault=type;}
+  };
   const originalFetch=window.fetch.bind(window);
   window.fetch=async(url,init)=>{
+    if(String(url).endsWith('/rest/v1/rpc/kg_chart_ol1b_submit_flags'))return flagFetch(url,init);
     if(String(url).endsWith('/rest/v1/rpc/kg_chart_ol1b_progress_state')||String(url).endsWith('/rest/v1/rpc/kg_chart_ol1b_save_progress')){
       const operation=String(url).endsWith('progress_state')?'state':'save';
       return JSON.parse(init.body).p_kind==='audio'?audioPrefFetch(url,init,operation):ratingFetch(url,init,operation);
@@ -308,6 +355,14 @@ const assets=new Map([
   ['/app-off.js',compiledOff],['/app-on.js',compiledOn],['/app-media.js',compiledMedia],['/app.css',styles],
   ['/js/install.js',await readFile('js/install.js')]
 ]);
+if(flagTests){
+  assert.equal(script.split(flagGate).length,2);
+  const compileFlag=async s=>(await transform(s.replace(flagGate,flagGate.replace('false','true')),{loader:'jsx',target:'es2022',format:'iife'})).code;
+  assets.set('/app-flags.js',await compileFlag(chartOn));
+  assets.set('/app-flags-chart-off.js',await compileFlag(normal));
+  assets.set('/app-flags-all.js',await compileFlag(mediaOn.replace(pathGate,pathGate.replace('false','true'))
+    .replace(ratingGate,ratingGate.replace('false','true')).replace(audioPrefGate,audioPrefGate.replace('false','true'))));
+}
 if(audioPrefTests){
   assert.equal(script.split(audioPrefGate).length,2);
   const compileAudioPrefs=async s=>(await transform(s.replace(audioPrefGate,audioPrefGate.replace('false','true')),{loader:'jsx',target:'es2022',format:'iife'})).code;
@@ -334,7 +389,7 @@ for(const name of ['kg-shared.js','kg-learner-access.js','kg-sentence-access.js'
 const server=createServer((req,res)=>{
   const url=new URL(req.url,'http://localhost');
   const html='<!doctype html><html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="/app.css"></head><body><div id="root"></div>'+
-    ['/react.js','/react-dom.js','/fixture.js','/kg-shared.js','/kg-learner-access.js','/kg-sentence-access.js','/kg-quiz-save.js','/kg-pronunciation.js',url.searchParams.has('audioPrefs')?(url.searchParams.has('enabled')?(url.searchParams.has('media')?(url.searchParams.has('rating')?'/app-audio-pref-all.js':'/app-audio-pref.js'):'/app-audio-pref-media-off.js'):'/app-audio-pref-chart-off.js'):url.searchParams.has('rating')?(url.searchParams.has('enabled')?(url.searchParams.has('media')?'/app-rating-all.js':'/app-rating.js'):'/app-rating-chart-off.js'):url.searchParams.has('path')?(url.searchParams.has('enabled')?(url.searchParams.has('media')?'/app-path-media.js':'/app-path.js'):'/app-path-chart-off.js'):url.searchParams.has('media')?'/app-media.js':url.searchParams.has('enabled')?'/app-on.js':'/app-off.js','/js/install.js']
+    ['/react.js','/react-dom.js','/fixture.js','/kg-shared.js','/kg-learner-access.js','/kg-sentence-access.js','/kg-quiz-save.js','/kg-pronunciation.js',url.searchParams.has('flags')?(url.searchParams.has('enabled')?(url.searchParams.has('media')?'/app-flags-all.js':'/app-flags.js'):'/app-flags-chart-off.js'):url.searchParams.has('audioPrefs')?(url.searchParams.has('enabled')?(url.searchParams.has('media')?(url.searchParams.has('rating')?'/app-audio-pref-all.js':'/app-audio-pref.js'):'/app-audio-pref-media-off.js'):'/app-audio-pref-chart-off.js'):url.searchParams.has('rating')?(url.searchParams.has('enabled')?(url.searchParams.has('media')?'/app-rating-all.js':'/app-rating.js'):'/app-rating-chart-off.js'):url.searchParams.has('path')?(url.searchParams.has('enabled')?(url.searchParams.has('media')?'/app-path-media.js':'/app-path.js'):'/app-path-chart-off.js'):url.searchParams.has('media')?'/app-media.js':url.searchParams.has('enabled')?'/app-on.js':'/app-off.js','/js/install.js']
       .map(path=>'<script src="'+path+'"></script>').join('')+'</body></html>';
   const body=url.pathname==='/'?html:assets.get(url.pathname);
   if(body===undefined){res.writeHead(404);res.end();return;}
@@ -357,7 +412,7 @@ async function hold(p,kind){await p.evaluate(k=>window.__ol2.hold(k),kind);}
 async function held(p,kind){const v=await p.waitForFunction(k=>window.__ol2.waiting().find(x=>x.kind===k),kind);return v.jsonValue();}
 async function release(p,row){await p.evaluate(id=>window.__ol2.release(id),row.id);await p.evaluate(()=>new Promise(resolve=>setTimeout(resolve,0)));}
 async function open(p,id='food'){await topic(p).selectOption(id);await lesson(p).waitFor();}
-async function scenario(name,run,{enabled=true,media=true,path=false,rating=false,audioPrefs=false,initial={},legacy=false}={}){
+async function scenario(name,run,{enabled=true,media=true,path=false,rating=false,audioPrefs=false,flags=false,initial={},legacy=false}={}){
   const context=await browser.newContext({serviceWorkers:'block',viewport:{width:390,height:844}});
   await context.addInitScript(value=>{
     window.__ol2Initial=value;
@@ -369,7 +424,7 @@ async function scenario(name,run,{enabled=true,media=true,path=false,rating=fals
   await context.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():route.abort('blockedbyclient'));
   const p=await context.newPage(),errors=[];p.setDefaultTimeout(12000);p.on('pageerror',e=>errors.push(e.message));
   try{
-    await p.goto(origin+'/?kind=auth'+(enabled?'&enabled=1':'')+(enabled&&media?'&media=1':'')+(path?'&path=1':'')+(rating?'&rating=1':'')+(audioPrefs?'&audioPrefs=1':''));
+    await p.goto(origin+'/?kind=auth'+(enabled?'&enabled=1':'')+(enabled&&media?'&media=1':'')+(path?'&path=1':'')+(rating?'&rating=1':'')+(audioPrefs?'&audioPrefs=1':'')+(flags?'&flags=1':''));
     await run(p);
     assert.deepEqual(errors,[],'No uncaught actual App errors');
     if(!legacy){
@@ -518,6 +573,11 @@ try {
     assert.equal((await fetches(p)).length,0);assert.equal((await urls(p)).created.length,0);
   });
   console.log('OL2_ONLINE_MEDIA_PLAYER_BROWSER_PASS '+passed);
+  if(flagTests){
+    const {runOnlineFlagTests}=await import('./ol2-s3-flags-browser.mjs');
+    await runOnlineFlagTests({scenario,route,lesson,lang,topic,refresh,calls,waitReady,waitBlocked,waitChecking,
+      open,hold,held,release,show,loadAudio,audio,img,urls,proofs,fetches});
+  }
   if(audioPrefTests){
     const {runAudioPrefTests}=await import('./ol2-s2-audio-preferences-browser.mjs');
     await runAudioPrefTests({scenario,route,lesson,lang,topic,refresh,calls,waitReady,waitBlocked,waitChecking,

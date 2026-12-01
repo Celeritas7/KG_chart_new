@@ -984,6 +984,10 @@ function renderChart(el){
 const FLAG_REASONS={pronunciation:'🔉 Devanagari',wrong_word:'❌ Wrong Word',missing_image:'🖼️ Missing Image',missing_translation:'🔤 Missing Translation',needs_review:'🤔 Needs Review'};
 // status 'converter' = the converter rule is wrong (fix it once in language-utils, not per word)
 const FLAG_STATUSES={open:'Open',converter:'🛠 Converter fix',resolved:'Resolved',dismissed:'Dismissed'};
+const flagReasonLabel=reason=>escH(Object.hasOwn(FLAG_REASONS,reason)?FLAG_REASONS[reason]:reason);
+const flagReasonClass=reason=>Object.hasOwn(FLAG_REASONS,reason)?reason:'';
+const flagStatusLabel=status=>escH(Object.hasOwn(FLAG_STATUSES,status)?FLAG_STATUSES[status]:status);
+const flagStatusClass=status=>Object.hasOwn(FLAG_STATUSES,status)?status:'';
 // A colour quiz flag's phrase: { native, meaning, picture } (null if not loaded / deleted)
 function flagPhrase(f){if(!f.colour_phrase_id)return null;const r=(CP.rows||[]).find(x=>x.id===f.colour_phrase_id);if(!r)return null;
   const en=id=>S.vocabulary.find(v=>v.id===id)?.english_text||'?';return{native:r.native_text,meaning:`${en(r.colour_id)} ${en(r.noun_id)}`.toLowerCase(),picture:r.picture};}
@@ -1034,9 +1038,9 @@ function renderFlags(el){
           <div style="font-weight:600;font-size:14px">${isPh?`🎨 ${escH(ph?.meaning||'(phrase deleted)')}`:sen?`💬 ${escH(sen.english_text)}`:(v?.english_text||'Unknown')} <span style="font-size:11px;color:var(--text-muted);font-weight:400">${isPh?'colour quiz':sen?escH(sen.group_name||'sentence'):`${topic?.icon||''} ${v?.topic_id||''}`}</span></div>
           <div style="font-size:13px;color:var(--text-secondary);margin-top:2px">${isPh?escH(ph?.native||''):sen?escH(sen.native_text):(trans?.native_text||'<em style=color:var(--text-muted)>No translation</em>')} ${shown?`<span style="color:var(--devanagari-color);margin-left:6px" title="Shown when flagged">Was: ${escH(shown)}</span>${f.suggestion?` → <span style="color:var(--success)" title="Learner suggestion">${escH(f.suggestion)}</span>`:''}`:(trans?.devanagari?`<span style="color:var(--devanagari-color);margin-left:6px">${escH(trans.devanagari)}</span>`:'')}${current?` <span style="color:var(--accent);margin-left:8px" title="Current converter output">Now (JS): ${escH(current)}</span>`:''}</div>
         </div>
-        <span class="flag-reason ${f.reason}" style="flex-shrink:0">${isPh&&f.reason==='missing_image'?'🎨 Picture/colour':(FLAG_REASONS[f.reason]||f.reason)}</span>
+        <span class="flag-reason ${flagReasonClass(f.reason)}" style="flex-shrink:0">${isPh&&f.reason==='missing_image'?'🎨 Picture/colour':flagReasonLabel(f.reason)}</span>
         <span style="font-size:11px;color:var(--text-muted);flex-shrink:0">${lg?.flag_emoji||''} ${f.language_code||''}</span>
-        <span class="tag ${f.status}" style="flex-shrink:0">${FLAG_STATUSES[f.status]||f.status}</span>
+        <span class="tag ${flagStatusClass(f.status)}" style="flex-shrink:0">${flagStatusLabel(f.status)}</span>
         <span style="font-size:18px;transition:transform 0.2s;transform:rotate(${isExpanded?'180':'0'}deg)">▼</span>
       </button>
       ${isExpanded&&(sen||isPh)?`<div style="padding:18px;border-top:1px solid var(--border);background:var(--bg-secondary)">
@@ -1053,9 +1057,9 @@ function renderFlags(el){
           <div>
             <div style="font-size:11px;font-weight:600;color:var(--text-muted);text-transform:uppercase;letter-spacing:1px;margin-bottom:8px">Flag Details</div>
             <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;font-size:13px">
-              <div><span style="color:var(--text-muted)">Reason:</span> ${FLAG_REASONS[f.reason]||f.reason}</div>
+              <div><span style="color:var(--text-muted)">Reason:</span> ${flagReasonLabel(f.reason)}</div>
               <div><span style="color:var(--text-muted)">Date:</span> ${new Date(f.created_at).toLocaleDateString()}</div>
-              <div><span style="color:var(--text-muted)">Notes:</span> ${f.notes||'—'}</div>
+              <div><span style="color:var(--text-muted)">Notes:</span> ${escH(f.notes||'—')}</div>
               <div><span style="color:var(--text-muted)">Image:</span> <span class="mono" style="font-size:11px">${v?.image_filename||'none'}</span></div>
             </div>
           </div>
@@ -1338,6 +1342,8 @@ async function resolveFlag(id,status){
 }
 
 // ===== FLAGS EXPORT =====
+// Spreadsheet formula protection is specific to flag CSV exports; JSON and stored text remain exact.
+const flagCsvCell=value=>typeof value==='string' && (/^[\s\uFEFF]*[=+@-]/u.test(value) || /^[\t\r\n]/.test(value)) ? "'"+value : value;
 async function exportFlags(fmt) {
   const filtered = S.flags.filter(flagMatches);
   if (!filtered.length) { toast('No flags to export', 'error'); return; }
@@ -1380,7 +1386,7 @@ async function exportFlags(fmt) {
 
   const headers = ['flag_id','vocabulary_id','english_text','topic_id','language_code','native_text','sentence','colour_phrase','shown_devanagari','suggestion','generated_devanagari','leaked_characters','leaked_unicode','flag_reason','flag_notes','flag_status','image_filename'];
   if (fmt === 'csv') {
-    downloadFile(`kg_flags_${S.filters.flagStatus || 'all'}${S.filters.flagReason ? '_' + S.filters.flagReason : ''}.csv`, toCSV(headers, rows), 'text/csv');
+    downloadFile(`kg_flags_${S.filters.flagStatus || 'all'}${S.filters.flagReason ? '_' + S.filters.flagReason : ''}.csv`, toCSV(headers, rows.map(row=>Object.fromEntries(Object.entries(row).map(([k,v])=>[k,flagCsvCell(v)])))), 'text/csv');
   } else {
     downloadFile(`kg_flags_${S.filters.flagStatus || 'all'}${S.filters.flagReason ? '_' + S.filters.flagReason : ''}.json`, JSON.stringify(rows, null, 2), 'application/json');
   }
