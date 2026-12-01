@@ -9311,6 +9311,17 @@
       }
     }
 
+    // OL-2-S2: account-wide verified online audio preferences. Independent
+    // source gate; the earlier two-voice player remains unchanged when off.
+    const KG_OL2_ONLINE_AUDIO_PREFS_ENABLED = false;
+    function ol2AudioPrefState(v,revision) {
+      if (!ol2ChartKeys(v,['contract','permission_revision','record_version','value']) ||
+          v.contract!==1 || v.permission_revision!==revision || !ol2RatingVersion(v.record_version) ||
+          !ol2ChartKeys(v.value,['audio_voice','audio_muted']) ||
+          !['f','m'].includes(v.value.audio_voice) || typeof v.value.audio_muted!=='boolean') ol2RatingReject();
+      return {version:v.record_version,voice:v.value.audio_voice,muted:v.value.audio_muted};
+    }
+
     // One owner/generation-bound controller. A request can only publish into its
     // own current frame; refreshing, switching selection, sign-out and auth
     // transitions invalidate all prior work. Nothing is saved to browser storage.
@@ -9321,12 +9332,14 @@
       const [frame,setFrame] = useState(null);
       const [mediaFrame,setMediaFrame] = useState(null);
       const [ratingFrame,setRatingFrame] = useState(null);
+      const [audioPrefFrame,setAudioPrefFrame] = useState(null);
       React.useLayoutEffect(() => {
-        const c = {view:null,media:{image:null,audio:null},rating:null};
+        const c = {view:null,media:{image:null,audio:null},rating:null,audioPrefs:null};
+        const prefsEnabled=KG_OL2_ONLINE_AUDIO_PREFS_ENABLED && KG_OL2_ONLINE_MEDIA_ENABLED;
         controller.current = c;
         let sequence = 0, disposed = false, catalog = null;
         let language = null, topic = null, mode = null;
-        let ratingGrant=false, ratingNotice=null;
+        let ratingGrant=false, ratingNotice=null, audioPrefNotice=null;
         const authCurrent = () => !disposed && controller.current === c && isCurrentAuth(owner,authGeneration);
         const reachable = () => navigator.onLine !== false && !document.hidden;
         const current = ticket => authCurrent() && reachable() && ticket === sequence;
@@ -9350,14 +9363,22 @@
           const entry=c.rating; c.rating=null;
           entry?.abort.abort();
         };
+        const clearAudioPrefs = () => {
+          const entry=c.audioPrefs; c.audioPrefs=null;
+          entry?.abort.abort();
+        };
         const publish = data => {
           clearMedia();
           clearRating();
+          clearAudioPrefs();
           if (!authCurrent()) return;
           if (KG_OL2_ONLINE_MEDIA_ENABLED) setMediaFrame(null);
           if (KG_OL2_ONLINE_RATING_ENABLED) setRatingFrame(null);
+          if (prefsEnabled) setAudioPrefFrame(null);
           c.view = { ...data, owner, generation:authGeneration };
           setFrame(c.view);
+          if (prefsEnabled && data.state==='ready' && !data.loading && data.language)
+            void openAudioPrefs(c.view,audioPrefNotice);
         };
         const invalidate = message => {
           ++sequence;
@@ -9402,10 +9423,10 @@
             ready(false,lesson);
           } catch (_) { failed(ticket); }
         }
-        async function refresh(notice=null) {
+        async function refresh(notice=null,prefNotice=null) {
           if (!authCurrent()) return;
           const ticket = ++sequence;
-          ratingGrant=false; ratingNotice=notice;
+          ratingGrant=false; ratingNotice=notice; audioPrefNotice=prefNotice;
           catalog = null;
           mode = null;
           window.KGAudio.stop();
@@ -9518,10 +9539,111 @@
             ratingUpdate(view,entry);
           } catch(error) { ratingFailure(view,entry,error,true); }
         };
+        // Account-wide preference record uses the same pinned transport and
+        // CAS receipt as S1, but no language, word, progress grant or typing-best.
+        const audioPrefsCurrent = (view,entry) => prefsEnabled &&
+          actionCurrent(view) && entry.view===view && c.audioPrefs===entry &&
+          !entry.abort.signal.aborted && !view.loading && !!view.language;
+        const audioPrefsCanPlay = view => !prefsEnabled ||
+          (!!c.audioPrefs && audioPrefsCurrent(view,c.audioPrefs) &&
+            c.audioPrefs.phase==='ready' && c.audioPrefs.baseline.muted===false);
+        const audioPrefsUpdate = (view,entry) => {
+          if (audioPrefsCurrent(view,entry)) setAudioPrefFrame({view,entry});
+        };
+        const stopPreferenceAudio = view => {
+          const old=c.media.audio; c.media.audio=null; releaseMedia(old);
+          if (actionCurrent(view)) mediaUpdate(view);
+        };
+        const audioPrefsArgs = view => ({p_expected_revision:view.catalog.permission_revision,
+          p_kind:'audio',p_language:null,p_vocabulary:null});
+        const audioPrefsRpc = (view,entry,operation,args) => ol2RatingRpc({
+          client:supabase,projectUrl:SUPABASE_URL,anonKey:SUPABASE_ANON_KEY,
+          owner,operation,args,signal:entry.abort.signal,
+          check:()=>{if (!audioPrefsCurrent(view,entry)) ol2RatingReject();}});
+        async function audioPrefsRead(view,entry) {
+          return ol2AudioPrefState(await audioPrefsRpc(view,entry,'state',audioPrefsArgs(view)),view.catalog.permission_revision);
+        }
+        const applyAudioPrefsBaseline = (entry,baseline) => {
+          entry.baseline=baseline;
+          entry.draft={voice:baseline.voice,muted:baseline.muted};
+          entry.phase='ready'; entry.event=null;
+        };
+        async function openAudioPrefs(view,notice=null) {
+          if (!prefsEnabled || !actionCurrent(view) || view.loading || !view.language) return;
+          clearAudioPrefs();
+          stopPreferenceAudio(view);
+          const entry={view,abort:new AbortController(),phase:'loading',baseline:null,draft:null,event:null,notice};
+          c.audioPrefs=entry; audioPrefsUpdate(view,entry);
+          try {
+            const baseline=await audioPrefsRead(view,entry);
+            if (!audioPrefsCurrent(view,entry)) return;
+            applyAudioPrefsBaseline(entry,baseline); audioPrefsUpdate(view,entry);
+          } catch(error) {
+            if (!audioPrefsCurrent(view,entry)) return;
+            // Do not recurse into automatic refresh if the preference RPC is
+            // unavailable. Text/pictures remain available, audio stays held.
+            entry.phase='error'; audioPrefsUpdate(view,entry);
+          }
+        }
+        c.reloadAudioPrefs = (view,entry) => {
+          if (!audioPrefsCurrent(view,entry) || !['error','uncertain'].includes(entry.phase)) return;
+          void openAudioPrefs(view,entry.phase==='uncertain'?
+            'Previous save was not confirmed. Showing a fresh server baseline.':null);
+        };
+        c.chooseAudioPrefs = (view,entry,kind,value) => {
+          if (!audioPrefsCurrent(view,entry) || entry.phase!=='ready' ||
+              entry.baseline.version>=OL2_CHART_MAX_REVISION) return;
+          if (kind==='voice' && ['m','f'].includes(value)) entry.draft={...entry.draft,voice:value};
+          else if (kind==='muted' && typeof value==='boolean') entry.draft={...entry.draft,muted:value};
+          else return;
+          entry.notice=null; audioPrefsUpdate(view,entry);
+        };
+        c.saveAudioPrefs = async (view,entry,retry=false) => {
+          if (!audioPrefsCurrent(view,entry)) return;
+          if (retry) {
+            if (entry.phase!=='uncertain' || !entry.event) return;
+          } else {
+            if (entry.phase!=='ready' || entry.event || !entry.baseline ||
+                entry.baseline.version>=OL2_CHART_MAX_REVISION ||
+                !['m','f'].includes(entry.draft.voice) || typeof entry.draft.muted!=='boolean' ||
+                (entry.draft.voice===entry.baseline.voice && entry.draft.muted===entry.baseline.muted)) return;
+            entry.event=Object.freeze({...audioPrefsArgs(view),p_event_id:crypto.randomUUID(),
+              p_expected_version:entry.baseline.version,
+              p_value:Object.freeze({audio_voice:entry.draft.voice,audio_muted:entry.draft.muted})});
+          }
+          const request=entry.event;
+          entry.phase='saving'; entry.notice=null;
+          stopPreferenceAudio(view); audioPrefsUpdate(view,entry);
+          try {
+            const ack=await audioPrefsRpc(view,entry,'save',request);
+            ol2RatingAck(ack,request);
+            const baseline=await audioPrefsRead(view,entry);
+            if (!audioPrefsCurrent(view,entry)) return;
+            if (baseline.version<ack.record_version ||
+                (baseline.version===ack.record_version &&
+                  (baseline.voice!==request.p_value.audio_voice || baseline.muted!==request.p_value.audio_muted))) ol2RatingReject();
+            applyAudioPrefsBaseline(entry,baseline);
+            entry.notice=baseline.version===ack.record_version?'Audio preferences saved.':'Save confirmed. Showing newer server preferences.';
+            audioPrefsUpdate(view,entry);
+          } catch(error) {
+            if (!audioPrefsCurrent(view,entry)) return;
+            if (error?.message==='rating-denied' || error?.message==='rating-conflict') {
+              void refresh(null,'Audio preference save not confirmed. Access or preferences changed; review the fresh server settings.');
+              return;
+            }
+            entry.phase='uncertain'; audioPrefsUpdate(view,entry);
+          }
+        };
+        c.playWithAudioPrefs = (view,word,other=false) => {
+          if (!prefsEnabled || !audioPrefsCanPlay(view)) return;
+          const preferred=c.audioPrefs.baseline.voice;
+          void c.openMedia(view,word,'audio',other?(preferred==='m'?'f':'m'):preferred);
+        };
         // Slots are deliberately bounded: one image and one audio in memory.
         const mediaCurrent = (view,entry) => KG_OL2_ONLINE_MEDIA_ENABLED &&
           actionCurrent(view) && view.lesson && entry.view === view &&
           c.media[entry.kind] === entry && !entry.abort.signal.aborted &&
+          (entry.kind!=='audio' || audioPrefsCanPlay(view)) &&
           view.lesson.words.some(w => w.id === entry.word.id && w === entry.word);
         const mediaUpdate = view => {
           if (actionCurrent(view)) setMediaFrame({view,image:c.media.image,audio:c.media.audio});
@@ -9548,6 +9670,7 @@
           if (!KG_OL2_ONLINE_MEDIA_ENABLED || !actionCurrent(view) ||
               !view.lesson?.words.includes(word) ||
               word.language_code !== view.language || word.topic_id !== view.topic ||
+              (kind==='audio' && !audioPrefsCanPlay(view)) ||
               !((kind === 'image' && voice === null) || (kind === 'audio' && ['m','f'].includes(voice)))) return;
           const old = c.media[kind]; c.media[kind] = null; releaseMedia(old);
           const entry = {view,word,kind,voice,abort:new AbortController(),state:'loading',url:null,element:null};
@@ -9573,14 +9696,14 @@
           ++sequence;
           language = lang;
           topic = null;
-          ratingNotice=null;
+          ratingNotice=null; audioPrefNotice=null;
           ready();
         };
         c.pickTopic = (view,id) => {
           if (!actionCurrent(view) || !hasTopic(catalog,language,id)) return;
           const ticket = ++sequence;
           topic = id;
-          ratingNotice=null;
+          ratingNotice=null; audioPrefNotice=null;
           ready(true);
           void openTopic(ticket,catalog,language,id);
         };
@@ -9616,6 +9739,7 @@
           disposed = true; ++sequence; catalog = null; language = topic = null;
           clearMedia();
           clearRating();
+          clearAudioPrefs();
           clearInterval(timer);
           window.removeEventListener('offline',onOffline);
           window.removeEventListener('online',onFocus);
@@ -9637,6 +9761,11 @@
       const lesson = selected?.lesson;
       const activeMedia = KG_OL2_ONLINE_MEDIA_ENABLED && mediaFrame?.view === selected ? mediaFrame : null;
       const activeRating = KG_OL2_ONLINE_RATING_ENABLED && ratingFrame?.view === selected ? ratingFrame.entry : null;
+      const showAudioPrefs=KG_OL2_ONLINE_AUDIO_PREFS_ENABLED && KG_OL2_ONLINE_MEDIA_ENABLED;
+      const activePrefs=showAudioPrefs && audioPrefFrame?.view===selected ? audioPrefFrame.entry : null;
+      const prefPlayback=activePrefs?.phase==='ready' && activePrefs.baseline.muted===false;
+      const preferredVoice=activePrefs?.phase==='ready' ? activePrefs.baseline.voice : null;
+      const audioVoiceLabel=v=>v==='m'?'Male':v==='f'?'Female':'';
       const fontClass = LANGUAGE_FONTS[selected?.language] || 'font-body';
       return (
         <div data-ol2-online-chart data-ol2-state={view?.state || 'checking'} className="min-h-screen bg-gray-50 text-gray-800">
@@ -9688,6 +9817,44 @@
                       </nav>}
                   </div>}
                 {KG_OL2_ONLINE_RATING_ENABLED && selected.ratingNotice && <p role="status" className="text-sm text-gray-700">{selected.ratingNotice}</p>}
+                {showAudioPrefs && selected.language && !selected.loading &&
+                  <section aria-label="Audio preferences" data-ol2-audio-prefs data-ol2-audio-prefs-state={activePrefs?.phase || 'loading'}
+                    className="bg-white rounded-xl border border-gray-200 p-4 space-y-2">
+                    <h2 className="font-semibold">Audio preferences</h2>
+                    <p className="text-xs text-gray-600">Applies to your account across languages. Audio uses confirmed settings, not unsaved changes.</p>
+                    {activePrefs?.notice && <p role="status" className="text-sm">{activePrefs.notice}</p>}
+                    {(!activePrefs || activePrefs.phase==='loading') && <p role="status">Verifying audio preferences…</p>}
+                    {activePrefs?.phase==='error' && <>
+                      <p role="alert">Audio preferences unavailable. Pronunciation is paused; pictures and text remain available.</p>
+                      <button type="button" className="border rounded-lg px-3 py-2" onClick={()=>c.reloadAudioPrefs(selected,activePrefs)}>Read audio preferences again</button>
+                    </>}
+                    {activePrefs?.phase==='saving' && <p role="status">Confirming audio preferences. Pronunciation is paused.</p>}
+                    {activePrefs?.phase==='uncertain' && <>
+                      <p role="alert">Audio preference save not confirmed. Pronunciation is paused. Retry the exact save or read the current server settings.</p>
+                      <button type="button" className="border rounded-lg px-3 py-2 mr-2" onClick={()=>void c.saveAudioPrefs(selected,activePrefs,true)}>Retry audio preference save</button>
+                      <button type="button" className="border rounded-lg px-3 py-2" onClick={()=>c.reloadAudioPrefs(selected,activePrefs)}>Read audio preferences again</button>
+                    </>}
+                    {activePrefs?.phase==='ready' && <>
+                      <p data-ol2-audio-prefs-current className="text-sm">Saved: {audioVoiceLabel(activePrefs.baseline.voice)} voice · {activePrefs.baseline.muted?'Muted':'Sound on'}</p>
+                      {activePrefs.baseline.version>=OL2_CHART_MAX_REVISION ?
+                        <p role="status">Audio preference version limit reached. Changes are unavailable.</p> :
+                        <>
+                          <label className="block text-sm">Preferred voice
+                            <select data-ol2-preferred-voice className="block w-full border rounded-lg p-2 mt-1"
+                              value={activePrefs.draft.voice} onChange={e=>c.chooseAudioPrefs(selected,activePrefs,'voice',e.target.value)}>
+                              <option value="m">Male</option><option value="f">Female</option>
+                            </select>
+                          </label>
+                          <label className="flex items-center gap-2 text-sm">
+                            <input type="checkbox" data-ol2-audio-muted checked={activePrefs.draft.muted}
+                              onChange={e=>c.chooseAudioPrefs(selected,activePrefs,'muted',e.target.checked)} /> Mute pronunciation
+                          </label>
+                          <button type="button" className="border rounded-lg px-3 py-2 disabled:opacity-50"
+                            disabled={activePrefs.draft.voice===activePrefs.baseline.voice && activePrefs.draft.muted===activePrefs.baseline.muted}
+                            onClick={()=>void c.saveAudioPrefs(selected,activePrefs)}>Save audio preferences</button>
+                        </>}
+                    </>}
+                  </section>}
                 {selected.loading && <p role="status">Verifying selected lesson…</p>}
                 {lesson && <section data-ol2-chart-lesson className="space-y-3" aria-label="Assigned Chart lesson">
                   <div className="bg-white rounded-xl border border-gray-200 p-4 break-words">
@@ -9747,10 +9914,21 @@
                           <div className="flex flex-wrap gap-2">
                             <button type="button" className="border rounded-lg px-3 py-2"
                               onClick={() => void c.openMedia(selected,w,'image',null)}>Show picture</button>
-                            <button type="button" className="border rounded-lg px-3 py-2"
-                              onClick={() => void c.openMedia(selected,w,'audio','m')}>Male audio</button>
-                            <button type="button" className="border rounded-lg px-3 py-2"
-                              onClick={() => void c.openMedia(selected,w,'audio','f')}>Female audio</button>
+                            {showAudioPrefs ? <>
+                              <button type="button" data-ol2-preferred-play className="border rounded-lg px-3 py-2 disabled:opacity-50"
+                                disabled={!prefPlayback} onClick={()=>c.playWithAudioPrefs(selected,w)}>
+                                Play pronunciation{preferredVoice?' · '+audioVoiceLabel(preferredVoice):''}
+                              </button>
+                              <button type="button" data-ol2-other-play className="border rounded-lg px-3 py-2 disabled:opacity-50"
+                                disabled={!prefPlayback} onClick={()=>c.playWithAudioPrefs(selected,w,true)}>
+                                Other voice{preferredVoice?' · '+audioVoiceLabel(preferredVoice==='m'?'f':'m'):''}
+                              </button>
+                            </> : <>
+                              <button type="button" className="border rounded-lg px-3 py-2"
+                                onClick={() => void c.openMedia(selected,w,'audio','m')}>Male audio</button>
+                              <button type="button" className="border rounded-lg px-3 py-2"
+                                onClick={() => void c.openMedia(selected,w,'audio','f')}>Female audio</button>
+                            </>}
                           </div>
                           {['image','audio'].map(kind => {
                             const entry = activeMedia?.[kind];

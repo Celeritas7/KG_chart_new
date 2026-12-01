@@ -16,6 +16,8 @@ const pathGate='const KG_OL2_ONLINE_PATH_ENABLED = false;';
 const pathTests=process.env.KG_OL2_PATH_TEST==='1';
 const ratingTests=process.env.KG_OL2_RATING_TEST==='1';
 const ratingGate='const KG_OL2_ONLINE_RATING_ENABLED = false;';
+const audioPrefTests=process.env.KG_OL2_AUDIO_PREF_TEST==='1';
+const audioPrefGate='const KG_OL2_ONLINE_AUDIO_PREFS_ENABLED = false;';
 const client='const supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);';
 for(const anchor of [gate,mediaGate,client])assert.equal(script.split(anchor).length,2);
 const config=source.match(/<script>\s*(tailwind\.config\s*=[\s\S]*?)<\/script>/)?.[1];
@@ -203,10 +205,61 @@ function extend(){
     setRecord:(id,language,record)=>ratingRows.set(rowKey(id,{p_language:language,p_vocabulary:word}),clone(record)),
     fault:(operation,type)=>{ratingFault={operation,type};}
   };
+  // Account-wide audio state, with an unrelated typing-best canary that
+  // survives audio-only updates. Prior word-rating fixture stays separate.
+  const audioPrefCalls=[],audioPrefRows=new Map(),audioPrefReceipts=new Map();
+  let audioPrefFault=null;
+  const audioPrefRow=id=>audioPrefRows.get(id)||{version:0,voice:'f',muted:false,typing_best:{ja:{food:7},my:{animals:4}}};
+  if(window.__ol2Initial?.audioPrefSeed)audioPrefRows.set(a,{...audioPrefRow(a),...window.__ol2Initial.audioPrefSeed});
+  if(window.__ol2Initial?.audioPrefSeedB)audioPrefRows.set(b,{...audioPrefRow(b),...window.__ol2Initial.audioPrefSeedB});
+  async function audioPrefFetch(url,init,operation){
+    const id=String(init.headers.Authorization).replace(/^Bearer fictional-/,'');
+    const p=accounts[id],b=JSON.parse(init.body),r=audioPrefRow(id);
+    audioPrefCalls.push({operation,id,args:clone(b),method:init.method,cache:init.cache,credentials:init.credentials,
+      redirect:init.redirect,profile:init.headers['Content-Profile'],url});
+    const f=audioPrefFault?.operation===operation?audioPrefFault.type:null;if(f)audioPrefFault=null;
+    if(!p||p.mode!=='restricted'||b.p_kind!=='audio'||b.p_language!==null||b.p_vocabulary!==null||f==='deny')return ratingJson({code:'42501'},403);
+    if(p.revision!==b.p_expected_revision||f==='conflict')return ratingJson({code:'40001'},500);
+    if(operation==='state'){
+      const v={contract:1,permission_revision:p.revision,record_version:r.version,value:{audio_voice:r.voice,audio_muted:r.muted}};
+      if(f==='revision')v.permission_revision++;
+      if(f==='bad-version')v.record_version=-1;
+      if(f==='bad-voice')v.value.audio_voice='x';
+      if(f==='bad-muted')v.value.audio_muted='false';
+      if(f==='extra')v.value.typing_best=r.typing_best;
+      if(f==='network')throw Error('synthetic audio preference transport');
+      return boundary('audio-pref-state',ratingJson(v));
+    }
+    if(!b.p_value||Object.keys(b.p_value).sort().join(',')!=='audio_muted,audio_voice'||
+       !['m','f'].includes(b.p_value.audio_voice)||typeof b.p_value.audio_muted!=='boolean')return ratingJson({code:'22023'},400);
+    const k=id+':'+b.p_event_id,prior=audioPrefReceipts.get(k);
+    let ack;
+    if(prior){
+      if(JSON.stringify(prior.args)!==JSON.stringify(b))return ratingJson({code:'40001'},500);
+      ack=clone(prior.ack);
+    }else{
+      if(r.version!==b.p_expected_version)return ratingJson({code:'40001'},500);
+      audioPrefRows.set(id,{...r,version:r.version+1,voice:b.p_value.audio_voice,muted:b.p_value.audio_muted});
+      ack={contract:1,event_id:b.p_event_id,permission_revision:p.revision,record_version:r.version+1,saved:true};
+      audioPrefReceipts.set(k,{args:clone(b),ack:clone(ack)});
+    }
+    if(f==='lost')throw Error('synthetic preference commit without ACK');
+    if(f==='wrong-event')ack.event_id='66000000-0000-4000-8000-000000000001';
+    if(f==='wrong-version')ack.record_version++;
+    if(f==='wrong-revision')ack.permission_revision++;
+    return boundary('audio-pref-save',ratingJson(ack));
+  }
+  window.__ol2AudioPrefs={
+    calls:()=>clone(audioPrefCalls),receiptCount:()=>audioPrefReceipts.size,
+    record:id=>clone(audioPrefRow(id)),setRecord:(id,record)=>audioPrefRows.set(id,{...audioPrefRow(id),...clone(record)}),
+    fault:(operation,type)=>{audioPrefFault={operation,type};}
+  };
   const originalFetch=window.fetch.bind(window);
   window.fetch=async(url,init)=>{
-    if(String(url).endsWith('/rest/v1/rpc/kg_chart_ol1b_progress_state'))return ratingFetch(url,init,'state');
-    if(String(url).endsWith('/rest/v1/rpc/kg_chart_ol1b_save_progress'))return ratingFetch(url,init,'save');
+    if(String(url).endsWith('/rest/v1/rpc/kg_chart_ol1b_progress_state')||String(url).endsWith('/rest/v1/rpc/kg_chart_ol1b_save_progress')){
+      const operation=String(url).endsWith('progress_state')?'state':'save';
+      return JSON.parse(init.body).p_kind==='audio'?audioPrefFetch(url,init,operation):ratingFetch(url,init,operation);
+    }
     if(!String(url).endsWith('/functions/v1/kg-ol2-chart-media'))return originalFetch(url,init);
     const b=JSON.parse(init.body),id=owner();
     fetches.push({url,body:b,auth:init.headers.Authorization,method:init.method,cache:init.cache,credentials:init.credentials,
@@ -255,6 +308,14 @@ const assets=new Map([
   ['/app-off.js',compiledOff],['/app-on.js',compiledOn],['/app-media.js',compiledMedia],['/app.css',styles],
   ['/js/install.js',await readFile('js/install.js')]
 ]);
+if(audioPrefTests){
+  assert.equal(script.split(audioPrefGate).length,2);
+  const compileAudioPrefs=async s=>(await transform(s.replace(audioPrefGate,audioPrefGate.replace('false','true')),{loader:'jsx',target:'es2022',format:'iife'})).code;
+  assets.set('/app-audio-pref.js',await compileAudioPrefs(mediaOn));
+  assets.set('/app-audio-pref-media-off.js',await compileAudioPrefs(chartOn));
+  assets.set('/app-audio-pref-chart-off.js',await compileAudioPrefs(normal));
+  assets.set('/app-audio-pref-all.js',await compileAudioPrefs(mediaOn.replace(pathGate,pathGate.replace('false','true')).replace(ratingGate,ratingGate.replace('false','true'))));
+}
 if(ratingTests){
   assert.equal(script.split(ratingGate).length,2);
   const compileRating=async s=>(await transform(s.replace(ratingGate,ratingGate.replace('false','true')),{loader:'jsx',target:'es2022',format:'iife'})).code;
@@ -273,7 +334,7 @@ for(const name of ['kg-shared.js','kg-learner-access.js','kg-sentence-access.js'
 const server=createServer((req,res)=>{
   const url=new URL(req.url,'http://localhost');
   const html='<!doctype html><html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="/app.css"></head><body><div id="root"></div>'+
-    ['/react.js','/react-dom.js','/fixture.js','/kg-shared.js','/kg-learner-access.js','/kg-sentence-access.js','/kg-quiz-save.js','/kg-pronunciation.js',url.searchParams.has('rating')?(url.searchParams.has('enabled')?(url.searchParams.has('media')?'/app-rating-all.js':'/app-rating.js'):'/app-rating-chart-off.js'):url.searchParams.has('path')?(url.searchParams.has('enabled')?(url.searchParams.has('media')?'/app-path-media.js':'/app-path.js'):'/app-path-chart-off.js'):url.searchParams.has('media')?'/app-media.js':url.searchParams.has('enabled')?'/app-on.js':'/app-off.js','/js/install.js']
+    ['/react.js','/react-dom.js','/fixture.js','/kg-shared.js','/kg-learner-access.js','/kg-sentence-access.js','/kg-quiz-save.js','/kg-pronunciation.js',url.searchParams.has('audioPrefs')?(url.searchParams.has('enabled')?(url.searchParams.has('media')?(url.searchParams.has('rating')?'/app-audio-pref-all.js':'/app-audio-pref.js'):'/app-audio-pref-media-off.js'):'/app-audio-pref-chart-off.js'):url.searchParams.has('rating')?(url.searchParams.has('enabled')?(url.searchParams.has('media')?'/app-rating-all.js':'/app-rating.js'):'/app-rating-chart-off.js'):url.searchParams.has('path')?(url.searchParams.has('enabled')?(url.searchParams.has('media')?'/app-path-media.js':'/app-path.js'):'/app-path-chart-off.js'):url.searchParams.has('media')?'/app-media.js':url.searchParams.has('enabled')?'/app-on.js':'/app-off.js','/js/install.js']
       .map(path=>'<script src="'+path+'"></script>').join('')+'</body></html>';
   const body=url.pathname==='/'?html:assets.get(url.pathname);
   if(body===undefined){res.writeHead(404);res.end();return;}
@@ -296,7 +357,7 @@ async function hold(p,kind){await p.evaluate(k=>window.__ol2.hold(k),kind);}
 async function held(p,kind){const v=await p.waitForFunction(k=>window.__ol2.waiting().find(x=>x.kind===k),kind);return v.jsonValue();}
 async function release(p,row){await p.evaluate(id=>window.__ol2.release(id),row.id);await p.evaluate(()=>new Promise(resolve=>setTimeout(resolve,0)));}
 async function open(p,id='food'){await topic(p).selectOption(id);await lesson(p).waitFor();}
-async function scenario(name,run,{enabled=true,media=true,path=false,rating=false,initial={},legacy=false}={}){
+async function scenario(name,run,{enabled=true,media=true,path=false,rating=false,audioPrefs=false,initial={},legacy=false}={}){
   const context=await browser.newContext({serviceWorkers:'block',viewport:{width:390,height:844}});
   await context.addInitScript(value=>{
     window.__ol2Initial=value;
@@ -308,7 +369,7 @@ async function scenario(name,run,{enabled=true,media=true,path=false,rating=fals
   await context.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():route.abort('blockedbyclient'));
   const p=await context.newPage(),errors=[];p.setDefaultTimeout(12000);p.on('pageerror',e=>errors.push(e.message));
   try{
-    await p.goto(origin+'/?kind=auth'+(enabled?'&enabled=1':'')+(enabled&&media?'&media=1':'')+(path?'&path=1':'')+(rating?'&rating=1':''));
+    await p.goto(origin+'/?kind=auth'+(enabled?'&enabled=1':'')+(enabled&&media?'&media=1':'')+(path?'&path=1':'')+(rating?'&rating=1':'')+(audioPrefs?'&audioPrefs=1':''));
     await run(p);
     assert.deepEqual(errors,[],'No uncaught actual App errors');
     if(!legacy){
@@ -457,6 +518,11 @@ try {
     assert.equal((await fetches(p)).length,0);assert.equal((await urls(p)).created.length,0);
   });
   console.log('OL2_ONLINE_MEDIA_PLAYER_BROWSER_PASS '+passed);
+  if(audioPrefTests){
+    const {runAudioPrefTests}=await import('./ol2-s2-audio-preferences-browser.mjs');
+    await runAudioPrefTests({scenario,route,lesson,lang,topic,refresh,calls,waitReady,waitBlocked,waitChecking,
+      open,hold,held,release,show,loadAudio,audio,img,urls,proofs,fetches});
+  }
   if(ratingTests){
     const {runOnlineRatingTests}=await import('./ol2-s1-rating-browser.mjs');
     await runOnlineRatingTests({scenario,route,lesson,lang,topic,refresh,calls,waitReady,waitBlocked,waitChecking,
