@@ -314,7 +314,9 @@ END $body$)
  ) AS x(signature,volatility,body) LOOP
   sig:=to_regprocedure(e.signature);
   SELECT * INTO f FROM pg_proc WHERE oid=sig;
-  IF NOT FOUND OR f.prosrc IS DISTINCT FROM e.body OR NOT f.prosecdef OR f.provolatile::text IS DISTINCT FROM e.volatility
+  IF NOT FOUND OR f.prosrc IS DISTINCT FROM e.body
+    OR f.prosecdef IS DISTINCT FROM (e.signature<>'kg_chart_ol1b_private.source_image(text,jsonb)')
+    OR f.provolatile::text IS DISTINCT FROM e.volatility
     OR NOT coalesce(f.proconfig @> ARRAY['search_path=pg_catalog'],false)
     OR f.proowner IS DISTINCT FROM (SELECT oid FROM pg_roles WHERE rolname=current_user) THEN
    RAISE EXCEPTION 'OL-R1A reviewed helper drift: %',e.signature USING ERRCODE='55000';
