@@ -1,0 +1,59 @@
+name: KG Chart OL-2-S4A - restricted online word quiz (no activation)
+on:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  ol2-s4a-online-word-quiz:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - name: Exact-head scope and preservation
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          python3 tools/check-ol2-s4a-scope.py
+      - run: npm ci
+      - name: Actual learner App, fictional Auth/RPC/binary responses, isolated Chromium
+        run: |
+          docker run --rm --pull=always --network none --read-only --tmpfs /tmp:rw,exec,size=1024m \
+            --shm-size=1g --mount type=bind,source="$GITHUB_WORKSPACE",target=/work,readonly \
+            --workdir /work -e CI=true -e KG_OL2_QUIZ_TEST=1 -e HOME=/tmp -e PLAYWRIGHT_BROWSERS_PATH=/ms-playwright \
+            mcr.microsoft.com/playwright:v1.56.1-noble \
+            node tools/tests/ol2-m2-online-media-browser.mjs
+      - name: Install exact reviewed candidate in isolated PostgreSQL
+        run: |
+          set -euo pipefail
+          python3 tools/build-ol1b-candidate.py >/tmp/ol1b.sql
+          echo '83b9664fe43dfd26ba02122de5f723edbc7a046cfb96605eba38833afe108a12  /tmp/ol1b.sql' | sha256sum -c -
+          docker run -d --name kg-s4a-test-db --network none -e POSTGRES_PASSWORD=synthetic-ci-only -e POSTGRES_DB=kg_ol1a_fixture postgres:17-alpine
+          for i in {1..50}; do
+            if docker exec kg-s4a-test-db psql -X -At -v ON_ERROR_STOP=1 -U postgres -d kg_ol1a_fixture -c 'SELECT 1' >/dev/null 2>&1; then break; fi
+            sleep 1
+          done
+          pgdb() { docker exec -i kg-s4a-test-db psql -X -qAt -v ON_ERROR_STOP=1 -U postgres -d kg_ol1a_fixture; }
+          pgdb < tools/tests/ol1a-production-shape.sql
+          pgdb < tools/tests/ol1b-production-shape.sql
+          pgdb < sql/kg-chart-ol1a-draft-foundation.sql
+          pgdb < /tmp/ol1b.sql
+          pgdb < sql/kg-chart-ol2-chart-read.sql
+          pgdb < sql/kg-chart-ol2-managed-grants.sql
+          pgdb < sql/kg-chart-ol2-lifecycle-state.sql
+          pgdb < sql/kg-chart-ol2-online-media.sql
+          pgdb < tools/tests/ol2-s4a-quiz.sql
+          test "$(pgdb <<< "SELECT count(*) FROM pg_constraint WHERE conname='kg_ol1a_legacy_only' AND convalidated;")" = 1
+          test "$(pgdb <<< "SELECT count(*) FROM kg_chart_ol1b_private.learners;")" = 0
+      - name: Dispose invented database
+        if: always()
+        run: docker rm -f kg-s4a-test-db || true
