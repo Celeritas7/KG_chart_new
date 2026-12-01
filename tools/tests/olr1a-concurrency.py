@@ -48,7 +48,22 @@ try:
     reader=f.Session('r1a-catalog-after-enroll',u)
     reader.waiting(catalog);f.blocked(reader,writer)
     duplicate=f.Session('r1a-duplicate',A)
-    duplicate.waiting(request(u,e,d));f.blocked(duplicate,writer)
+    duplicate.waiting(request(u,e,d))
+    # A queued reader can soft-block the second writer; verify an actual
+    # dependency path to the uncommitted enrollment rather than assume
+    # PostgreSQL reports the writer as the immediate blocker.
+    deadline=f.time.monotonic()+10
+    while f.time.monotonic()<deadline:
+        dependency=f.run(f"""WITH RECURSIVE chain(pid) AS (
+          SELECT {duplicate.pid}::integer UNION
+          SELECT unnest(pg_blocking_pids(chain.pid)) FROM chain)
+          SELECT EXISTS(SELECT 1 FROM chain WHERE pid={writer.pid});""")
+        if dependency=='t':
+            break
+        assert duplicate.proc.poll() is None,'Duplicate writer exited before original commit'
+        f.time.sleep(0.05)
+    else:
+        raise AssertionError('No actual duplicate-to-enrollment blocking chain observed')
     writer.finish(commit=True)
     result=json.loads(reader.finish())
     assert result['owner_id']==u and result['permission_revision']==1 and [x['code'] for x in result['languages']]==['ja'],result
