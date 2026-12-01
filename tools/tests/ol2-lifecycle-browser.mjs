@@ -121,7 +121,7 @@ async function scenario(name,run,enabled='publish'){
 }
 
 const outcome=(p,s)=>status(p).filter({hasText:s}).waitFor();
-const action=p=>panel(p).getByLabel('Lifecycle action');
+const action=p=>panel(p).getByRole('combobox',{name:/^Lifecycle action/});
 const review=p=>panel(p).getByRole('button',{name:'Review lifecycle action',exact:true});
 const apply=p=>panel(p).getByRole('button',{name:'Apply reviewed lifecycle action',exact:true});
 const confirmation=p=>panel(p).getByLabel('I confirm this exact learner lifecycle action.',{exact:true});
