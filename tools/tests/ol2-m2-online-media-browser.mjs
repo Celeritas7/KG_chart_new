@@ -12,6 +12,8 @@ const source=await readFile('index.html','utf8');
 const script=source.match(/<script type="text\/babel">([\s\S]*?)<\/script>/)?.[1];
 const gate='const KG_OL2_ONLINE_CHART_ENABLED = false;';
 const mediaGate='const KG_OL2_ONLINE_MEDIA_ENABLED = false;';
+const pathGate='const KG_OL2_ONLINE_PATH_ENABLED = false;';
+const pathTests=process.env.KG_OL2_PATH_TEST==='1';
 const client='const supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);';
 for(const anchor of [gate,mediaGate,client])assert.equal(script.split(anchor).length,2);
 const config=source.match(/<script>\s*(tailwind\.config\s*=[\s\S]*?)<\/script>/)?.[1];
@@ -187,7 +189,9 @@ const normal=script.replace(client,'const supabase = window.__fakeClient;');
 const compiledOff=(await transform(normal,{loader:'jsx',target:'es2022',format:'iife'})).code;
 const chartOn=normal.replace(gate,gate.replace('false','true'));
 const compiledOn=(await transform(chartOn,{loader:'jsx',target:'es2022',format:'iife'})).code;
-const compiledMedia=(await transform(chartOn.replace(mediaGate,mediaGate.replace('false','true')),{loader:'jsx',target:'es2022',format:'iife'})).code;
+const mediaOn=chartOn.replace(mediaGate,mediaGate.replace('false','true'));
+const compiledMedia=(await transform(mediaOn,{loader:'jsx',target:'es2022',format:'iife'})).code;
+const compilePath=async s=>(await transform(s.replace(pathGate,pathGate.replace('false','true')),{loader:'jsx',target:'es2022',format:'iife'})).code;
 const assets=new Map([
   ['/react.js',await readFile('node_modules/react/umd/react.development.js')],
   ['/react-dom.js',await readFile('node_modules/react-dom/umd/react-dom.development.js')],
@@ -195,12 +199,18 @@ const assets=new Map([
   ['/app-off.js',compiledOff],['/app-on.js',compiledOn],['/app-media.js',compiledMedia],['/app.css',styles],
   ['/js/install.js',await readFile('js/install.js')]
 ]);
+if(pathTests){
+  assert.equal(script.split(pathGate).length,2);
+  assets.set('/app-path.js',await compilePath(chartOn));
+  assets.set('/app-path-media.js',await compilePath(mediaOn));
+  assets.set('/app-path-chart-off.js',await compilePath(normal));
+}
 for(const name of ['kg-shared.js','kg-learner-access.js','kg-sentence-access.js','kg-quiz-save.js','kg-pronunciation.js'])
   assets.set('/'+name,await readFile('js/'+name));
 const server=createServer((req,res)=>{
   const url=new URL(req.url,'http://localhost');
   const html='<!doctype html><html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="/app.css"></head><body><div id="root"></div>'+
-    ['/react.js','/react-dom.js','/fixture.js','/kg-shared.js','/kg-learner-access.js','/kg-sentence-access.js','/kg-quiz-save.js','/kg-pronunciation.js',url.searchParams.has('media')?'/app-media.js':url.searchParams.has('enabled')?'/app-on.js':'/app-off.js','/js/install.js']
+    ['/react.js','/react-dom.js','/fixture.js','/kg-shared.js','/kg-learner-access.js','/kg-sentence-access.js','/kg-quiz-save.js','/kg-pronunciation.js',url.searchParams.has('path')?(url.searchParams.has('enabled')?(url.searchParams.has('media')?'/app-path-media.js':'/app-path.js'):'/app-path-chart-off.js'):url.searchParams.has('media')?'/app-media.js':url.searchParams.has('enabled')?'/app-on.js':'/app-off.js','/js/install.js']
       .map(path=>'<script src="'+path+'"></script>').join('')+'</body></html>';
   const body=url.pathname==='/'?html:assets.get(url.pathname);
   if(body===undefined){res.writeHead(404);res.end();return;}
@@ -223,7 +233,7 @@ async function hold(p,kind){await p.evaluate(k=>window.__ol2.hold(k),kind);}
 async function held(p,kind){const v=await p.waitForFunction(k=>window.__ol2.waiting().find(x=>x.kind===k),kind);return v.jsonValue();}
 async function release(p,row){await p.evaluate(id=>window.__ol2.release(id),row.id);await p.evaluate(()=>new Promise(resolve=>setTimeout(resolve,0)));}
 async function open(p,id='food'){await topic(p).selectOption(id);await lesson(p).waitFor();}
-async function scenario(name,run,{enabled=true,media=true,initial={},legacy=false}={}){
+async function scenario(name,run,{enabled=true,media=true,path=false,initial={},legacy=false}={}){
   const context=await browser.newContext({serviceWorkers:'block',viewport:{width:390,height:844}});
   await context.addInitScript(value=>{
     window.__ol2Initial=value;
@@ -235,7 +245,7 @@ async function scenario(name,run,{enabled=true,media=true,initial={},legacy=fals
   await context.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():route.abort('blockedbyclient'));
   const p=await context.newPage(),errors=[];p.setDefaultTimeout(12000);p.on('pageerror',e=>errors.push(e.message));
   try{
-    await p.goto(origin+'/?kind=auth'+(enabled?'&enabled=1':'')+(enabled&&media?'&media=1':''));
+    await p.goto(origin+'/?kind=auth'+(enabled?'&enabled=1':'')+(enabled&&media?'&media=1':'')+(path?'&path=1':''));
     await run(p);
     assert.deepEqual(errors,[],'No uncaught actual App errors');
     if(!legacy){
@@ -384,4 +394,9 @@ try {
     assert.equal((await fetches(p)).length,0);assert.equal((await urls(p)).created.length,0);
   });
   console.log('OL2_ONLINE_MEDIA_PLAYER_BROWSER_PASS '+passed);
+  if(pathTests){
+    const {runAssignedPathTests}=await import('./ol2-p1-assigned-path-browser.mjs');
+    await runAssignedPathTests({scenario,route,lesson,lang,topic,refresh,calls,waitReady,waitBlocked,waitChecking,
+      open,hold,held,release,show,loadAudio,audio,img,urls,proofs,fetches});
+  }
 } finally {await browser.close();await new Promise(resolve=>server.close(resolve));}

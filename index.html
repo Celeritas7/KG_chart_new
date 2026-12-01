@@ -9115,6 +9115,8 @@
 
     // OL-2-M2: word media only. No hosted activation, legacy fallback or persistent storage.
     const KG_OL2_ONLINE_MEDIA_ENABLED = false;
+    // OL-2-P1: assigned lesson navigation, not earned progression.
+    const KG_OL2_ONLINE_PATH_ENABLED = false;
     const OL2_MEDIA_MAX_BYTES = 5242880;
     const ol2MediaUnavailable = () => { throw Error('unavailable'); };
     const ol2MediaDenied = () => { throw Error('denied'); };
@@ -9398,6 +9400,18 @@
           ready(true);
           void openTopic(ticket,catalog,language,id);
         };
+        // Resolve adjacent lessons inside the current controller, never from
+        // a stale DOM index or from a legacy topic list. The existing picker
+        // performs a fresh exact owner/revision/topic-authorized read.
+        c.stepTopic = (view,delta) => {
+          if (!KG_OL2_ONLINE_PATH_ENABLED || !actionCurrent(view) || view.loading ||
+              (delta !== -1 && delta !== 1)) return;
+          const assigned = catalog.topics.filter(t => t.language_code === language);
+          const at = assigned.findIndex(t => t.topic_id === topic);
+          if (at < 0 && delta !== 1) return;
+          const target = assigned[at + delta];
+          if (target) c.pickTopic(view,target.topic_id);
+        };
         c.refresh = view => { if (authCurrent() && (!view || c.view === view)) void refresh(); };
         const onOffline = () => invalidate('Offline. Online Chart content is hidden until access is verified again.');
         const onVisibility = () => document.hidden ? invalidate('Chart access is paused while this page is hidden.') : void refresh();
@@ -9434,6 +9448,7 @@
       if (view?.state === 'legacy') return <AppContent />;
       const selected = view?.state === 'ready' ? view : null;
       const choices = selected?.catalog.topics.filter(t => t.language_code === selected.language) || [];
+      const pathIndex = KG_OL2_ONLINE_PATH_ENABLED ? choices.findIndex(t => t.topic_id === selected?.topic) : -1;
       const lesson = selected?.lesson;
       const activeMedia = KG_OL2_ONLINE_MEDIA_ENABLED && mediaFrame?.view === selected ? mediaFrame : null;
       const fontClass = LANGUAGE_FONTS[selected?.language] || 'font-body';
@@ -9468,6 +9483,23 @@
                       {choices.map(t => <option key={t.topic_id} value={t.topic_id}>{t.title_native || t.topic_id}</option>)}
                     </select>
                     {choices.length === 0 && <p role="status" className="mt-3 text-sm">No available assigned topics for this language.</p>}
+                    {KG_OL2_ONLINE_PATH_ENABLED && choices.length > 0 &&
+                      <nav data-ol2-learning-path aria-label="Assigned learning path" className="mt-4 border-t border-gray-200 pt-4 space-y-2">
+                        <h2 className="text-sm font-semibold">Assigned learning path</h2>
+                        <p data-ol2-path-position aria-live="polite" className="text-sm font-medium">
+                          {pathIndex < 0 ? choices.length + (choices.length === 1 ? ' assigned lesson' : ' assigned lessons') :
+                            'Selected lesson ' + (pathIndex + 1) + ' of ' + choices.length}
+                        </p>
+                        <p className="text-xs text-gray-600">Study in the assigned catalog order or choose any assigned topic. Position is not saved progress; earned completion and difficulty unlocks are not available.</p>
+                        <div className="flex flex-wrap gap-2">
+                          <button type="button" className="border rounded-lg px-3 py-2 disabled:opacity-50"
+                            disabled={selected.loading || pathIndex <= 0} onClick={() => c.stepTopic(selected,-1)}>Previous lesson</button>
+                          <button type="button" className="border rounded-lg px-3 py-2 disabled:opacity-50"
+                            disabled={selected.loading || pathIndex >= choices.length - 1} onClick={() => c.stepTopic(selected,1)}>
+                            {pathIndex < 0 ? 'Start first lesson' : 'Next lesson'}
+                          </button>
+                        </div>
+                      </nav>}
                   </div>}
                 {selected.loading && <p role="status">Verifying selected lesson…</p>}
                 {lesson && <section data-ol2-chart-lesson className="space-y-3" aria-label="Assigned Chart lesson">
