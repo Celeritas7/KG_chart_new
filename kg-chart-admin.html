@@ -289,6 +289,17 @@ const KG_OL2_ONLINE_REVIEW_ENABLED = false;
 const KG_OL2_ONLINE_PUBLISH_ENABLED = false;
 const KG_OL2_ONLINE_REPLACE_ENABLED = false;
 const KG_OL2_ONLINE_LIFECYCLE_ENABLED = false;
+const KG_OLR1B_ENROLLMENT_ENABLED = false;
+let olr1bEnrollment=null;
+function openOlr1bEnrollment(){
+  if(!KG_OLR1B_ENROLLMENT_ENABLED||S.page!=='access')return;
+  showModal('<div id="kg-olr1b-enrollment"></div>');
+  const container=document.getElementById('kg-olr1b-enrollment');
+  if(!window.KGOLR1BEnrollment||!window.KGOL2Lifecycle){container.textContent='Verified enrollment controls unavailable. Refresh reviewed assets.';return;}
+  olr1bEnrollment=window.KGOLR1BEnrollment.mount(container,{sb,projectUrl:SB_URL,anonKey:SB_KEY,actorId:ADMIN_USER_ID,
+    catalog:{languages:S.languages,topics:S.topics,topicTranslations:S.topicTrans},
+    current:()=>S.page==='access'&&document.getElementById('kg-olr1b-enrollment')===container,onClose:closeModal});
+}
 let ol2Lifecycle=null;
 function openOl2Lifecycle(){
   if(!KG_OL2_ONLINE_LIFECYCLE_ENABLED||S.page!=='access')return;
@@ -392,7 +403,7 @@ function toggleSidebar(){
 }
 
 // Nav
-document.querySelectorAll('.nav-item').forEach(item=>{item.setAttribute('role','button');item.tabIndex=0;item.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();item.click();}});item.addEventListener('click',()=>{if(KG_ADMIN_PATH_CONTROLS_ENABLED||KG_OL2_ONLINE_REVIEW_ENABLED||KG_OL2_ONLINE_REPLACE_ENABLED||KG_OL2_ONLINE_LIFECYCLE_ENABLED)closeModal();document.querySelectorAll('.nav-item').forEach(i=>i.classList.remove('active'));item.classList.add('active');S.page=item.dataset.page;render();
+document.querySelectorAll('.nav-item').forEach(item=>{item.setAttribute('role','button');item.tabIndex=0;item.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();item.click();}});item.addEventListener('click',()=>{if(KG_ADMIN_PATH_CONTROLS_ENABLED||KG_OL2_ONLINE_REVIEW_ENABLED||KG_OL2_ONLINE_REPLACE_ENABLED||KG_OL2_ONLINE_LIFECYCLE_ENABLED||KG_OLR1B_ENROLLMENT_ENABLED)closeModal();document.querySelectorAll('.nav-item').forEach(i=>i.classList.remove('active'));item.classList.add('active');S.page=item.dataset.page;render();
   if(S.page==='flags')loadFlagConverters();
   // Close sidebar on mobile after nav
   document.getElementById('sidebar').classList.remove('open');
@@ -400,8 +411,8 @@ document.querySelectorAll('.nav-item').forEach(item=>{item.setAttribute('role','
 });});
 
 function toast(m,t='success'){const e=document.createElement('div');e.className=`toast ${t}`;e.textContent=m;document.getElementById('toast-root').appendChild(e);setTimeout(()=>e.remove(),3000);}
-function showModal(h){if(KG_OL2_ONLINE_LIFECYCLE_ENABLED){ol2Lifecycle?.close();ol2Lifecycle=null;}if(KG_OL2_ONLINE_REPLACE_ENABLED){ol2Replace?.close();ol2Replace=null;}if(KG_OL2_ONLINE_REVIEW_ENABLED){ol2Review?.close();ol2Review=null;}if(KG_ADMIN_PATH_CONTROLS_ENABLED)adminPathControls?.close();document.getElementById('modal-root').innerHTML=`<div class="modal-overlay" onclick="if(event.target===this)closeModal()"><div class="modal">${h}</div></div>`;}
-function closeModal(){if(KG_OL2_ONLINE_LIFECYCLE_ENABLED){ol2Lifecycle?.close();ol2Lifecycle=null;}if(KG_OL2_ONLINE_REPLACE_ENABLED){ol2Replace?.close();ol2Replace=null;}if(KG_OL2_ONLINE_REVIEW_ENABLED){ol2Review?.close();ol2Review=null;}if(KG_ADMIN_PATH_CONTROLS_ENABLED)adminPathControls?.close();document.getElementById('modal-root').innerHTML='';}
+function showModal(h){if(KG_OLR1B_ENROLLMENT_ENABLED){olr1bEnrollment?.close();olr1bEnrollment=null;}if(KG_OL2_ONLINE_LIFECYCLE_ENABLED){ol2Lifecycle?.close();ol2Lifecycle=null;}if(KG_OL2_ONLINE_REPLACE_ENABLED){ol2Replace?.close();ol2Replace=null;}if(KG_OL2_ONLINE_REVIEW_ENABLED){ol2Review?.close();ol2Review=null;}if(KG_ADMIN_PATH_CONTROLS_ENABLED)adminPathControls?.close();document.getElementById('modal-root').innerHTML=`<div class="modal-overlay" onclick="if(event.target===this)closeModal()"><div class="modal">${h}</div></div>`;}
+function closeModal(){if(KG_OLR1B_ENROLLMENT_ENABLED){olr1bEnrollment?.close();olr1bEnrollment=null;}if(KG_OL2_ONLINE_LIFECYCLE_ENABLED){ol2Lifecycle?.close();ol2Lifecycle=null;}if(KG_OL2_ONLINE_REPLACE_ENABLED){ol2Replace?.close();ol2Replace=null;}if(KG_OL2_ONLINE_REVIEW_ENABLED){ol2Review?.close();ol2Review=null;}if(KG_ADMIN_PATH_CONTROLS_ENABLED)adminPathControls?.close();document.getElementById('modal-root').innerHTML='';}
 
 // ===== DATA =====
 async function loadAll(){
@@ -481,7 +492,7 @@ function render(){
     case'coverage':t.textContent='Coverage';a.innerHTML=`<button class="btn" onclick="exportMissing('csv','selected')">⬇ Selected Lang</button><button class="btn" onclick="exportMissing('csv','all')">⬇ All Languages</button><button class="btn" onclick="copyAIPrompt()">📋 AI Prompt</button><button class="btn btn-accent" onclick="triggerImport('trans')">⬆ Import</button>`;renderCoverage(c);break;
     case'quiz-stats':t.textContent='Quiz Stats';a.innerHTML='';renderQuiz(c);break;
     case'pronunciation':t.textContent='Pronunciation';a.innerHTML=`<button class="btn" onclick="PRON.data=null;render()">↻ Refresh</button><button class="btn" onclick="exportPron()">⬇ CSV</button>`;renderPron(c);break;
-    case'access':t.textContent='User Permissions';a.innerHTML=(KG_OL2_ONLINE_REVIEW_ENABLED?'<button type="button" class="btn" onclick="openOl2Review()">Prepare online learner review</button>':'')+(KG_OL2_ONLINE_REPLACE_ENABLED?'<button type="button" class="btn" onclick="openOl2Replace()">Replace managed learner grants</button>':'')+(KG_OL2_ONLINE_LIFECYCLE_ENABLED?'<button type="button" class="btn" onclick="openOl2Lifecycle()">Manage learner access</button>':'');window.KGAccessStudio ? window.KGAccessStudio.render(c,{sb,users:S.users,languages:S.languages,topics:S.topics,topicTranslations:S.topicTrans}) : (c.textContent='Permissions editor did not load. Refresh and review installed assets.');break;
+    case'access':t.textContent='User Permissions';a.innerHTML=(KG_OLR1B_ENROLLMENT_ENABLED?'<button type="button" class="btn btn-accent" onclick="openOlr1bEnrollment()">Enroll new restricted learner</button>':'')+(KG_OL2_ONLINE_REVIEW_ENABLED?'<button type="button" class="btn" onclick="openOl2Review()">Prepare online learner review</button>':'')+(KG_OL2_ONLINE_REPLACE_ENABLED?'<button type="button" class="btn" onclick="openOl2Replace()">Replace managed learner grants</button>':'')+(KG_OL2_ONLINE_LIFECYCLE_ENABLED?'<button type="button" class="btn" onclick="openOl2Lifecycle()">Manage learner access</button>':'');window.KGAccessStudio ? window.KGAccessStudio.render(c,{sb,users:S.users,languages:S.languages,topics:S.topics,topicTranslations:S.topicTrans}) : (c.textContent='Permissions editor did not load. Refresh and review installed assets.');break;
     case'levels':t.textContent='Learner Levels';a.innerHTML='';renderLevels(c);break;
     case'rules':t.textContent='Rules';a.innerHTML='';renderRules(c);break;
   }
@@ -2139,5 +2150,6 @@ function renderQuiz(el){
 <script src="./js/kg-ol2-initial-publication.js"></script>
 <script src="./js/kg-ol2-managed-replacement.js"></script>
 <script src="./js/kg-ol2-lifecycle.js"></script>
+<script src="./js/kg-olr1b-enrollment.js"></script>
 </body>
 </html>
