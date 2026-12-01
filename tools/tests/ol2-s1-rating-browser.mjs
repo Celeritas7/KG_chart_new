@@ -49,7 +49,7 @@ export async function runOnlineRatingTests(h){
     await choose(p,'clear');await waitSaved(p);
     assert.match(await current(p).innerText(),/Not rated/);
     assert.deepEqual(await record(p),{version:2,rating:null,count:0});
-    assert.equal(await choice(p).locator('option[value="clear"]').isDisabled(),true);
+    assert.equal(await choice(p).locator('option[value="clear"]').evaluate(option=>option.disabled),true);
     await choose(p,'1');await waitSaved(p);
     assert.deepEqual(await record(p),{version:3,rating:1,count:1});
     const posted=await saves(p);
