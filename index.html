@@ -9241,7 +9241,8 @@
       // mutable SDK client to select a different account during dispatch.
       const name = operation === 'state' ? 'kg_chart_ol1b_progress_state' :
         operation === 'save' ? 'kg_chart_ol1b_save_progress' :
-        operation === 'flag' && KG_OL2_ONLINE_FLAGS_ENABLED ? 'kg_chart_ol1b_submit_flags' : null;
+        operation === 'flag' && KG_OL2_ONLINE_FLAGS_ENABLED ? 'kg_chart_ol1b_submit_flags' :
+        operation === 'quiz' && KG_OL2_ONLINE_QUIZ_ENABLED ? 'kg_chart_ol1b_save_quiz' : null;
       if (!name) ol2RatingReject();
       async function verifiedToken(expected) {
         check();
@@ -9333,6 +9334,33 @@
           v.permission_revision!==request.p_expected_revision || v.flag_count!==request.p_flags.length) ol2RatingReject();
     }
 
+    // OL-2-S4A: one current-lesson text-only word quiz. This does not
+    // authorize any other quiz mode, earned progress, or historical reads.
+    const KG_OL2_ONLINE_QUIZ_ENABLED = false;
+    function ol2QuizPool(lesson) {
+      const rows=(lesson?.words || []).filter(w=>[w.english_text,w.native_text].every(t=>
+        typeof t==='string' && t.trim().length>0 && t.length<=1000 && !t.includes('\u0000')));
+      const key=t=>t.trim().normalize('NFC');
+      const counts=field=>{
+        const m=new Map();
+        for(const w of rows){const k=key(w[field]);m.set(k,(m.get(k)||0)+1);}
+        return m;
+      };
+      const meanings=counts('english_text'),natives=counts('native_text');
+      return rows.filter(w=>meanings.get(key(w.english_text))===1 && natives.get(key(w.native_text))===1);
+    }
+    function ol2QuizShuffle(rows) {
+      const out=rows.slice();
+      for(let i=out.length-1;i>0;--i){const j=Math.floor(Math.random()*(i+1));[out[i],out[j]]=[out[j],out[i]];}
+      return out;
+    }
+    function ol2QuizAck(v,request) {
+      const s=request.p_payload.session;
+      if (!ol2ChartKeys(v,['contract','session_id','permission_revision','answer_count','saved','progression_evidence']) ||
+          v.contract!==1 || v.saved!==true || v.progression_evidence!==false || v.session_id!==s.id ||
+          v.permission_revision!==request.p_expected_revision || v.answer_count!==s.total_questions) ol2RatingReject();
+    }
+
     // One owner/generation-bound controller. A request can only publish into its
     // own current frame; refreshing, switching selection, sign-out and auth
     // transitions invalidate all prior work. Nothing is saved to browser storage.
@@ -9345,13 +9373,15 @@
       const [ratingFrame,setRatingFrame] = useState(null);
       const [audioPrefFrame,setAudioPrefFrame] = useState(null);
       const [flagFrame,setFlagFrame] = useState(null);
+      const [quizFrame,setQuizFrame] = useState(null);
       React.useLayoutEffect(() => {
-        const c = {view:null,media:{image:null,audio:null},rating:null,audioPrefs:null,flag:null};
+        const c = {view:null,media:{image:null,audio:null},rating:null,audioPrefs:null,flag:null,quiz:null};
         const prefsEnabled=KG_OL2_ONLINE_AUDIO_PREFS_ENABLED && KG_OL2_ONLINE_MEDIA_ENABLED;
         controller.current = c;
         let sequence = 0, disposed = false, catalog = null;
         let language = null, topic = null, mode = null;
         let ratingGrant=false, ratingNotice=null, audioPrefNotice=null, flagNotice=null;
+        let quizGrant=false, quizNotice=null, suspendedQuiz=null;
         const authCurrent = () => !disposed && controller.current === c && isCurrentAuth(owner,authGeneration);
         const reachable = () => navigator.onLine !== false && !document.hidden;
         const current = ticket => authCurrent() && reachable() && ticket === sequence;
@@ -9383,22 +9413,30 @@
           const entry=c.flag; c.flag=null;
           entry?.abort.abort();
         };
+        const clearQuiz = () => {
+          const entry=c.quiz; c.quiz=null;
+          entry?.abort.abort();
+        };
         const publish = data => {
           clearMedia();
           clearRating();
           clearAudioPrefs();
           clearFlag();
+          clearQuiz();
           if (!authCurrent()) return;
           if (KG_OL2_ONLINE_MEDIA_ENABLED) setMediaFrame(null);
           if (KG_OL2_ONLINE_RATING_ENABLED) setRatingFrame(null);
           if (prefsEnabled) setAudioPrefFrame(null);
           if (KG_OL2_ONLINE_FLAGS_ENABLED) setFlagFrame(null);
+          if (KG_OL2_ONLINE_QUIZ_ENABLED) setQuizFrame(null);
           c.view = { ...data, owner, generation:authGeneration };
           setFrame(c.view);
           if (prefsEnabled && data.state==='ready' && !data.loading && data.language)
             void openAudioPrefs(c.view,audioPrefNotice);
         };
         const invalidate = message => {
+          if (['saving','uncertain'].includes((c.quiz || suspendedQuiz)?.phase)) message+=' Quiz save was not confirmed; it may already have been saved.';
+          suspendedQuiz=null;
           ++sequence;
           catalog = null;
           mode = null;
@@ -9424,7 +9462,8 @@
         }
         const hasTopic = (cat,lang,id) => cat.topics.some(t => t.language_code === lang && t.topic_id === id);
         const ready = (loading=false,lesson=null) => publish({state:'ready',catalog,language,topic,loading,lesson,
-          ratingAllowed:KG_OL2_ONLINE_RATING_ENABLED && ratingGrant,ratingNotice,flagNotice});
+          ratingAllowed:KG_OL2_ONLINE_RATING_ENABLED && ratingGrant,ratingNotice,flagNotice,
+          quizAllowed:KG_OL2_ONLINE_QUIZ_ENABLED && quizGrant,quizNotice});
         const failed = ticket => {
           if (!current(ticket)) return;
           invalidate('Chart access could not be verified. Refresh access to try again.');
@@ -9441,15 +9480,22 @@
             ready(false,lesson);
           } catch (_) { failed(ticket); }
         }
-        async function refresh(notice=null,prefNotice=null,reportNotice=null) {
+        async function refresh(notice=null,prefNotice=null,reportNotice=null,quizNoticeArg=null,preserveQuiz=false) {
           if (!authCurrent()) return;
+          const previousQuiz=c.quiz || suspendedQuiz;
+          const carry=preserveQuiz && reachable() && KG_OL2_ONLINE_QUIZ_ENABLED ? previousQuiz : null;
+          suspendedQuiz=carry;
+          const uncertain=['saving','uncertain'].includes(previousQuiz?.phase);
           const ticket = ++sequence;
           ratingGrant=false; ratingNotice=notice; audioPrefNotice=prefNotice; flagNotice=reportNotice;
+          quizGrant=false; quizNotice=quizNoticeArg || (uncertain?'Quiz save was not confirmed; it may already have been saved.':
+            ['answering','review'].includes(previousQuiz?.phase)?'Unsaved quiz attempt was not retained. Access or lesson changed.':null);
           catalog = null;
           mode = null;
           window.KGAudio.stop();
           if (!reachable()) {
-            publish({state:'blocked',message:'Online Chart requires a visible, connected session. Refresh when online.'});
+            suspendedQuiz=null;
+            publish({state:'blocked',message:'Online Chart requires a visible, connected session. Refresh when online.'+(uncertain?' Quiz save was not confirmed; it may already have been saved.':'')});
             return;
           }
           publish({state:'checking'});
@@ -9472,6 +9518,7 @@
             check(ticket);
             catalog = next;
             ratingGrant=policy.features.includes('progress');
+            quizGrant=policy.features.includes('quiz.words');
             if (!next.languages.some(l => l.code === language)) {
               language = next.languages[0]?.code ?? null;
               topic = null;
@@ -9479,10 +9526,97 @@
             if (!hasTopic(next,language,topic)) topic = null;
             ready(!!topic);
             if (topic) await openTopic(ticket,next,language,topic);
+            if (carry && current(ticket) && c.view?.quizAllowed && c.view.lesson &&
+                c.view.catalog.permission_revision===carry.view.catalog.permission_revision &&
+                c.view.language===carry.view.language && c.view.topic===carry.view.topic &&
+                JSON.stringify(c.view.lesson)===JSON.stringify(carry.view.lesson)) {
+              // Rebind only after a fresh, exact positive proof. Any aborted
+              // POST can have committed; retry the same immutable request.
+              const entry={...carry,view:c.view,abort:new AbortController(),phase:carry.phase==='saving'?'uncertain':carry.phase};
+              quizNotice=null;
+              c.view.quizNotice=null;
+              c.quiz=entry; quizUpdate(c.view,entry);
+            }
           } catch (_) { failed(ticket); }
+          finally { if (ticket===sequence) suspendedQuiz=null; }
         }
         const actionCurrent = view => authCurrent() && reachable() && c.view === view &&
           view.state === 'ready' && view.catalog === catalog;
+        // Only exact current, positively authorized lesson data can enter this
+        // quiz. No legacy quiz engine or persistence is mounted here.
+        const quizCurrent = (view,entry) => KG_OL2_ONLINE_QUIZ_ENABLED &&
+          actionCurrent(view) && view.quizAllowed && quizGrant && !view.loading && !!view.lesson &&
+          entry.view===view && c.quiz===entry && !entry.abort.signal.aborted;
+        const quizUpdate = (view,entry) => {
+          if (quizCurrent(view,entry)) setQuizFrame({view,entry});
+        };
+        c.startQuiz = view => {
+          if (!KG_OL2_ONLINE_QUIZ_ENABLED || !actionCurrent(view) || !view.quizAllowed ||
+              !quizGrant || view.loading || !view.lesson || c.quiz) return;
+          const pool=ol2QuizPool(view.lesson);
+          if (pool.length<2) return;
+          const questions=ol2QuizShuffle(pool).slice(0,10).map(w=>Object.freeze({
+            wordId:w.id,prompt:w.english_text,
+            choices:Object.freeze(ol2QuizShuffle([w,...ol2QuizShuffle(pool.filter(x=>x.id!==w.id)).slice(0,3)])
+              .map(x=>Object.freeze({id:x.id,text:x.native_text})))
+          }));
+          const entry={view,abort:new AbortController(),phase:'answering',id:crypto.randomUUID(),
+            createdAt:new Date().toISOString(),questions:Object.freeze(questions),answers:[],request:null};
+          clearMedia();
+          if (KG_OL2_ONLINE_MEDIA_ENABLED) setMediaFrame(null);
+          window.KGAudio.stop();
+          c.quiz=entry; quizUpdate(view,entry);
+        };
+        c.answerQuiz = (view,entry,index,questionId,choiceId) => {
+          if (!quizCurrent(view,entry) || entry.phase!=='answering' || entry.answers.length!==index) return;
+          const q=entry.questions[index],choice=q?.choices.find(x=>x.id===choiceId);
+          if (!q || q.wordId!==questionId || !choice ||
+              !view.lesson.words.some(w=>w.id===q.wordId && w.english_text===q.prompt) ||
+              !view.lesson.words.some(w=>w.id===choice.id && w.native_text===choice.text)) return;
+          const last=entry.answers[entry.answers.length-1]?.answered_at || entry.createdAt;
+          const now=new Date(Math.max(Date.now(),Date.parse(last))).toISOString();
+          entry.answers.push(Object.freeze({id:crypto.randomUUID(),vocabulary_id:q.wordId,
+            user_answer_vocabulary_id:choice.id,selected_vocabulary_id:choice.id,answer_text:choice.text,
+            is_correct:choice.id===q.wordId,created_at:now,answered_at:now}));
+          if (entry.answers.length===entry.questions.length) {
+            const session=Object.freeze({id:entry.id,language_code:view.language,topic_id:view.topic,
+              quiz_type:'english_to_native',total_questions:entry.answers.length,
+              correct_answers:entry.answers.filter(a=>a.is_correct).length,created_at:entry.createdAt,completed_at:now});
+            entry.request=Object.freeze({p_expected_revision:view.catalog.permission_revision,
+              p_payload:Object.freeze({session,answers:Object.freeze(entry.answers.slice())})});
+            entry.phase='review';
+          }
+          quizUpdate(view,entry);
+        };
+        c.saveQuiz = async (view,entry,retry=false) => {
+          if (!quizCurrent(view,entry) || !entry.request ||
+              entry.phase!==(retry?'uncertain':'review')) return;
+          const request=entry.request;
+          entry.phase='saving'; quizUpdate(view,entry);
+          try {
+            const ack=await ol2RatingRpc({client:supabase,projectUrl:SUPABASE_URL,anonKey:SUPABASE_ANON_KEY,
+              owner,operation:'quiz',args:request,signal:entry.abort.signal,
+              check:()=>{if (!quizCurrent(view,entry)) ol2RatingReject();}});
+            ol2QuizAck(ack,request);
+            if (!quizCurrent(view,entry)) return;
+            entry.phase='saved'; quizUpdate(view,entry);
+          } catch(error) {
+            if (!quizCurrent(view,entry)) return;
+            if (error?.message==='rating-denied' || error?.message==='rating-conflict') {
+              void refresh(null,null,null,'Quiz save not confirmed. Access or the original capture changed; it may already have been saved.');
+              return;
+            }
+            entry.phase='uncertain'; quizUpdate(view,entry);
+          }
+        };
+        c.closeQuiz = (view,entry) => {
+          if (!quizCurrent(view,entry)) return;
+          if (['saving','uncertain'].includes(entry.phase)) {
+            quizNotice='Previous quiz save was not confirmed; it may already have been saved.';
+            view.quizNotice=quizNotice;
+          }
+          clearQuiz(); setQuizFrame(null);
+        };
         // The OL1B flag endpoint authorizes content, not a separate flag
         // grant. This UI only authorizes the current positive Chart lesson.
         const flagCurrent = (view,entry) => KG_OL2_ONLINE_FLAGS_ENABLED &&
@@ -9783,6 +9917,8 @@
           language = lang;
           topic = null;
           ratingNotice=null; audioPrefNotice=null; flagNotice=null;
+          quizNotice=['saving','uncertain'].includes(c.quiz?.phase)?'Previous quiz save was not confirmed; it may already have been saved.':null;
+          suspendedQuiz=null;
           ready();
         };
         c.pickTopic = (view,id) => {
@@ -9790,6 +9926,8 @@
           const ticket = ++sequence;
           topic = id;
           ratingNotice=null; audioPrefNotice=null; flagNotice=null;
+          quizNotice=['saving','uncertain'].includes(c.quiz?.phase)?'Previous quiz save was not confirmed; it may already have been saved.':null;
+          suspendedQuiz=null;
           ready(true);
           void openTopic(ticket,catalog,language,id);
         };
@@ -9805,10 +9943,10 @@
           const target = assigned[at + delta];
           if (target) c.pickTopic(view,target.topic_id);
         };
-        c.refresh = view => { if (authCurrent() && (!view || c.view === view)) void refresh(); };
+        c.refresh = view => { if (authCurrent() && (!view || c.view === view)) void refresh(null,null,null,null,true); };
         const onOffline = () => invalidate('Offline. Online Chart content is hidden until access is verified again.');
         const onVisibility = () => document.hidden ? invalidate('Chart access is paused while this page is hidden.') : void refresh();
-        const onFocus = () => { if (reachable()) void refresh(); };
+        const onFocus = () => { if (reachable()) void refresh(null,null,null,null,true); };
         const onPageHide = () => invalidate('Chart access is paused. Refresh before continuing.');
         const onPageShow = e => { if (e.persisted) void refresh(); };
         window.addEventListener('offline',onOffline);
@@ -9819,14 +9957,15 @@
         document.addEventListener('visibilitychange',onVisibility);
         // Recheck managed/blocked sessions, including revoked permissions. The
         // legacy route is reclassified on auth/focus/visibility, not on a timer.
-        const timer = setInterval(() => { if (mode !== 'legacy' && reachable()) void refresh(); },OL2_CHART_RECHECK_MS);
+        const timer = setInterval(() => { if (mode !== 'legacy' && reachable()) void refresh(null,null,null,null,true); },OL2_CHART_RECHECK_MS);
         void refresh();
         return () => {
-          disposed = true; ++sequence; catalog = null; language = topic = null;
+          disposed = true; ++sequence; catalog = null; language = topic = null; suspendedQuiz=null;
           clearMedia();
           clearRating();
           clearAudioPrefs();
           clearFlag();
+          clearQuiz();
           clearInterval(timer);
           window.removeEventListener('offline',onOffline);
           window.removeEventListener('online',onFocus);
@@ -9849,6 +9988,10 @@
       const activeMedia = KG_OL2_ONLINE_MEDIA_ENABLED && mediaFrame?.view === selected ? mediaFrame : null;
       const activeRating = KG_OL2_ONLINE_RATING_ENABLED && ratingFrame?.view === selected ? ratingFrame.entry : null;
       const activeFlag = KG_OL2_ONLINE_FLAGS_ENABLED && flagFrame?.view===selected ? flagFrame.entry : null;
+      const activeQuiz = KG_OL2_ONLINE_QUIZ_ENABLED && quizFrame?.view===selected ? quizFrame.entry : null;
+      const quizIndex=activeQuiz?.answers.length ?? 0;
+      const quizQuestion=activeQuiz?.questions[quizIndex];
+      const quizScore=activeQuiz?.answers.filter(a=>a.is_correct).length ?? 0;
       const showAudioPrefs=KG_OL2_ONLINE_AUDIO_PREFS_ENABLED && KG_OL2_ONLINE_MEDIA_ENABLED;
       const activePrefs=showAudioPrefs && audioPrefFrame?.view===selected ? audioPrefFrame.entry : null;
       const prefPlayback=activePrefs?.phase==='ready' && activePrefs.baseline.muted===false;
@@ -9868,7 +10011,7 @@
             </div>
           </header>
           <main className="max-w-4xl mx-auto p-4 space-y-4">
-            <p className="text-sm text-gray-600">{KG_OL2_ONLINE_MEDIA_ENABLED ? 'Read assigned lessons and open available word pictures or pronunciation online. Learning progress, quizzes and downloads are not available in this reader.' : 'Read assigned lessons online. Audio, pictures, learning progress, quizzes and downloads are not available in this reader.'}</p>
+            <p className="text-sm text-gray-600">{KG_OL2_ONLINE_QUIZ_ENABLED ? 'Study assigned lessons online. Where granted, take the supported text word quiz; quiz results do not unlock difficulty or completion. Downloads remain unavailable.' : KG_OL2_ONLINE_MEDIA_ENABLED ? 'Read assigned lessons and open available word pictures or pronunciation online. Learning progress, quizzes and downloads are not available in this reader.' : 'Read assigned lessons online. Audio, pictures, learning progress, quizzes and downloads are not available in this reader.'}</p>
             {!view || view.state === 'checking' ? <p role="status">Verifying online Chart access…</p> :
               view.state === 'blocked' ? <p role="alert" className="bg-white rounded-xl border border-gray-200 p-4">{view.message}</p> :
               <>
@@ -9945,7 +10088,43 @@
                     </>}
                   </section>}
                 {selected.loading && <p role="status">Verifying selected lesson…</p>}
-                {lesson && <section data-ol2-chart-lesson className="space-y-3" aria-label="Assigned Chart lesson">
+                {KG_OL2_ONLINE_QUIZ_ENABLED && selected.quizNotice && <p role="status">{selected.quizNotice}</p>}
+                {KG_OL2_ONLINE_QUIZ_ENABLED && selected.quizAllowed && lesson && !selected.loading &&
+                  <section data-ol2-word-quiz data-ol2-quiz-state={activeQuiz?.phase || 'idle'} aria-label="Online word quiz"
+                    className="bg-white rounded-xl border border-gray-200 p-4 space-y-3 break-words">
+                    <h2 className="font-semibold">Word quiz · English → Native</h2>
+                    {!activeQuiz && <>
+                      <p className="text-sm">Practice this assigned lesson. Up to 10 questions; at least two distinct words are needed. Each saved attempt is separate.</p>
+                      <button type="button" data-ol2-start-quiz className="border rounded-lg px-3 py-2 disabled:opacity-50"
+                        disabled={ol2QuizPool(lesson).length<2} onClick={()=>c.startQuiz(selected)}>Start word quiz</button>
+                    </>}
+                    {activeQuiz?.phase==='answering' && quizQuestion && <>
+                      <p data-ol2-quiz-position className="text-sm">Question {quizIndex+1} of {activeQuiz.questions.length}</p>
+                      <p data-ol2-quiz-prompt className="text-xl font-semibold">{quizQuestion.prompt}</p>
+                      <div className="grid gap-2">{quizQuestion.choices.map(choice=>
+                        <button type="button" key={choice.id} data-ol2-quiz-choice={choice.id} lang={selected.language}
+                          className={'border rounded-lg px-3 py-2 text-left '+fontClass}
+                          onClick={()=>c.answerQuiz(selected,activeQuiz,quizIndex,quizQuestion.wordId,choice.id)}>{choice.text}</button>)}</div>
+                    </>}
+                    {activeQuiz && activeQuiz.phase!=='answering' && <>
+                      <p data-ol2-quiz-score className="font-semibold">Result: {quizScore} / {activeQuiz.questions.length}</p>
+                      <p className="text-xs">Reported practice result only; no earned completion or difficulty unlock.</p>
+                    </>}
+                    {activeQuiz?.phase==='review' && <>
+                      <p role="status">Attempt complete. Not yet saved.</p>
+                      <button type="button" className="border rounded-lg px-3 py-2" onClick={()=>void c.saveQuiz(selected,activeQuiz)}>Save attempt</button>
+                    </>}
+                    {activeQuiz?.phase==='saving' && <p role="status">Confirming saved attempt…</p>}
+                    {activeQuiz?.phase==='uncertain' && <>
+                      <p role="alert">Save not confirmed. The attempt may already be saved. Retry exactly this attempt; closing abandons the retry, not the server record.</p>
+                      <button type="button" className="border rounded-lg px-3 py-2" onClick={()=>void c.saveQuiz(selected,activeQuiz,true)}>Retry exact attempt</button>
+                    </>}
+                    {activeQuiz?.phase==='saved' && <p role="status">Attempt saved. A new attempt will create separate history.</p>}
+                    {activeQuiz && <button type="button" className="block underline text-sm" onClick={()=>c.closeQuiz(selected,activeQuiz)}>
+                      {activeQuiz.phase==='saved'?'Done':['saving','uncertain'].includes(activeQuiz.phase)?'Close (may be saved)':'Cancel attempt'}
+                    </button>}
+                  </section>}
+                {lesson && !activeQuiz && <section data-ol2-chart-lesson className="space-y-3" aria-label="Assigned Chart lesson">
                   <div className="bg-white rounded-xl border border-gray-200 p-4 break-words">
                     <h2 className={'text-2xl font-bold '+fontClass} lang={selected.language}>{lesson.topic.title_native}</h2>
                     {lesson.topic.title_devanagari && <p className="font-devanagari text-blue-700">{lesson.topic.title_devanagari}</p>}

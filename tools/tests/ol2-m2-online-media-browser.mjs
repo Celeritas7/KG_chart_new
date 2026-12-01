@@ -20,6 +20,8 @@ const audioPrefTests=process.env.KG_OL2_AUDIO_PREF_TEST==='1';
 const audioPrefGate='const KG_OL2_ONLINE_AUDIO_PREFS_ENABLED = false;';
 const flagTests=process.env.KG_OL2_FLAG_TEST==='1';
 const flagGate='const KG_OL2_ONLINE_FLAGS_ENABLED = false;';
+const quizTests=process.env.KG_OL2_QUIZ_TEST==='1';
+const quizGate='const KG_OL2_ONLINE_QUIZ_ENABLED = false;';
 const client='const supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);';
 for(const anchor of [gate,mediaGate,client])assert.equal(script.split(anchor).length,2);
 const config=source.match(/<script>\s*(tailwind\.config\s*=[\s\S]*?)<\/script>/)?.[1];
@@ -43,6 +45,7 @@ function extend(){
   if(window.__ol2Initial?.legacy)accounts[a].mode='legacy';
   if(window.__ol2Initial?.both){accounts[a].languages=['ja','my'];accounts[a].topics.push(['my','food']);}
   if(window.__ol2Initial?.noChart)accounts[a].features=['quiz.words'];
+  if(window.__ol2Initial?.noQuiz)accounts[a].features=['chart'];
   if(window.__ol2Initial?.empty){accounts[a].languages=[];accounts[a].topics=[];}
   if(window.__ol2Initial?.offlineAdapter)window.KGOffline={};
   if(window.__ol2Initial?.ratingGrant)for(const p of Object.values(accounts))p.features.push('progress');
@@ -100,6 +103,11 @@ function extend(){
           question_english:null,question_native:null,question_devanagari:null,question_pinyin:null},
           words:[{id:'22000000-0000-4000-8000-000000000001',topic_id:topic,language_code:lang,
             english_text:'Meaning '+lang+' '+topic,native_text:'Word '+lang+' '+topic,devanagari:'शब्द',pinyin:null}]};
+        if(window.__ol2Initial?.quizWords){
+          data.words.push({id:'22000000-0000-4000-8000-000000000002',topic_id:topic,language_code:lang,
+            english_text:'Second '+lang+' '+topic,native_text:'Second word '+lang+' '+topic,devanagari:null,pinyin:null});
+          if(window.__ol2Initial?.ambiguousQuiz)data.words[1].native_text=data.words[0].native_text;
+        }
         if(f==='wrong-language')data.words[0].language_code=lang==='ja'?'my':'ja';
         if(f==='raw-media')data.words[0].audio_url='https://example.invalid/forbidden';
         if(f==='empty')data.words=[];
@@ -300,8 +308,47 @@ function extend(){
     resolve:(id,status)=>{const row=flagRows.get(id);if(row){row.status=status;row.resolved_at='2026-12-01T00:00:00Z';}},
     fault:type=>{flagFault=type;}
   };
+  // S4A fictional atomic attempt store, bound to the bearer.
+  const quizCalls=[],quizReceipts=new Map(),quizAnswerIds=new Set();
+  let quizFault=null;
+  async function quizFetch(url,init){
+    const id=String(init.headers.Authorization).replace(/^Bearer fictional-/,'');
+    const p=accounts[id],args=JSON.parse(init.body),f=quizFault;quizFault=null;
+    quizCalls.push({id,args:clone(args),method:init.method,cache:init.cache,credentials:init.credentials,
+      redirect:init.redirect,profile:init.headers['Content-Profile'],url});
+    const s=args.p_payload?.session,answers=args.p_payload?.answers;
+    if(!p||p.mode!=='restricted'||!p.features.includes('quiz.words')||f==='deny'||
+       !p.topics.some(([l,t])=>l===s?.language_code&&t===s?.topic_id))return ratingJson({code:'42501'},403);
+    if(p.revision!==args.p_expected_revision||f==='conflict')return ratingJson({code:'40001'},500);
+    const allowed=['22000000-0000-4000-8000-000000000001','22000000-0000-4000-8000-000000000002'];
+    if(s.quiz_type!=='english_to_native'||!Array.isArray(answers)||answers.length!==s.total_questions||
+       answers.filter(x=>x.is_correct).length!==s.correct_answers||
+       answers.some(x=>!allowed.includes(x.vocabulary_id)||!allowed.includes(x.selected_vocabulary_id)||
+          x.user_answer_vocabulary_id!==x.selected_vocabulary_id))return ratingJson({code:'22023'},400);
+    const key=id+':'+s.id,prior=quizReceipts.get(key);
+    let ack;
+    if(prior){
+      if(JSON.stringify(prior.args)!==JSON.stringify(args))return ratingJson({code:'40001'},500);
+      ack=clone(prior.ack);
+    }else{
+      if(answers.some(x=>quizAnswerIds.has(x.id)))return ratingJson({code:'40001'},500);
+      for(const row of answers)quizAnswerIds.add(row.id);
+      ack={contract:1,session_id:s.id,permission_revision:p.revision,answer_count:answers.length,saved:true,progression_evidence:false};
+      quizReceipts.set(key,{args:clone(args),ack:clone(ack)});
+    }
+    if(f==='lost')throw Error('synthetic committed quiz without ACK');
+    if(f==='wrong-session')ack.session_id='99000000-0000-4000-8000-000000000001';
+    if(f==='wrong-count')ack.answer_count++;
+    if(f==='wrong-revision')ack.permission_revision++;
+    if(f==='not-saved')ack.saved=false;
+    if(f==='progression')ack.progression_evidence=true;
+    if(f==='extra')ack.owner_id=id;
+    return boundary('quiz-save',ratingJson(ack));
+  }
+  window.__ol2Quiz={calls:()=>clone(quizCalls),rows:()=>clone([...quizReceipts.values()]),fault:t=>{quizFault=t;}};
   const originalFetch=window.fetch.bind(window);
   window.fetch=async(url,init)=>{
+    if(String(url).endsWith('/rest/v1/rpc/kg_chart_ol1b_save_quiz'))return quizFetch(url,init);
     if(String(url).endsWith('/rest/v1/rpc/kg_chart_ol1b_submit_flags'))return flagFetch(url,init);
     if(String(url).endsWith('/rest/v1/rpc/kg_chart_ol1b_progress_state')||String(url).endsWith('/rest/v1/rpc/kg_chart_ol1b_save_progress')){
       const operation=String(url).endsWith('progress_state')?'state':'save';
@@ -355,6 +402,15 @@ const assets=new Map([
   ['/app-off.js',compiledOff],['/app-on.js',compiledOn],['/app-media.js',compiledMedia],['/app.css',styles],
   ['/js/install.js',await readFile('js/install.js')]
 ]);
+if(quizTests){
+  assert.equal(script.split(quizGate).length,2);
+  const compileQuiz=async s=>(await transform(s.replace(quizGate,quizGate.replace('false','true')),{loader:'jsx',target:'es2022',format:'iife'})).code;
+  assets.set('/app-quiz.js',await compileQuiz(chartOn));
+  assets.set('/app-quiz-chart-off.js',await compileQuiz(normal));
+  assets.set('/app-quiz-all.js',await compileQuiz(mediaOn.replace(pathGate,pathGate.replace('false','true'))
+    .replace(ratingGate,ratingGate.replace('false','true')).replace(audioPrefGate,audioPrefGate.replace('false','true'))
+    .replace(flagGate,flagGate.replace('false','true'))));
+}
 if(flagTests){
   assert.equal(script.split(flagGate).length,2);
   const compileFlag=async s=>(await transform(s.replace(flagGate,flagGate.replace('false','true')),{loader:'jsx',target:'es2022',format:'iife'})).code;
@@ -389,7 +445,7 @@ for(const name of ['kg-shared.js','kg-learner-access.js','kg-sentence-access.js'
 const server=createServer((req,res)=>{
   const url=new URL(req.url,'http://localhost');
   const html='<!doctype html><html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="/app.css"></head><body><div id="root"></div>'+
-    ['/react.js','/react-dom.js','/fixture.js','/kg-shared.js','/kg-learner-access.js','/kg-sentence-access.js','/kg-quiz-save.js','/kg-pronunciation.js',url.searchParams.has('flags')?(url.searchParams.has('enabled')?(url.searchParams.has('media')?'/app-flags-all.js':'/app-flags.js'):'/app-flags-chart-off.js'):url.searchParams.has('audioPrefs')?(url.searchParams.has('enabled')?(url.searchParams.has('media')?(url.searchParams.has('rating')?'/app-audio-pref-all.js':'/app-audio-pref.js'):'/app-audio-pref-media-off.js'):'/app-audio-pref-chart-off.js'):url.searchParams.has('rating')?(url.searchParams.has('enabled')?(url.searchParams.has('media')?'/app-rating-all.js':'/app-rating.js'):'/app-rating-chart-off.js'):url.searchParams.has('path')?(url.searchParams.has('enabled')?(url.searchParams.has('media')?'/app-path-media.js':'/app-path.js'):'/app-path-chart-off.js'):url.searchParams.has('media')?'/app-media.js':url.searchParams.has('enabled')?'/app-on.js':'/app-off.js','/js/install.js']
+    ['/react.js','/react-dom.js','/fixture.js','/kg-shared.js','/kg-learner-access.js','/kg-sentence-access.js','/kg-quiz-save.js','/kg-pronunciation.js',url.searchParams.has('quiz')?(url.searchParams.has('enabled')?(url.searchParams.has('media')?'/app-quiz-all.js':'/app-quiz.js'):'/app-quiz-chart-off.js'):url.searchParams.has('flags')?(url.searchParams.has('enabled')?(url.searchParams.has('media')?'/app-flags-all.js':'/app-flags.js'):'/app-flags-chart-off.js'):url.searchParams.has('audioPrefs')?(url.searchParams.has('enabled')?(url.searchParams.has('media')?(url.searchParams.has('rating')?'/app-audio-pref-all.js':'/app-audio-pref.js'):'/app-audio-pref-media-off.js'):'/app-audio-pref-chart-off.js'):url.searchParams.has('rating')?(url.searchParams.has('enabled')?(url.searchParams.has('media')?'/app-rating-all.js':'/app-rating.js'):'/app-rating-chart-off.js'):url.searchParams.has('path')?(url.searchParams.has('enabled')?(url.searchParams.has('media')?'/app-path-media.js':'/app-path.js'):'/app-path-chart-off.js'):url.searchParams.has('media')?'/app-media.js':url.searchParams.has('enabled')?'/app-on.js':'/app-off.js','/js/install.js']
       .map(path=>'<script src="'+path+'"></script>').join('')+'</body></html>';
   const body=url.pathname==='/'?html:assets.get(url.pathname);
   if(body===undefined){res.writeHead(404);res.end();return;}
@@ -412,7 +468,7 @@ async function hold(p,kind){await p.evaluate(k=>window.__ol2.hold(k),kind);}
 async function held(p,kind){const v=await p.waitForFunction(k=>window.__ol2.waiting().find(x=>x.kind===k),kind);return v.jsonValue();}
 async function release(p,row){await p.evaluate(id=>window.__ol2.release(id),row.id);await p.evaluate(()=>new Promise(resolve=>setTimeout(resolve,0)));}
 async function open(p,id='food'){await topic(p).selectOption(id);await lesson(p).waitFor();}
-async function scenario(name,run,{enabled=true,media=true,path=false,rating=false,audioPrefs=false,flags=false,initial={},legacy=false}={}){
+async function scenario(name,run,{enabled=true,media=true,path=false,rating=false,audioPrefs=false,flags=false,quiz=false,initial={},legacy=false}={}){
   const context=await browser.newContext({serviceWorkers:'block',viewport:{width:390,height:844}});
   await context.addInitScript(value=>{
     window.__ol2Initial=value;
@@ -424,7 +480,7 @@ async function scenario(name,run,{enabled=true,media=true,path=false,rating=fals
   await context.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():route.abort('blockedbyclient'));
   const p=await context.newPage(),errors=[];p.setDefaultTimeout(12000);p.on('pageerror',e=>errors.push(e.message));
   try{
-    await p.goto(origin+'/?kind=auth'+(enabled?'&enabled=1':'')+(enabled&&media?'&media=1':'')+(path?'&path=1':'')+(rating?'&rating=1':'')+(audioPrefs?'&audioPrefs=1':'')+(flags?'&flags=1':''));
+    await p.goto(origin+'/?kind=auth'+(enabled?'&enabled=1':'')+(enabled&&media?'&media=1':'')+(path?'&path=1':'')+(rating?'&rating=1':'')+(audioPrefs?'&audioPrefs=1':'')+(flags?'&flags=1':'')+(quiz?'&quiz=1':''));
     await run(p);
     assert.deepEqual(errors,[],'No uncaught actual App errors');
     if(!legacy){
@@ -573,6 +629,10 @@ try {
     assert.equal((await fetches(p)).length,0);assert.equal((await urls(p)).created.length,0);
   });
   console.log('OL2_ONLINE_MEDIA_PLAYER_BROWSER_PASS '+passed);
+  if(quizTests){
+    const {runOnlineQuizTests}=await import('./ol2-s4a-quiz-browser.mjs');
+    await runOnlineQuizTests({scenario,route,lesson,lang,topic,refresh,waitReady,waitBlocked,open,hold,held,release});
+  }
   if(flagTests){
     const {runOnlineFlagTests}=await import('./ol2-s3-flags-browser.mjs');
     await runOnlineFlagTests({scenario,route,lesson,lang,topic,refresh,calls,waitReady,waitBlocked,waitChecking,
