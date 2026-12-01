@@ -58,9 +58,10 @@
     return {...proposal,p_review_digest:data.digest,p_expected_revision:data.revision,
       revision_floor:data.revision_floor};
   }
-  function mount(container,{sb,actorId,catalog,current,onClose}){
+  function mount(container,{sb,actorId,catalog,current,onClose,publishInitial=null}){
+    const canPublish=typeof publishInitial==='function';
     container.innerHTML='<section data-ol2-review><h2>Prepare online learner review</h2>'+
-      '<p>Review only. No learner permission or account will be changed. Chart is a provisional proposal, not a released feature. Quiz, ratings, pronunciation, progress changes and offline tools are not offered here.</p>'+
+      (canPublish?'<p>Review and explicitly publish an initial Chart-only grant. Preparing a proposal does not change permissions. This does not enable a production release. Quiz, ratings, pronunciation, progress changes and offline tools are held.</p>':'<p>Review only. No learner permission or account will be changed. Chart is a provisional proposal, not a released feature. Quiz, ratings, pronunciation, progress changes and offline tools are not offered here.</p>')+
       '<form data-ol2-form style="display:grid;gap:12px;margin-top:16px">'+
       '<div><label for="ol2-learner-email">Learner</label><select id="ol2-learner-email" required data-ol2-email style="display:block;width:100%"></select></div>'+
       '<div><label for="ol2-learner-uid">Confirmed Auth UID</label><input id="ol2-learner-uid" required data-ol2-uid type="text" autocomplete="off" spellcheck="false" style="display:block;width:100%;min-width:0"></div>'+
@@ -77,10 +78,10 @@
       uid=q('[data-ol2-uid]'),reference=q('[data-ol2-reference]'),langs=q('[data-ol2-languages]'),
       topics=q('[data-ol2-topics]'),status=q('[data-ol2-status]'),result=q('[data-ol2-result]'),
       submit=form.querySelector('[type=submit]');
-    let generation=0,disposed=false,locked=false,ready=false,subscription;
+    let generation=0,disposed=false,locked=false,ready=false,publicationStarted=false,subscription;
     const isCurrent=()=>!disposed&&!locked&&container.isConnected&&current();
     const live=g=>isCurrent()&&generation===g&&navigator.onLine!==false;
-    const clear=message=>{generation++;result.replaceChildren();result.hidden=true;status.textContent=message;submit.disabled=locked||!ready;};
+    const clear=message=>{generation++;result.replaceChildren();result.hidden=true;status.textContent=message;submit.disabled=locked||!ready||publicationStarted;};
     function lock(message){
       locked=true;clear(message);
       // Sensitive review inputs are not left visible after an account change.
@@ -91,7 +92,7 @@
       disposed=true;generation++;result.replaceChildren();result.hidden=true;
       subscription?.unsubscribe();window.removeEventListener('offline',offline);
     }
-    function offline(){if(isCurrent()){if(!ready)lock('Offline before administrator verification. Close and reopen after reconnecting.');else clear('Offline. Review discarded; reconnect and request a fresh review.');}}
+    function offline(){if(isCurrent()){if(publicationStarted)lock('Connection lost after a publication attempt. The server outcome may be unknown. Do not resend; inspect the authoritative record after reconnecting.');else if(!ready)lock('Offline before administrator verification. Close and reopen after reconnecting.');else clear('Offline. Review discarded; reconnect and request a fresh review.');}}
     window.addEventListener('offline',offline);
     const first=document.createElement('option');first.value='';first.textContent='Choose an existing learner';select.append(first);
     const checkbox=(parent,label,value)=>{
@@ -144,12 +145,50 @@
         const line=document.createElement('p');line.textContent=label+': '+value;result.append(line);
       }
       const warning=document.createElement('p');
-      warning.textContent='This proposal is temporary. Any source or learner-history change may stale the digest. Publication, feature integration and actual hosted authorization remain separate.';
-      result.append(warning);result.hidden=false;
+      warning.textContent=canPublish?'This proposal is temporary. The server must recheck the digest and revision. Closing this dialog after dispatch cannot cancel the server request. Do not retry an uncertain publication.':'This proposal is temporary. Any source or learner-history change may stale the digest. Publication, feature integration and actual hosted authorization remain separate.';
+      result.append(warning);
+      if(canPublish){
+        const confirmation=checkbox(result,'I confirm the exact learner, external ownership review, and complete Chart-only selection.','confirmed');
+        const button=document.createElement('button');
+        button.type='button';button.className='btn btn-accent';button.textContent='Publish reviewed initial permissions';
+        button.disabled=true;
+        const g=generation;
+        confirmation.addEventListener('change',()=>{button.disabled=!confirmation.checked||!live(g)||publicationStarted;});
+        button.addEventListener('click',async()=>{
+          if(publicationStarted||!confirmation.checked||button.disabled||!live(g))return;
+          // Recompare all editable intent with the displayed review, even if an
+          // input was changed without its normal input event.
+          let fresh;
+          try{fresh=readIntent();}catch{clear('Inputs changed. Request a fresh history review.');return;}
+          if(Object.keys(fresh).some(key=>JSON.stringify(fresh[key])!==JSON.stringify(plan[key]))){
+            clear('Inputs changed. Request a fresh history review.');return;
+          }
+          publicationStarted=true;
+          for(const el of form.querySelectorAll('input,select,button[type=submit]'))el.disabled=true;
+          confirmation.disabled=true;button.disabled=true;
+          heading.textContent='Publication attempt — checking evidence';
+          status.textContent='Submitting reviewed initial permissions. Closing does not cancel a dispatched request.';
+          let outcome;
+          try{outcome=await publishInitial(plan,()=>live(g));}catch{outcome={kind:'unknown',auditMatches:false};}
+          if(!live(g))return;
+          if(outcome?.kind==='confirmed'){
+            heading.textContent='Initial publication confirmed';
+            status.textContent='Initial publication confirmed at revision '+outcome.revision+'. Matching historical grant audit verified. This is not a current-access or release guarantee.';
+          }else{
+            heading.textContent='Publication not confirmed';
+            status.textContent=outcome?.kind==='not-sent'?'Publication was not sent. Close and request a fresh review.':
+              outcome?.kind==='rejected'?'Server rejected this request. No publication confirmed. Close and obtain a fresh review if appropriate.':
+              outcome?.auditMatches?'Matching historical grant audit found, but the exact publication acknowledgement is unconfirmed. Do not resend; inspect the authoritative identity and lifecycle record.':
+              'Publication outcome unconfirmed. Do not resend; inspect the authoritative record. Close this dialog when finished.';
+          }
+        });
+        result.append(button);
+      }
+      result.hidden=false;
     }
     async function read(e){
       e.preventDefault();
-      if(!isCurrent()||!ready||submit.disabled)return;
+      if(!isCurrent()||!ready||submit.disabled||publicationStarted)return;
       clear('');
       if(navigator.onLine===false){status.textContent='Offline. No review requested.';return;}
       let proposal;try{proposal=readIntent();}catch(error){status.textContent=error.message;return;}
@@ -175,7 +214,7 @@
       }
     }
     form.addEventListener('input',e=>{
-      if(!isCurrent()||!ready)return;
+      if(!isCurrent()||!ready||publicationStarted)return;
       if(e.target===select){uid.value='';reference.value='';for(const el of langs.querySelectorAll('input'))el.checked=false;updateTopics();}
       else if(langs.contains(e.target))updateTopics();
       clear('Inputs changed. Request a fresh history review.');
@@ -186,7 +225,7 @@
       const sub=sb.auth.onAuthStateChange((event,session)=>{
         if(disposed)return;
         if(event==='INITIAL_SESSION'&&session?.user?.id===actorId)return;
-        lock('Authentication changed. Review discarded. Close and reopen after verifying the administrator.');
+        lock(publicationStarted?'Authentication changed after a publication attempt. The server outcome may be unknown. Do not resend; inspect the authoritative record after verifying the administrator.':'Authentication changed. Review discarded. Close and reopen after verifying the administrator.');
       });
       subscription=sub?.data?.subscription;
       if(!subscription||typeof subscription.unsubscribe!=='function')lock('Authentication monitoring unavailable. Close and reopen.');
