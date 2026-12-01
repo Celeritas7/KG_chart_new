@@ -9113,6 +9113,105 @@
       return v;
     }
 
+    // OL-2-M2: word media only. No hosted activation, legacy fallback or persistent storage.
+    const KG_OL2_ONLINE_MEDIA_ENABLED = false;
+    const OL2_MEDIA_MAX_BYTES = 5242880;
+    const ol2MediaUnavailable = () => { throw Error('unavailable'); };
+    const ol2MediaDenied = () => { throw Error('denied'); };
+    function ol2MediaProof(value, owner, request) {
+      if (!ol2ChartKeys(value,['contract','owner_id','permission_revision','language_code','topic_id','word_id','kind','voice','asset_id','mime_type','byte_size','sha256_hex']) ||
+          value.contract !== 1 || value.owner_id !== owner ||
+          !Object.keys(request).every(k => request[k] === value[k]) ||
+          !ol2ChartUuid(value.asset_id) || !Number.isSafeInteger(value.byte_size) ||
+          value.byte_size < 1 || value.byte_size > OL2_MEDIA_MAX_BYTES ||
+          typeof value.sha256_hex !== 'string' || !/^[0-9a-f]{64}$/.test(value.sha256_hex) ||
+          !(request.kind === 'image' ? ['image/png','image/jpeg','image/webp'].includes(value.mime_type) : value.mime_type === 'audio/mpeg'))
+        ol2MediaUnavailable();
+      return value;
+    }
+    async function ol2MediaBytes(response, proof, check) {
+      if (response.status !== 200 || response.headers.get('Content-Type') !== proof.mime_type ||
+          response.headers.get('X-KG-Media-Owner') !== proof.owner_id ||
+          response.headers.get('X-KG-Media-Revision') !== String(proof.permission_revision) ||
+          response.headers.get('X-KG-Media-Asset') !== proof.asset_id || !response.body) {
+        await response.body?.cancel().catch(() => {});
+        ol2MediaUnavailable();
+      }
+      const reader = response.body.getReader();
+      const bytes = new Uint8Array(proof.byte_size);
+      let offset = 0;
+      try {
+        while (true) {
+          check();
+          const {value,done} = await reader.read();
+          check();
+          if (done) break;
+          if (offset + value.byteLength > bytes.byteLength) ol2MediaUnavailable();
+          bytes.set(value,offset);
+          offset += value.byteLength;
+        }
+        if (offset !== bytes.byteLength) ol2MediaUnavailable();
+      } finally {
+        await reader.cancel().catch(() => {});
+        reader.releaseLock();
+      }
+      const digest = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),x => x.toString(16).padStart(2,'0')).join('');
+      check();
+      if (digest !== proof.sha256_hex) ol2MediaUnavailable();
+      return new Blob([bytes],{type:proof.mime_type});
+    }
+    async function ol2ChartLoadMedia({client,projectUrl,anonKey,owner,request,signal,check}) {
+      // Pin the bearer to the verified current owner. SDK RPCs additionally
+      // bind to the current authenticated session; never trust their owner field alone.
+      async function session(expected) {
+        check();
+        const result = await client.auth.getSession();
+        check();
+        const current = result?.data?.session;
+        const token = current?.access_token;
+        if (result?.error || current?.user?.id !== owner || typeof token !== 'string' ||
+            !token || /\s/.test(token) || (expected !== undefined && token !== expected)) ol2MediaDenied();
+        const verified = await client.auth.getUser(token);
+        check();
+        if (verified?.error || verified?.data?.user?.id !== owner) ol2MediaDenied();
+        return token;
+      }
+      const args = {p_expected_revision:request.permission_revision,p_language:request.language_code,
+        p_topic:request.topic_id,p_word:request.word_id,p_kind:request.kind,p_voice:request.voice};
+      async function authorize() {
+        check();
+        const result = await client.rpc('kg_chart_ol2_my_chart_media',args);
+        check();
+        if (!result || result.error) ol2MediaDenied();
+        return result.data === null ? null : ol2MediaProof(result.data,owner,request);
+      }
+      const token = await session();
+      const proof = await authorize();
+      if (proof === null) ol2MediaUnavailable();
+      await session(token);
+      check();
+      const response = await fetch(projectUrl+'/functions/v1/kg-ol2-chart-media',{
+        method:'POST', headers:{Authorization:'Bearer '+token,apikey:anonKey,'Content-Type':'application/json'},
+        body:JSON.stringify(request), signal, cache:'no-store', credentials:'omit',
+        redirect:'error', referrerPolicy:'no-referrer'
+      });
+      try {
+        check();
+        if (response.status === 401 || response.status === 403) ol2MediaDenied();
+        const blob = await ol2MediaBytes(response,proof,check);
+        // The Edge endpoint rechecks after download. Also check the exact
+        // registry projection after receipt, before creating any local URL.
+        await session(token);
+        const last = await authorize();
+        if (!last || !Object.keys(proof).every(k => proof[k] === last[k])) ol2MediaDenied();
+        await session(token);
+        check();
+        return blob;
+      } finally {
+        if (!response.bodyUsed) await response.body?.cancel().catch(() => {});
+      }
+    }
+
     // One owner/generation-bound controller. A request can only publish into its
     // own current frame; refreshing, switching selection, sign-out and auth
     // transitions invalidate all prior work. Nothing is saved to browser storage.
@@ -9121,16 +9220,35 @@
       const owner = user?.id;
       const controller = React.useRef(null);
       const [frame,setFrame] = useState(null);
+      const [mediaFrame,setMediaFrame] = useState(null);
       React.useLayoutEffect(() => {
-        const c = {view:null};
+        const c = {view:null,media:{image:null,audio:null}};
         controller.current = c;
         let sequence = 0, disposed = false, catalog = null;
         let language = null, topic = null, mode = null;
         const authCurrent = () => !disposed && controller.current === c && isCurrentAuth(owner,authGeneration);
         const reachable = () => navigator.onLine !== false && !document.hidden;
         const current = ticket => authCurrent() && reachable() && ticket === sequence;
+        const releaseMedia = entry => {
+          if (!entry) return;
+          entry.abort.abort();
+          if (entry.element) {
+            entry.element.pause();
+            entry.element.removeAttribute('src');
+            entry.element.load();
+            entry.element = null;
+          }
+          if (entry.url) { URL.revokeObjectURL(entry.url); entry.url = null; }
+        };
+        const clearMedia = () => {
+          for (const kind of ['image','audio']) {
+            const entry = c.media[kind]; c.media[kind] = null; releaseMedia(entry);
+          }
+        };
         const publish = data => {
+          clearMedia();
           if (!authCurrent()) return;
+          if (KG_OL2_ONLINE_MEDIA_ENABLED) setMediaFrame(null);
           c.view = { ...data, owner, generation:authGeneration };
           setFrame(c.view);
         };
@@ -9216,6 +9334,54 @@
         }
         const actionCurrent = view => authCurrent() && reachable() && c.view === view &&
           view.state === 'ready' && view.catalog === catalog;
+        // Slots are deliberately bounded: one image and one audio in memory.
+        const mediaCurrent = (view,entry) => KG_OL2_ONLINE_MEDIA_ENABLED &&
+          actionCurrent(view) && view.lesson && entry.view === view &&
+          c.media[entry.kind] === entry && !entry.abort.signal.aborted &&
+          view.lesson.words.some(w => w.id === entry.word.id && w === entry.word);
+        const mediaUpdate = view => {
+          if (actionCurrent(view)) setMediaFrame({view,image:c.media.image,audio:c.media.audio});
+        };
+        c.closeMedia = (view,kind) => {
+          if (!KG_OL2_ONLINE_MEDIA_ENABLED || !actionCurrent(view) || !['image','audio'].includes(kind)) return;
+          const entry = c.media[kind]; c.media[kind] = null; releaseMedia(entry);
+          mediaUpdate(view);
+        };
+        c.mediaError = (view,entry) => {
+          if (!mediaCurrent(view,entry)) return;
+          releaseMedia(entry);
+          c.media[entry.kind] = {...entry,abort:new AbortController(),state:'unavailable'};
+          mediaUpdate(view);
+        };
+        c.bindAudio = (view,entry,element) => {
+          if (!element) { entry.element = null; return; }
+          if (!mediaCurrent(view,entry)) { element.pause(); element.removeAttribute('src'); element.load(); return; }
+          entry.element = element;
+        };
+        c.openMedia = async (view,word,kind,voice) => {
+          if (!KG_OL2_ONLINE_MEDIA_ENABLED || !actionCurrent(view) ||
+              !view.lesson?.words.includes(word) ||
+              word.language_code !== view.language || word.topic_id !== view.topic ||
+              !((kind === 'image' && voice === null) || (kind === 'audio' && ['m','f'].includes(voice)))) return;
+          const old = c.media[kind]; c.media[kind] = null; releaseMedia(old);
+          const entry = {view,word,kind,voice,abort:new AbortController(),state:'loading',url:null,element:null};
+          c.media[kind] = entry; mediaUpdate(view);
+          const checkMedia = () => { if (!mediaCurrent(view,entry)) ol2MediaUnavailable(); };
+          const request = {permission_revision:view.catalog.permission_revision,language_code:view.language,
+            topic_id:view.topic,word_id:word.id,kind,voice};
+          try {
+            const blob = await ol2ChartLoadMedia({client:supabase,projectUrl:SUPABASE_URL,anonKey:SUPABASE_ANON_KEY,
+              owner,request,signal:entry.abort.signal,check:checkMedia});
+            checkMedia();
+            entry.url = URL.createObjectURL(blob);
+            entry.state = 'ready';
+            mediaUpdate(view);
+          } catch (error) {
+            if (!mediaCurrent(view,entry)) return;
+            if (error?.message === 'denied') { void refresh(); return; }
+            c.mediaError(view,entry);
+          }
+        };
         c.pickLanguage = (view,lang) => {
           if (!actionCurrent(view) || !catalog.languages.some(l => l.code === lang)) return;
           ++sequence;
@@ -9248,6 +9414,7 @@
         void refresh();
         return () => {
           disposed = true; ++sequence; catalog = null; language = topic = null;
+          clearMedia();
           clearInterval(timer);
           window.removeEventListener('offline',onOffline);
           window.removeEventListener('online',onFocus);
@@ -9266,6 +9433,7 @@
       const selected = view?.state === 'ready' ? view : null;
       const choices = selected?.catalog.topics.filter(t => t.language_code === selected.language) || [];
       const lesson = selected?.lesson;
+      const activeMedia = KG_OL2_ONLINE_MEDIA_ENABLED && mediaFrame?.view === selected ? mediaFrame : null;
       const fontClass = LANGUAGE_FONTS[selected?.language] || 'font-body';
       return (
         <div data-ol2-online-chart data-ol2-state={view?.state || 'checking'} className="min-h-screen bg-gray-50 text-gray-800">
@@ -9280,7 +9448,7 @@
             </div>
           </header>
           <main className="max-w-4xl mx-auto p-4 space-y-4">
-            <p className="text-sm text-gray-600">Read assigned lessons online. Audio, pictures, learning progress, quizzes and downloads are not available in this reader.</p>
+            <p className="text-sm text-gray-600">{KG_OL2_ONLINE_MEDIA_ENABLED ? 'Read assigned lessons and open available word pictures or pronunciation online. Learning progress, quizzes and downloads are not available in this reader.' : 'Read assigned lessons online. Audio, pictures, learning progress, quizzes and downloads are not available in this reader.'}</p>
             {!view || view.state === 'checking' ? <p role="status">Verifying online Chart access…</p> :
               view.state === 'blocked' ? <p role="alert" className="bg-white rounded-xl border border-gray-200 p-4">{view.message}</p> :
               <>
@@ -9317,6 +9485,33 @@
                         {w.devanagari && <p className="font-devanagari text-blue-700">{w.devanagari}</p>}
                         {w.pinyin && <p className="text-sm">{w.pinyin}</p>}
                         <p className="text-gray-600">{w.english_text}</p>
+                        {KG_OL2_ONLINE_MEDIA_ENABLED && <div className="mt-3 space-y-2" data-ol2-word-media={w.id}>
+                          <div className="flex flex-wrap gap-2">
+                            <button type="button" className="border rounded-lg px-3 py-2"
+                              onClick={() => void c.openMedia(selected,w,'image',null)}>Show picture</button>
+                            <button type="button" className="border rounded-lg px-3 py-2"
+                              onClick={() => void c.openMedia(selected,w,'audio','m')}>Male audio</button>
+                            <button type="button" className="border rounded-lg px-3 py-2"
+                              onClick={() => void c.openMedia(selected,w,'audio','f')}>Female audio</button>
+                          </div>
+                          {['image','audio'].map(kind => {
+                            const entry = activeMedia?.[kind];
+                            if (!entry || entry.word !== w) return null;
+                            return <div key={kind} className="space-y-1" data-ol2-media-kind={kind} data-ol2-media-state={entry.state}>
+                              <button type="button" className="underline text-sm" onClick={() => c.closeMedia(selected,kind)}>
+                                {kind === 'image' ? 'Close picture' : 'Stop audio'}
+                              </button>
+                              {entry.state === 'loading' && <p role="status">Loading {kind === 'image' ? 'picture' : 'audio'}…</p>}
+                              {entry.state === 'unavailable' && <p role="status">{kind === 'image' ? 'Picture' : 'Audio'} unavailable. Try again when connected.</p>}
+                              {entry.state === 'ready' && (kind === 'image' ?
+                                <img key={entry.url} src={entry.url} alt={w.english_text} className="max-w-full max-h-56 object-contain"
+                                  onError={() => c.mediaError(selected,entry)} /> :
+                                <><p className="text-sm">{entry.voice === 'm' ? 'Male' : 'Female'} pronunciation</p>
+                                  <audio key={entry.url} src={entry.url} controls autoPlay className="max-w-full w-full"
+                                    ref={element => c.bindAudio(selected,entry,element)} onError={() => c.mediaError(selected,entry)} /></>)}
+                            </div>;
+                          })}
+                        </div>}
                       </article>)}
                     </div>}
                 </section>}

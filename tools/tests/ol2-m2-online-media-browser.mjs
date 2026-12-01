@@ -1,0 +1,367 @@
+// Actual App/AuthProvider/AuthGate, isolated fictional Auth and RPC.
+import assert from 'node:assert/strict';
+import {createServer} from 'node:http';
+import {readFile,readdir} from 'node:fs/promises';
+import {runInNewContext} from 'node:vm';
+import {transform} from 'esbuild';
+import {chromium} from 'playwright';
+import postcss from 'postcss';
+import tailwindcss from 'tailwindcss';
+
+const source=await readFile('index.html','utf8');
+const script=source.match(/<script type="text\/babel">([\s\S]*?)<\/script>/)?.[1];
+const gate='const KG_OL2_ONLINE_CHART_ENABLED = false;';
+const mediaGate='const KG_OL2_ONLINE_MEDIA_ENABLED = false;';
+const client='const supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);';
+for(const anchor of [gate,mediaGate,client])assert.equal(script.split(anchor).length,2);
+const config=source.match(/<script>\s*(tailwind\.config\s*=[\s\S]*?)<\/script>/)?.[1];
+const tailwind={};runInNewContext(config,{tailwind});
+const styles=(await postcss([tailwindcss({...tailwind.config,content:[{raw:source,extension:'html'}]})])
+  .process('@tailwind base; @tailwind components; @tailwind utilities;',{from:undefined})).css+
+  [...source.matchAll(/<style(?:\s[^>]*)?>([\s\S]*?)<\/style>/g)].map(x=>x[1]).join('\n');
+const older=await readFile('tools/tests/u4b2b3d-quiz-ui-browser.mjs','utf8');
+const start=older.indexOf('function installFakeClient(){')>=0?older.indexOf('function installFakeClient(){'):older.indexOf('function installFakeClient() {');
+const end=older.indexOf('\n\nconst harness =',start);
+assert.ok(start>=0&&end>start,'Existing isolated legacy fixture boundary');
+
+function extend(){
+  const a='11000000-0000-4000-8000-000000000001',b='11000000-0000-4000-8000-000000000002';
+  const base=window.__fakeClient,auth=window.__kgAuth;
+  const clone=x=>JSON.parse(JSON.stringify(x));
+  const accounts={
+    [a]:{mode:'restricted',revision:17,languages:['ja'],topics:[['ja','food'],['ja','animals']],features:['chart','quiz.words']},
+    [b]:{mode:'restricted',revision:23,languages:['my'],topics:[['my','food']],features:['chart']}
+  };
+  if(window.__ol2Initial?.legacy)accounts[a].mode='legacy';
+  if(window.__ol2Initial?.both){accounts[a].languages=['ja','my'];accounts[a].topics.push(['my','food']);}
+  if(window.__ol2Initial?.noChart)accounts[a].features=['quiz.words'];
+  if(window.__ol2Initial?.empty){accounts[a].languages=[];accounts[a].topics=[];}
+  if(window.__ol2Initial?.offlineAdapter)window.KGOffline={};
+  let online=true,hidden=false,fault=null,serial=0,promptCalls=0;
+  const holds=[],waiting=new Map(),calls=[],raw=[],userCalls=[];
+  Object.defineProperty(navigator,'onLine',{configurable:true,get:()=>online});
+  Object.defineProperty(document,'hidden',{configurable:true,get:()=>hidden});
+  function boundary(kind,data){
+    const id=++serial,idx=holds.indexOf(kind);
+    if(idx<0)return Promise.resolve(data);
+    holds.splice(idx,1);
+    return new Promise(resolve=>waiting.set(id,{kind,release:()=>{waiting.delete(id);resolve(data);}}));
+  }
+  const owner=()=>window.__kgF1.snapshot().owner;
+  const response=data=>({data,error:null});
+  const denied=()=>({data:null,error:{code:'42501',message:'fictional denial'}});
+  const summarize=(lang,id)=>({language_code:lang,topic_id:id,
+    title_native:(lang==='ja'?'Japanese':'Burmese')+' '+id,title_devanagari:null,pinyin:null});
+  const envelope=(id,p)=>({contract:1,mode:'restricted',server_enforced:true,owner_id:id,permission_revision:p.revision});
+  window.__fakeClient={
+    ...base,
+    auth:{...base.auth,getUser:()=>{
+      const id=owner();userCalls.push(id);
+      return boundary('user',{data:{user:id?{id}:null},error:null});
+    }},
+    from(table){raw.push(table);return base.from(table);},
+    async rpc(name,args={}){
+      if(name==='kg_chart_is_allowed')return base.rpc(name,args);
+      const id=owner(),p=accounts[id];
+      calls.push({name,args:clone(args),owner:id});
+      if(!['kg_chart_u3_my_access_snapshot','kg_chart_ol2_my_chart_catalog','kg_chart_ol2_my_chart_topic'].includes(name))
+        return base.rpc(name,args);
+      const kind=name.includes('snapshot')?'snapshot':name.endsWith('catalog')?'catalog':'topic';
+      const f=fault?.kind===kind?fault.type:null;if(f)fault=null;
+      let data;
+      if(!p||p.mode==='disabled'||f==='deny')return boundary(kind,denied());
+      if(f==='throw')throw Error('fictional transport failure');
+      if(kind==='snapshot'){
+        data=p.mode==='legacy'?{contract:1,mode:'legacy',revision:0,server_enforced:false,languages:null,topics:null,features:null}:
+          {contract:1,mode:'restricted',revision:p.revision,server_enforced:true,languages:clone(p.languages),
+            topics:p.topics.map(([language_code,topic_id])=>({language_code,topic_id})),features:clone(p.features)};
+        if(f==='unenforced')data.server_enforced=false;
+        if(f==='bad-legacy'){data.mode='legacy';data.server_enforced=true;}
+      }else if(kind==='catalog'){
+        if(p.mode!=='restricted'||!p.features.includes('chart'))return boundary(kind,denied());
+        data={...envelope(id,p),languages:p.languages.map(code=>({code,name_english:code==='ja'?'Japanese':'Burmese',
+          name_native:null,flag_emoji:null})),topics:p.topics.map(([l,t])=>summarize(l,t))};
+        if(f==='extra-language')data.languages.push({code:'th',name_english:'Denied language',name_native:null,flag_emoji:null});
+        if(f==='extra-topic')data.topics.push(summarize(p.languages[0],'private'));
+      }else{
+        const lang=args.p_language,topic=args.p_topic;
+        if(p.mode!=='restricted'||args.p_expected_revision!==p.revision||
+           !p.topics.some(x=>x[0]===lang&&x[1]===topic))return boundary(kind,denied());
+        data={...envelope(id,p),language_code:lang,topic:{...summarize(lang,topic),
+          question_english:null,question_native:null,question_devanagari:null,question_pinyin:null},
+          words:[{id:'22000000-0000-4000-8000-000000000001',topic_id:topic,language_code:lang,
+            english_text:'Meaning '+lang+' '+topic,native_text:'Word '+lang+' '+topic,devanagari:'शब्द',pinyin:null}]};
+        if(f==='wrong-language')data.words[0].language_code=lang==='ja'?'my':'ja';
+        if(f==='raw-media')data.words[0].audio_url='https://example.invalid/forbidden';
+        if(f==='empty')data.words=[];
+      }
+      if(f==='wrong-owner')data.owner_id=id===a?b:a;
+      if(f==='wrong-revision')data.permission_revision=p.revision+1;
+      return boundary(kind,response(data));
+    }
+  };
+  // Fixture bytes: synthetic PNG and silent MP3, no real vocabulary or external network.
+  const png='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=';
+  const mp3='/+MYxAAAAANIAAAAAExBTUUzLjEwMFVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVMQU1FMy4xMDBVVVVVVVVVVVVV/+MYxDsAAANIAAAAAFVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVMQU1FMy4xMDBVVVVVVVVVVVVV/+MYxHYAAANIAAAAAFVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVV/+MYxLEAAANIAAAAAFVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVV/+MYxMQAAANIAAAAAFVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVV/+MYxMQAAANIAAAAAFVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVV';
+  const bytes=kind=>Uint8Array.from(atob(kind==='image'?png:mp3),x=>x.charCodeAt(0));
+  const asset='33000000-0000-4000-8000-000000000001';
+  let mediaFault=null;
+  const fetches=[],proofCalls=[],created=[],revoked=[];
+  const live=new Set();
+  const actualCreate=URL.createObjectURL.bind(URL),actualRevoke=URL.revokeObjectURL.bind(URL);
+  URL.createObjectURL=blob=>{const url=actualCreate(blob);created.push(url);live.add(url);return url;};
+  URL.revokeObjectURL=url=>{revoked.push(url);live.delete(url);actualRevoke(url);};
+  const adapted=window.__fakeClient;
+  async function projection(id,b) {
+    const p=accounts[id];
+    if(!p||p.mode!=='restricted'||!p.features.includes('chart')||p.revision!==b.permission_revision||
+       !p.topics.some(([l,t])=>l===b.language_code&&t===b.topic_id)||
+       b.word_id!=='22000000-0000-4000-8000-000000000001')return null;
+    const data=bytes(b.kind);
+    const sha256_hex=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',data)),x=>x.toString(16).padStart(2,'0')).join('');
+    return {contract:1,owner_id:id,...b,asset_id:asset,mime_type:b.kind==='image'?'image/png':'audio/mpeg',byte_size:data.length,sha256_hex};
+  }
+  window.__fakeClient={...adapted,auth:{...adapted.auth,
+    getSession:async()=>({data:{session:owner()?{user:{id:owner()},access_token:'fictional-'+owner()}:null},error:null}),
+    getUser:token=>token&&token!=='fictional-'+owner()?Promise.resolve(denied()):adapted.auth.getUser()
+  },async rpc(name,args){
+    if(name!=='kg_chart_ol2_my_chart_media')return adapted.rpc(name,args);
+    const id=owner();
+    const b={permission_revision:args.p_expected_revision,language_code:args.p_language,topic_id:args.p_topic,
+      word_id:args.p_word,kind:args.p_kind,voice:args.p_voice};
+    proofCalls.push({id,args:clone(args)});
+    const f=mediaFault?.boundary==='proof'?mediaFault.type:null;if(f)mediaFault=null;
+    if(f==='deny')return boundary('proof',denied());
+    const p=await projection(id,b);
+    if(!p)return boundary('proof',denied());
+    if(f==='missing')return boundary('proof',response(null));
+    if(f==='wrong-owner')p.owner_id=id===a?'11000000-0000-4000-8000-000000000002':a;
+    if(f==='wrong-word')p.word_id='22000000-0000-4000-8000-000000000002';
+    if(f==='wrong-revision')p.permission_revision++;
+    return boundary('proof',response(p));
+  }};
+  const originalFetch=window.fetch.bind(window);
+  window.fetch=async(url,init)=>{
+    if(!String(url).endsWith('/functions/v1/kg-ol2-chart-media'))return originalFetch(url,init);
+    const b=JSON.parse(init.body),id=owner();
+    fetches.push({url,body:b,auth:init.headers.Authorization,method:init.method,cache:init.cache,credentials:init.credentials,
+      redirect:init.redirect,referrerPolicy:init.referrerPolicy,hasSignal:init.signal instanceof AbortSignal});
+    const f=mediaFault?.boundary==='binary'?mediaFault.type:null;if(f)mediaFault=null;
+    const p=await projection(id,b);
+    if(!p||f==='deny')return boundary('binary',new Response(null,{status:403}));
+    if(f==='missing')return boundary('binary',new Response(null,{status:404}));
+    if(f==='offline')throw Error('fictional network unavailable');
+    const headers={'Content-Type':p.mime_type,'X-KG-Media-Owner':id,'X-KG-Media-Revision':String(p.permission_revision),'X-KG-Media-Asset':p.asset_id};
+    if(f==='wrong-owner')headers['X-KG-Media-Owner']=id===a?'11000000-0000-4000-8000-000000000002':a;
+    if(f==='wrong-revision')headers['X-KG-Media-Revision']='999';
+    if(f==='wrong-asset')headers['X-KG-Media-Asset']='33000000-0000-4000-8000-000000000002';
+    if(f==='wrong-type')headers['Content-Type']='text/html';
+    const data=bytes(b.kind);
+    if(f==='wrong-bytes')data[data.length-1]^=1;
+    // Hold the response even when AbortSignal is aborted: stale-generation
+    // fencing must work independently of cooperative cancellation.
+    return boundary('binary',new Response(data,{status:200,headers}));
+  };
+  window.__ol2Media={fault:(boundary,type)=>{mediaFault={boundary,type};},
+    fetches:()=>clone(fetches),proofs:()=>clone(proofCalls),
+    urls:()=>({created:created.slice(),revoked:revoked.slice(),live:[...live]})};
+  const installEvent=new Event('beforeinstallprompt',{cancelable:true});
+  installEvent.prompt=async()=>{promptCalls++;};installEvent.userChoice=Promise.resolve({outcome:'dismissed'});
+  window.__ol2={a,b,calls:()=>clone(calls),raw:()=>raw.slice(),userCalls:()=>userCalls.slice(),
+    fault:(kind,type)=>{fault={kind,type};},hold:kind=>holds.push(kind),
+    waiting:()=>[...waiting].map(([id,x])=>({id,kind:x.kind})),release:id=>waiting.get(id)?.release(),
+    change:(id,patch)=>Object.assign(accounts[id],clone(patch)),
+    actor:id=>auth.emit(id),silent:id=>auth.silent(id),
+    online:value=>{online=value;window.dispatchEvent(new Event(value?'online':'offline'));},
+    hidden:value=>{hidden=value;document.dispatchEvent(new Event('visibilitychange'));},
+    install:()=>window.dispatchEvent(installEvent),promptCalls:()=>promptCalls};
+}
+const normal=script.replace(client,'const supabase = window.__fakeClient;');
+const compiledOff=(await transform(normal,{loader:'jsx',target:'es2022',format:'iife'})).code;
+const chartOn=normal.replace(gate,gate.replace('false','true'));
+const compiledOn=(await transform(chartOn,{loader:'jsx',target:'es2022',format:'iife'})).code;
+const compiledMedia=(await transform(chartOn.replace(mediaGate,mediaGate.replace('false','true')),{loader:'jsx',target:'es2022',format:'iife'})).code;
+const assets=new Map([
+  ['/react.js',await readFile('node_modules/react/umd/react.development.js')],
+  ['/react-dom.js',await readFile('node_modules/react-dom/umd/react-dom.development.js')],
+  ['/fixture.js',older.slice(start,end)+'\ninstallFakeClient();\n('+extend.toString()+')();'],
+  ['/app-off.js',compiledOff],['/app-on.js',compiledOn],['/app-media.js',compiledMedia],['/app.css',styles],
+  ['/js/install.js',await readFile('js/install.js')]
+]);
+for(const name of ['kg-shared.js','kg-learner-access.js','kg-sentence-access.js','kg-quiz-save.js','kg-pronunciation.js'])
+  assets.set('/'+name,await readFile('js/'+name));
+const server=createServer((req,res)=>{
+  const url=new URL(req.url,'http://localhost');
+  const html='<!doctype html><html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="/app.css"></head><body><div id="root"></div>'+
+    ['/react.js','/react-dom.js','/fixture.js','/kg-shared.js','/kg-learner-access.js','/kg-sentence-access.js','/kg-quiz-save.js','/kg-pronunciation.js',url.searchParams.has('media')?'/app-media.js':url.searchParams.has('enabled')?'/app-on.js':'/app-off.js','/js/install.js']
+      .map(path=>'<script src="'+path+'"></script>').join('')+'</body></html>';
+  const body=url.pathname==='/'?html:assets.get(url.pathname);
+  if(body===undefined){res.writeHead(404);res.end();return;}
+  res.writeHead(200,{'content-type':url.pathname==='/'?'text/html; charset=utf-8':url.pathname.endsWith('.css')?'text/css; charset=utf-8':'text/javascript; charset=utf-8','cache-control':'no-store'});res.end(body);
+});
+if(process.env.CI)assert.deepEqual((await readdir('/sys/class/net')).sort(),['lo']);
+await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+const origin='http://127.0.0.1:'+server.address().port;
+const browser=await chromium.launch({headless:true,args:['--no-sandbox']});
+let passed=0;
+const route=p=>p.locator('[data-ol2-online-chart]');
+const lesson=p=>p.locator('[data-ol2-chart-lesson]');
+const lang=p=>p.locator('#ol2-chart-language'),topic=p=>p.locator('#ol2-chart-topic');
+const refresh=p=>route(p).getByRole('button',{name:'Refresh access',exact:true});
+const calls=p=>p.evaluate(()=>window.__ol2.calls());
+const waitReady=p=>p.locator('[data-ol2-state="ready"]').waitFor();
+const waitBlocked=p=>p.locator('[data-ol2-state="blocked"]').waitFor();
+const waitChecking=p=>p.locator('[data-ol2-state="checking"]').waitFor();
+async function hold(p,kind){await p.evaluate(k=>window.__ol2.hold(k),kind);}
+async function held(p,kind){const v=await p.waitForFunction(k=>window.__ol2.waiting().find(x=>x.kind===k),kind);return v.jsonValue();}
+async function release(p,row){await p.evaluate(id=>window.__ol2.release(id),row.id);await p.evaluate(()=>new Promise(resolve=>setTimeout(resolve,0)));}
+async function open(p,id='food'){await topic(p).selectOption(id);await lesson(p).waitFor();}
+async function scenario(name,run,{enabled=true,media=true,initial={},legacy=false}={}){
+  const context=await browser.newContext({serviceWorkers:'block',viewport:{width:390,height:844}});
+  await context.addInitScript(value=>{
+    window.__ol2Initial=value;
+    window.__kgF1Initial={r4bLanguages:true,local:{kg_chart_language:'my',kg_chart_view:'quiz'}};
+    // Preserve original unrelated device records, including a saved language
+    // and a pending-owner canary; the restricted reader never writes them.
+    localStorage.setItem('ol2-device-canary','unchanged');
+  },initial);
+  await context.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():route.abort('blockedbyclient'));
+  const p=await context.newPage(),errors=[];p.setDefaultTimeout(12000);p.on('pageerror',e=>errors.push(e.message));
+  try{
+    await p.goto(origin+'/?kind=auth'+(enabled?'&enabled=1':'')+(enabled&&media?'&media=1':''));
+    await run(p);
+    assert.deepEqual(errors,[],'No uncaught actual App errors');
+    if(!legacy){
+      assert.deepEqual(await p.evaluate(()=>window.__ol2.raw()),[],'Restricted reader must not mount legacy table loaders');
+      assert.ok((await calls(p)).every(x=>['kg_chart_u3_my_access_snapshot','kg_chart_ol2_my_chart_catalog','kg_chart_ol2_my_chart_topic'].includes(x.name)),
+        'No legacy/private/media/save RPC in managed route');
+      assert.equal(await p.evaluate(()=>localStorage.getItem('ol2-device-canary')),'unchanged');
+      const db=await p.evaluate(()=>window.__kgF1.snapshot());
+      assert.deepEqual(db.requests,[]);assert.deepEqual(db.tables.kg_chart_quiz_sessions,[]);
+      assert.deepEqual(db.ratingRequests,[]);assert.deepEqual(db.flagRequests,[]);
+      assert.deepEqual(await p.evaluate(()=>window.__kgF1.mediaCalls()),[]);
+    }
+    ++passed;console.log('PASS '+name);
+  }catch(e){console.error('FAIL '+name+': '+e.message);console.error((await p.locator('body').innerText()).slice(0,3000));console.error('Page errors: '+JSON.stringify(errors));throw e;}
+  finally{await context.close();}
+}
+const picture=p=>route(p).getByRole('button',{name:'Show picture',exact:true});
+const male=p=>route(p).getByRole('button',{name:'Male audio',exact:true});
+const female=p=>route(p).getByRole('button',{name:'Female audio',exact:true});
+const img=p=>route(p).locator('img');
+const audio=p=>route(p).locator('audio');
+const urls=p=>p.evaluate(()=>window.__ol2Media.urls());
+const fetches=p=>p.evaluate(()=>window.__ol2Media.fetches());
+const proofs=p=>p.evaluate(()=>window.__ol2Media.proofs());
+const fault=(p,boundary,type)=>p.evaluate(([b,t])=>window.__ol2Media.fault(b,t),[boundary,type]);
+const unavailable=p=>route(p).locator('[data-ol2-media-state="unavailable"]');
+async function show(p) {
+  await picture(p).click();await img(p).waitFor();
+  await p.waitForFunction(()=>{const i=document.querySelector('[data-ol2-online-chart] img');return i?.complete&&i.naturalWidth===1;});
+}
+async function loadAudio(p,button=male) {
+  await button(p).click();await audio(p).waitFor();
+  await p.waitForFunction(()=>{const a=document.querySelector('[data-ol2-online-chart] audio');return a?.readyState>=2;});
+}
+try {
+  await scenario('media source OFF remains exact text-only reader',async p=>{
+    await waitReady(p);await open(p);
+    assert.equal(await picture(p).count(),0);
+    assert.equal(await audio(p).count(),0);
+    assert.deepEqual(await fetches(p),[]);
+    assert.deepEqual(await proofs(p),[]);
+  },{media:false});
+  await scenario('chart source OFF remains legacy',async p=>{
+    await p.waitForFunction(()=>window.__ol2.raw().includes('kg_chart_languages'));
+    assert.equal(await route(p).count(),0);assert.deepEqual(await fetches(p),[]);
+  },{enabled:false,legacy:true});
+  await scenario('media gate excludes offline adapter',async p=>{
+    await p.waitForFunction(()=>window.__ol2.raw().includes('kg_chart_languages'));
+    assert.equal(await route(p).count(),0);assert.deepEqual(await fetches(p),[]);
+  },{initial:{offlineAdapter:true},legacy:true});
+  await scenario('authorized picture and both voice controls; real browser decode/play, stop and release',async p=>{
+    await waitReady(p);await open(p);
+    assert.deepEqual(await fetches(p),[]);
+    await show(p);await loadAudio(p);
+    const before=await urls(p);
+    assert.equal(before.live.length,2);
+    assert.match(await img(p).getAttribute('src'),/^blob:/);
+    assert.match(await audio(p).getAttribute('src'),/^blob:/);
+    // Use the actual native HTMLMediaElement. Playback can complete quickly for this short fixture.
+    assert.equal(await audio(p).evaluate(async a=>{a.currentTime=0;await a.play();return !a.paused||a.ended;}),true);
+    await loadAudio(p,female);
+    const next=await urls(p);assert.equal(next.live.length,2);assert.ok(next.revoked.includes(before.live[1]));
+    const fs=await fetches(p);
+    assert.deepEqual(fs.map(x=>x.body),['image','audio','audio'].map((kind,i)=>({
+      permission_revision:17,language_code:'ja',topic_id:'food',word_id:'22000000-0000-4000-8000-000000000001',
+      kind,voice:[null,'m','f'][i]})));
+    for(const f of fs){
+      assert.equal(f.url,'https://ulgrfumbwjovbjzjiems.supabase.co/functions/v1/kg-ol2-chart-media');
+      assert.equal(f.auth,'Bearer fictional-11000000-0000-4000-8000-000000000001');
+      assert.equal(f.method,'POST');assert.equal(f.cache,'no-store');assert.equal(f.credentials,'omit');
+      assert.equal(f.redirect,'error');assert.equal(f.referrerPolicy,'no-referrer');assert.equal(f.hasSignal,true);
+    }
+    assert.equal((await proofs(p)).length,6);
+    await route(p).getByRole('button',{name:'Stop audio',exact:true}).click();
+    await route(p).getByRole('button',{name:'Close picture',exact:true}).click();
+    assert.equal(await audio(p).count(),0);assert.equal(await img(p).count(),0);
+    assert.equal((await urls(p)).live.length,0);
+  });
+  for(const [boundary,type] of [['proof','missing'],['proof','wrong-owner'],['proof','wrong-word'],['proof','wrong-revision'],
+      ['binary','missing'],['binary','wrong-owner'],['binary','wrong-revision'],['binary','wrong-asset'],
+      ['binary','wrong-type'],['binary','wrong-bytes'],['binary','offline']]){
+    await scenario('fails closed '+boundary+' '+type,async p=>{
+      await waitReady(p);await open(p);await fault(p,boundary,type);await picture(p).click();
+      await unavailable(p).waitFor();assert.equal(await img(p).count(),0);assert.equal((await urls(p)).created.length,0);
+      assert.equal((await fetches(p)).length,boundary==='proof'?0:1);
+      assert.match(await lesson(p).innerText(),/Word ja food/);
+    });
+  }
+  await scenario('denial refreshes access and removes already displayed picture on revoke',async p=>{
+    await waitReady(p);await open(p);await show(p);
+    await p.evaluate(()=>window.__ol2.change(window.__ol2.a,{mode:'disabled'}));
+    await male(p).click();await waitBlocked(p);
+    assert.equal(await lesson(p).count(),0);assert.equal((await urls(p)).live.length,0);
+  });
+  await scenario('revocation after binary response, before publication: final proof recheck refuses bytes',async p=>{
+    await waitReady(p);await open(p);await hold(p,'binary');await picture(p).click();const row=await held(p,'binary');
+    await p.evaluate(()=>window.__ol2.change(window.__ol2.a,{mode:'disabled'}));
+    await release(p,row);await waitBlocked(p);assert.equal((await urls(p)).created.length,0);
+  });
+  for(const transition of ['topic','language','account','A-B-A','offline','hidden','refresh','sign-out','pagehide']){
+    await scenario('stale binary fenced on '+transition,async p=>{
+      await waitReady(p);await open(p);await show(p);await hold(p,'binary');await male(p).click();const row=await held(p,'binary');
+      if(transition==='topic')await open(p,'animals');
+      if(transition==='language'){await lang(p).selectOption('my');await open(p);}
+      if(transition==='account'){await p.evaluate(()=>window.__ol2.actor(window.__ol2.b));await p.waitForFunction(()=>document.querySelector('#ol2-chart-language')?.value==='my');}
+      if(transition==='A-B-A'){await p.evaluate(()=>{window.__ol2.actor(window.__ol2.b);window.__ol2.actor(window.__ol2.a);});await waitReady(p);}
+      if(transition==='offline'){await p.evaluate(()=>window.__ol2.online(false));await waitBlocked(p);}
+      if(transition==='hidden'){await p.evaluate(()=>window.__ol2.hidden(true));await waitBlocked(p);}
+      if(transition==='pagehide'){await p.evaluate(()=>window.dispatchEvent(new Event('pagehide')));await waitBlocked(p);}
+      if(transition==='refresh'){
+        await p.evaluate(()=>window.__ol2.change(window.__ol2.a,{revision:18}));
+        await refresh(p).click();await lesson(p).waitFor();
+      }
+      if(transition==='sign-out'){await route(p).getByRole('button',{name:'Sign out',exact:true}).click();await route(p).waitFor({state:'detached'});}
+      await release(p,row);
+      assert.equal(await audio(p).count(),0);
+      assert.equal(await img(p).count(),0);
+      const result=await urls(p);assert.equal(result.created.length,1);assert.equal(result.live.length,0);
+    },{initial:{both:true}});
+  }
+  await scenario('later voice supersedes held former voice',async p=>{
+    await waitReady(p);await open(p);await hold(p,'binary');await male(p).click();const row=await held(p,'binary');
+    await loadAudio(p,female);await release(p,row);
+    assert.match(await route(p).innerText(),/Female pronunciation/);
+    assert.equal((await urls(p)).created.length,1);
+    assert.equal((await urls(p)).live.length,1);
+  });
+  await scenario('active audio and picture released on lesson change',async p=>{
+    await waitReady(p);await open(p);await show(p);await loadAudio(p);
+    const old=await audio(p).elementHandle();
+    await open(p,'animals');
+    assert.equal(await old.evaluate(a=>a.paused&&!a.hasAttribute('src')),true);
+    assert.equal((await urls(p)).live.length,0);
+  });
+  console.log('OL2_ONLINE_MEDIA_PLAYER_BROWSER_PASS '+passed);
+} finally {await browser.close();await new Promise(resolve=>server.close(resolve));}
