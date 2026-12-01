@@ -9381,7 +9381,7 @@
         let sequence = 0, disposed = false, catalog = null;
         let language = null, topic = null, mode = null;
         let ratingGrant=false, ratingNotice=null, audioPrefNotice=null, flagNotice=null;
-        let quizGrant=false, quizNotice=null;
+        let quizGrant=false, quizNotice=null, suspendedQuiz=null;
         const authCurrent = () => !disposed && controller.current === c && isCurrentAuth(owner,authGeneration);
         const reachable = () => navigator.onLine !== false && !document.hidden;
         const current = ticket => authCurrent() && reachable() && ticket === sequence;
@@ -9435,7 +9435,8 @@
             void openAudioPrefs(c.view,audioPrefNotice);
         };
         const invalidate = message => {
-          if (['saving','uncertain'].includes(c.quiz?.phase)) message+=' Quiz save was not confirmed; it may already have been saved.';
+          if (['saving','uncertain'].includes((c.quiz || suspendedQuiz)?.phase)) message+=' Quiz save was not confirmed; it may already have been saved.';
+          suspendedQuiz=null;
           ++sequence;
           catalog = null;
           mode = null;
@@ -9481,16 +9482,20 @@
         }
         async function refresh(notice=null,prefNotice=null,reportNotice=null,quizNoticeArg=null,preserveQuiz=false) {
           if (!authCurrent()) return;
-          const carry=preserveQuiz && reachable() && KG_OL2_ONLINE_QUIZ_ENABLED ? c.quiz : null;
-          const uncertain=['saving','uncertain'].includes(c.quiz?.phase);
+          const previousQuiz=c.quiz || suspendedQuiz;
+          const carry=preserveQuiz && reachable() && KG_OL2_ONLINE_QUIZ_ENABLED ? previousQuiz : null;
+          suspendedQuiz=carry;
+          const uncertain=['saving','uncertain'].includes(previousQuiz?.phase);
           const ticket = ++sequence;
           ratingGrant=false; ratingNotice=notice; audioPrefNotice=prefNotice; flagNotice=reportNotice;
-          quizGrant=false; quizNotice=quizNoticeArg || (uncertain?'Quiz save was not confirmed; it may already have been saved.':null);
+          quizGrant=false; quizNotice=quizNoticeArg || (uncertain?'Quiz save was not confirmed; it may already have been saved.':
+            ['answering','review'].includes(previousQuiz?.phase)?'Unsaved quiz attempt was not retained. Access or lesson changed.':null);
           catalog = null;
           mode = null;
           window.KGAudio.stop();
           if (!reachable()) {
-            publish({state:'blocked',message:'Online Chart requires a visible, connected session. Refresh when online.'});
+            suspendedQuiz=null;
+            publish({state:'blocked',message:'Online Chart requires a visible, connected session. Refresh when online.'+(uncertain?' Quiz save was not confirmed; it may already have been saved.':'')});
             return;
           }
           publish({state:'checking'});
@@ -9528,9 +9533,12 @@
               // Rebind only after a fresh, exact positive proof. Any aborted
               // POST can have committed; retry the same immutable request.
               const entry={...carry,view:c.view,abort:new AbortController(),phase:carry.phase==='saving'?'uncertain':carry.phase};
+              quizNotice=null;
+              c.view.quizNotice=null;
               c.quiz=entry; quizUpdate(c.view,entry);
             }
           } catch (_) { failed(ticket); }
+          finally { if (ticket===sequence) suspendedQuiz=null; }
         }
         const actionCurrent = view => authCurrent() && reachable() && c.view === view &&
           view.state === 'ready' && view.catalog === catalog;
@@ -9603,6 +9611,10 @@
         };
         c.closeQuiz = (view,entry) => {
           if (!quizCurrent(view,entry)) return;
+          if (['saving','uncertain'].includes(entry.phase)) {
+            quizNotice='Previous quiz save was not confirmed; it may already have been saved.';
+            view.quizNotice=quizNotice;
+          }
           clearQuiz(); setQuizFrame(null);
         };
         // The OL1B flag endpoint authorizes content, not a separate flag
@@ -9905,6 +9917,8 @@
           language = lang;
           topic = null;
           ratingNotice=null; audioPrefNotice=null; flagNotice=null;
+          quizNotice=['saving','uncertain'].includes(c.quiz?.phase)?'Previous quiz save was not confirmed; it may already have been saved.':null;
+          suspendedQuiz=null;
           ready();
         };
         c.pickTopic = (view,id) => {
@@ -9912,6 +9926,8 @@
           const ticket = ++sequence;
           topic = id;
           ratingNotice=null; audioPrefNotice=null; flagNotice=null;
+          quizNotice=['saving','uncertain'].includes(c.quiz?.phase)?'Previous quiz save was not confirmed; it may already have been saved.':null;
+          suspendedQuiz=null;
           ready(true);
           void openTopic(ticket,catalog,language,id);
         };
@@ -9944,7 +9960,7 @@
         const timer = setInterval(() => { if (mode !== 'legacy' && reachable()) void refresh(null,null,null,null,true); },OL2_CHART_RECHECK_MS);
         void refresh();
         return () => {
-          disposed = true; ++sequence; catalog = null; language = topic = null;
+          disposed = true; ++sequence; catalog = null; language = topic = null; suspendedQuiz=null;
           clearMedia();
           clearRating();
           clearAudioPrefs();

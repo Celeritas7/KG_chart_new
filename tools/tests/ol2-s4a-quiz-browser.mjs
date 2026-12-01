@@ -79,6 +79,15 @@ export async function runOnlineQuizTests(h){
     await enter(p);await complete(p);await fault(p,'lost');await save(p).click();await state(p,'uncertain');
     const first=(await calls(p))[0];await refresh(p).click();await state(p,'uncertain');await retry(p).click();await state(p,'saved');
     assert.deepEqual((await calls(p))[1].args,first.args);assert.equal((await rows(p)).length,1);
+    await quiz(p).getByRole('button',{name:'Done',exact:true}).click();
+    assert.equal(await route(p).getByText('Quiz save was not confirmed; it may already have been saved.',{exact:true}).count(),0);
+  });
+  await test('overlapping access refreshes retain only exact original capture',async p=>{
+    await enter(p);await answer(p);await hold(p,'snapshot');await refresh(p).click();const r=await held(p,'snapshot');
+    await p.evaluate(()=>window.dispatchEvent(new Event('focus')));
+    await p.locator('[data-ol2-quiz-position]').filter({hasText:'Question 2 of 2'}).waitFor();
+    await release(p,r);await answer(p,false);await state(p,'review');await save(p).click();await state(p,'saved');
+    assert.equal((await rows(p)).length,1);
   });
   await test('revision changes cannot rebase capture',async p=>{
     await enter(p);await complete(p);await p.evaluate(()=>window.__ol2.change(window.__ol2.a,{revision:18}));
