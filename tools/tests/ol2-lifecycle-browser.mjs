@@ -1,0 +1,198 @@
+// Actual administrator page, same fictional base auth/table fixture used by F2E2g.
+// Only the new source gate is flipped in served fixture HTML. No external network.
+import assert from 'node:assert/strict';
+import {createServer} from 'node:http';
+import {readFile,readdir} from 'node:fs/promises';
+import {chromium} from 'playwright';
+
+const admin='11000000-0000-4000-8000-000000000001',other='11000000-0000-4000-8000-000000000099';
+const alice='alice@example.invalid',bob='bob@example.invalid',uid='22000000-0000-4000-8000-000000000001',bobUid='22000000-0000-4000-8000-000000000002';
+const source=await readFile('kg-chart-admin.html','utf8');
+const gate='const KG_OL2_ONLINE_LIFECYCLE_ENABLED = false;';
+const realId="const ADMIN_USER_ID='d469efb7-f9e1-4b49-8b14-75a42b4d22e0';";
+const cdn='<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>';
+for(const anchor of [gate,realId,cdn])assert.equal(source.split(anchor).length,2);
+const html=source.replace(cdn,'<script src="/fixture.js"></script>').replace(realId,"const ADMIN_USER_ID='"+admin+"';");
+const older=await readFile('tools/tests/u4b2b3d-admin-ui-browser.mjs','utf8');
+const start=older.indexOf('function installFixture(){'),end=older.indexOf('\n\nconst assets=',start);
+assert.ok(start>=0&&end>start,'Reviewed fictional Auth fixture boundary');
+function extendFixture(){
+ const actor='11000000-0000-4000-8000-000000000001',alice='alice@example.invalid',bob='bob@example.invalid',revokedEmail='revoked@example.invalid';
+ const a='22000000-0000-4000-8000-000000000001',b='22000000-0000-4000-8000-000000000002',c='22000000-0000-4000-8000-000000000003';
+ const ja={language_code:'ja',topic_id:'food'},my={language_code:'my',topic_id:'animals'};
+ const transition=(from_state,to_state,previous_revision,revision=previous_revision+1,actor_id=actor)=>({actor_id,revision,previous_revision,from_state,to_state});
+ const active={contract:1,actor_id:actor,uid:a,email:alice,mode:'restricted',state:'active',revision:4,
+  languages:['ja'],topics:[ja],features:['chart'],available_languages:[],available_topics:[],identity_verified:true,restore_available:false,last_transition:transition('unbound','active',0,2)};
+ const records={[alice]:active,[bob]:{...active,email:bob,uid:b,features:['chart','progress'],state:'disabled',revision:5,last_transition:transition('active','disabled',4)},
+  [revokedEmail]:{...active,email:revokedEmail,uid:c,state:'revoked',revision:6,last_transition:transition('disabled','revoked',5)}};
+ const clone=v=>JSON.parse(JSON.stringify(v)),writes=[],reads=[],pending=[];
+ let fault='',held='',wrongUser=false;
+ const projection=row=>{
+  const d=clone(row);
+  d.restore_available=d.state!=='active'&&d.identity_verified&&d.revision<9007199254740990&&JSON.stringify(d.features)==='["chart"]';
+  d.available_languages=d.restore_available?['ja','my']:[];
+  d.available_topics=d.restore_available?[ja,my]:[];
+  return d;
+ };
+ window.__admin.tables({
+  kg_chart_languages:[{code:'ja',name_english:'Japanese',is_active:true,sort_order:1},{code:'my',name_english:'Burmese',is_active:true,sort_order:2},{code:'xx',name_english:'Inactive',is_active:false}],
+  kg_chart_topics:[{id:'food',icon:'🍎',is_hidden:false},{id:'animals',icon:'🐈',is_hidden:false},{id:'hidden',is_hidden:true}],
+  kg_chart_topic_translations:[{topic_id:'food',language_code:'ja',title_native:'Food'},{topic_id:'animals',language_code:'my',title_native:'Animals'},{topic_id:'hidden',language_code:'ja',title_native:'Hidden'}],
+  kg_chart_access_feature_catalog:[{feature_key:'chart',family:'navigation',label:'Chart',is_active:true,sort_order:1}]
+ });
+ const create=window.supabase.createClient;
+ window.supabase.createClient=()=>{
+  const client=create(),rpc=client.rpc,getUser=client.auth.getUser;
+  client.auth.getUser=()=>{if(wrongUser){wrongUser=false;return Promise.resolve({data:{user:{id:b}},error:null});}return getUser();};
+  client.rpc=async(name,args={})=>{
+   if(!['kg_chart_ol2_admin_lifecycle_state','kg_chart_ol1b_learner_lifecycle'].includes(name))return rpc(name,args);
+   const state=window.__admin.snapshot(),row=records[args.p_email],denied=code=>({data:null,error:{code}});
+   const reading=name==='kg_chart_ol2_admin_lifecycle_state';
+   (reading?reads:writes).push(clone(args));let response;
+   if(!state.isAdmin||state.actor!==actor||!row||row.uid!==args.p_uid)response=denied('42501');
+   else if(reading){
+    response={data:projection(row),error:null};
+    if(fault==='wrong-read'){fault='';response.data.uid=b;}
+    if(fault==='readback-fail'&&writes.length){fault='';response=denied('42501');}
+    if(fault==='wrong-audit'&&writes.length){fault='';response.data.last_transition.actor_id=b;}
+   }else{
+    const from=row.state,to=args.p_to_state,prev=row.revision;
+    const legal=(from==='active'&&['disabled','revoked'].includes(to))||(from==='disabled'&&['active','revoked'].includes(to))||(from==='revoked'&&to==='active');
+    const grants=to==='active'?projection(row).restore_available&&Array.isArray(args.p_languages)&&args.p_languages.length&&Array.isArray(args.p_topics)&&args.p_topics.length&&JSON.stringify(args.p_features)==='["chart"]':
+     args.p_languages===null&&args.p_topics===null&&args.p_features===null;
+    if(fault==='stale'||prev!==args.p_expected_revision){fault='';response=denied('40001');}
+    else if(!legal||!grants||prev>=9007199254740991)response=denied('42501');
+    else{
+     row.state=to;row.revision=prev+1;row.last_transition=transition(from,to,prev);
+     if(to==='active')Object.assign(row,{languages:clone(args.p_languages),topics:clone(args.p_topics),features:clone(args.p_features)});
+     response={data:{uid:row.uid,mode:'restricted',state:row.state,revision:row.revision},error:null};
+     if(fault==='lost'){fault='';response={data:null,error:{message:'Fictional lost reply'}};}
+     if(fault==='wrong-ack'){fault='';response.data.uid=b;}
+     if(fault==='newer'){fault='';row.revision++;}
+     if(fault==='wrong-actor'){fault='';wrongUser=true;}
+    }
+   }
+   if(held===(reading?'read':'write')){held='';return new Promise(resolve=>pending.push(()=>resolve(response)));}
+   return response;
+  };
+  return client;
+ };
+ window.__life={reads:()=>clone(reads),writes:()=>clone(writes),fault:x=>{fault=x;},hold:x=>{held=x;},wrongUser:()=>{wrongUser=true;},waiting:()=>pending.length,release:()=>pending.shift()?.(),patch:(e,p)=>Object.assign(records[e],clone(p))};
+}
+const assets=new Map([['/fixture.js',older.slice(start,end)+'\ninstallFixture();\n('+extendFixture.toString()+')();']]);
+for(const name of ['kg-shared.js','kg-admin-access-core.js','kg-admin-access-ui.js','kg-admin-path-controls.js','kg-admin-path-ui.js','kg-ol2-publication-review.js','kg-ol2-initial-publication.js','kg-ol2-managed-replacement.js','kg-ol2-lifecycle.js'])
+  assets.set('/js/'+name,await readFile('js/'+name));
+const server=createServer((req,res)=>{
+  const url=new URL(req.url,'http://localhost');
+  if(url.pathname==='/kg-chart-admin.html'){
+    res.writeHead(200,{'content-type':'text/html'});let served=url.searchParams.has('enabled')?html.replace(gate,gate.replace('false','true')):html;
+    res.end(served);return;
+  }
+  const body=assets.get(url.pathname);if(body){res.writeHead(200,{'content-type':'text/javascript'});res.end(body);return;}
+  res.writeHead(404);res.end();
+});
+await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+const origin='http://127.0.0.1:'+server.address().port;
+if(process.env.CI)assert.deepEqual((await readdir('/sys/class/net')).filter(n=>n!=='lo'),[]);
+const browser=await chromium.launch({headless:true,args:['--no-sandbox']});
+let passed=0;
+const panel=p=>p.locator('[data-ol2-lifecycle]'),result=p=>p.locator('[data-life-result]');
+const status=p=>p.locator('[data-life-status]');
+const read=p=>panel(p).getByRole('button',{name:'Read retained learner state'});
+const writes=p=>p.evaluate(()=>window.__life.writes());
+async function scenario(name,run,enabled='publish'){
+  const context=await browser.newContext({serviceWorkers:'block',viewport:{width:390,height:844}});
+  await context.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():route.abort('blockedbyclient'));
+  const p=await context.newPage(),errors=[];p.setDefaultTimeout(10000);p.on('pageerror',e=>errors.push(e.message));
+  try{
+    await p.goto(origin+'/kg-chart-admin.html'+(enabled?'?enabled='+enabled:''));
+    await p.locator('#badge-topics').getByText('3',{exact:true}).waitFor();
+    // Existing sidebar is collapsed on narrow devices; open with the actual menu function.
+    if(!await p.locator('#sidebar').evaluate(el=>el.classList.contains('open')))await p.evaluate(()=>toggleSidebar());
+    await p.locator('.nav-item[data-page="access"]').click();
+    await run(p);
+    assert.deepEqual(errors,[]);
+    const db=await p.evaluate(()=>window.__admin.snapshot());
+    assert.deepEqual(db.raw,[],'review never uses legacy writes');
+    assert.deepEqual(db.mutations,[],'no fallback admin mutations');
+    assert.deepEqual(db.history,{answers:['old-answer'],ratings:['old-rating'],completions:['old-completion']});
+    ++passed;console.log('PASS '+name);
+  }catch(error){console.error('FAIL '+name+': '+error.message);console.error((await p.locator('body').innerText()).slice(-5500));console.error('Browser errors: '+JSON.stringify(errors));throw error;}finally{await context.close();}
+}
+
+const outcome=(p,s)=>status(p).filter({hasText:s}).waitFor();
+const action=p=>panel(p).getByRole('combobox',{name:/^Lifecycle action/});
+const review=p=>panel(p).getByRole('button',{name:'Review lifecycle action',exact:true});
+const apply=p=>panel(p).getByRole('button',{name:'Apply reviewed lifecycle action',exact:true});
+const confirmation=p=>panel(p).getByLabel('I confirm this exact learner lifecycle action.',{exact:true});
+const revokedEmail='revoked@example.invalid',revokedUid='22000000-0000-4000-8000-000000000003';
+async function open(p,target=alice,owner=uid){
+ await p.getByRole('button',{name:'Manage learner access',exact:true}).click();
+ await outcome(p,'Enter the exact retained learner identity');
+ await panel(p).getByLabel('Retained learner email').fill(target);
+ await panel(p).getByLabel('Retained Auth UID').fill(owner);
+}
+async function loaded(p){await read(p).click();await result(p).getByText('Retained learner state',{exact:true}).waitFor();}
+async function prepare(p,to='disabled',target=alice,owner=uid){
+ await open(p,target,owner);await loaded(p);await action(p).selectOption(to);await review(p).click();await outcome(p,'Lifecycle action reviewed');
+}
+async function explicit(p){await confirmation(p).check();await apply(p).click();}
+async function waitHeld(p){await p.waitForFunction(()=>window.__life.waiting()===1);}
+async function release(p){await p.evaluate(()=>window.__life.release());await p.evaluate(()=>new Promise(r=>setTimeout(r,0)));}
+try{
+ await scenario('gate off unchanged existing admin',async p=>{assert.equal(await p.getByRole('button',{name:'Manage learner access'}).count(),0);assert.deepEqual(await writes(p),[]);},false);
+ await scenario('exact disable with separate confirmation and no grant replacement',async p=>{
+  await prepare(p);assert.equal(await apply(p).isDisabled(),true);assert.deepEqual(await writes(p),[]);
+  assert.match(await result(p).innerText(),/Stored languages: ja/);await explicit(p);await outcome(p,'Lifecycle transition confirmed: disabled at revision 5');
+  assert.deepEqual(await writes(p),[{p_uid:uid,p_email:alice,p_expected_revision:4,p_to_state:'disabled',p_languages:null,p_topics:null,p_features:null}]);
+  assert.match(await result(p).innerText(),/State: disabled/);assert.equal(await apply(p).count(),0);assert.equal(await read(p).isDisabled(),true);
+ });
+ await scenario('active directly revoked, retains complete grants',async p=>{
+  await prepare(p,'revoked');await explicit(p);await outcome(p,'Lifecycle transition confirmed: revoked at revision 5');
+  assert.match(await result(p).innerText(),/Stored languages: ja/);assert.equal((await writes(p))[0].p_features,null);
+ });
+ await scenario('disabled with held features still permits revoke but never restore',async p=>{
+  await open(p,bob,bobUid);await loaded(p);assert.match(await result(p).innerText(),/chart, progress/);
+  assert.equal(await action(p).locator('option[value="active"]').count(),0);await action(p).selectOption('revoked');await review(p).click();await explicit(p);
+  await outcome(p,'Lifecycle transition confirmed: revoked at revision 6');assert.match(await result(p).innerText(),/chart, progress/);assert.equal((await writes(p))[0].p_features,null);
+ });
+ await scenario('revoked learner absent from active choices restored with complete selected permissions',async p=>{
+  await open(p,revokedEmail,revokedUid);await loaded(p);assert.match(await result(p).innerText(),/State: revoked/);
+  assert.equal(await action(p).locator('option[value="disabled"]').count(),0);await action(p).selectOption('active');
+  assert.ok(await panel(p).getByLabel('Japanese (ja)',{exact:true}).isChecked());
+  await panel(p).getByLabel('Japanese (ja)',{exact:true}).uncheck();await panel(p).getByLabel('Burmese (my)',{exact:true}).check();
+  await panel(p).getByLabel('my / animals — Animals',{exact:true}).check();
+  assert.equal(await panel(p).getByLabel('Inactive (xx)',{exact:true}).count(),0);await review(p).click();await explicit(p);
+  await outcome(p,'Lifecycle transition confirmed: active at revision 7');
+  assert.deepEqual(await writes(p),[{p_uid:revokedUid,p_email:revokedEmail,p_expected_revision:6,p_to_state:'active',p_languages:['my'],p_topics:[{language_code:'my',topic_id:'animals'}],p_features:['chart']}]);
+  assert.match(await result(p).innerText(),/Stored languages: my/);
+ });
+ await scenario('unconfirmed retained identity can close',async p=>{
+  await p.evaluate(e=>window.__life.patch(e,{identity_verified:false}),alice);await prepare(p);assert.match(await result(p).innerText(),/Current Auth identity verified: No/);
+  await explicit(p);await outcome(p,'Lifecycle transition confirmed: disabled at revision 5');
+ });
+ await scenario('unconfirmed revoked cannot restore',async p=>{
+  await p.evaluate(e=>window.__life.patch(e,{identity_verified:false}),revokedEmail);await open(p,revokedEmail,revokedUid);await loaded(p);await outcome(p,'No further lifecycle action available');
+  assert.equal(await review(p).count(),0);assert.deepEqual(await writes(p),[]);
+ });
+ await scenario('terminal closure stays readable without further actions',async p=>{
+  await p.evaluate(([e,a])=>window.__life.patch(e,{revision:9007199254740991,last_transition:{actor_id:a,revision:9007199254740991,previous_revision:9007199254740990,from_state:'disabled',to_state:'revoked'}}),[revokedEmail,admin]);
+  await open(p,revokedEmail,revokedUid);await loaded(p);await outcome(p,'No further lifecycle action available');
+  assert.match(await result(p).innerText(),/9007199254740991/);assert.equal(await review(p).count(),0);
+ });
+ await scenario('wrong retained identity refused',async p=>{await open(p,alice,bobUid);await read(p).click();await outcome(p,'unavailable or refused');assert.equal(await result(p).isVisible(),false);assert.deepEqual(await writes(p),[]);});
+ await scenario('malformed owner response refused',async p=>{await open(p);await p.evaluate(()=>window.__life.fault('wrong-read'));await read(p).click();await outcome(p,'unavailable or refused');assert.equal(await result(p).isVisible(),false);});
+ await scenario('action change invalidates exact confirmation',async p=>{await prepare(p);await confirmation(p).check();await action(p).selectOption('revoked');assert.equal(await apply(p).count(),0);assert.deepEqual(await writes(p),[]);});
+ await scenario('restore requires one translated lesson per language and re-review',async p=>{
+  await prepare(p,'active',revokedEmail,revokedUid);await confirmation(p).check();await panel(p).getByLabel('Burmese (my)',{exact:true}).check();
+  assert.equal(await apply(p).count(),0);await review(p).click();await outcome(p,'Select at least one available translated lesson');assert.deepEqual(await writes(p),[]);
+ });
+ for(const [fault,message] of [['stale','Server rejected'],['lost','Current state and audit match, but exact acknowledgement is unconfirmed'],['wrong-ack','Current state and audit match, but exact acknowledgement is unconfirmed'],['wrong-audit','Lifecycle outcome unconfirmed'],['newer','newer revision exists'],['readback-fail','Lifecycle outcome unconfirmed']])
+  await scenario(fault+' cannot report success',async p=>{await prepare(p);await p.evaluate(f=>window.__life.fault(f),fault);await explicit(p);await outcome(p,message);assert.equal((await writes(p)).length,1);assert.equal(await apply(p).isDisabled(),true);});
+ await scenario('silent Auth mismatch before dispatch clears target',async p=>{await prepare(p);await p.evaluate(()=>window.__life.wrongUser());await explicit(p);await outcome(p,'verification failed before dispatch');assert.deepEqual(await writes(p),[]);assert.equal(await result(p).isVisible(),false);});
+ await scenario('silent Auth mismatch after dispatch clears target',async p=>{await prepare(p);await p.evaluate(()=>window.__life.fault('wrong-actor'));await explicit(p);await outcome(p,'verification failed after dispatch');assert.equal(await result(p).isVisible(),false);assert.equal((await writes(p)).length,1);});
+ await scenario('held read account A-B-A invalidates result',async p=>{await open(p);await p.evaluate(()=>window.__life.hold('read'));await read(p).click();await waitHeld(p);await p.evaluate(([a,b])=>{window.__admin.actor(b);window.__admin.actor(a);},[admin,other]);await release(p);await outcome(p,'Authentication changed');assert.equal(await result(p).isVisible(),false);});
+ await scenario('offline after dispatch invalidates result',async p=>{await prepare(p);await p.evaluate(()=>window.__life.hold('write'));await explicit(p);await waitHeld(p);await p.evaluate(()=>window.__admin.online(false));await release(p);await outcome(p,'Connection lost after lifecycle attempt');assert.equal(await result(p).isVisible(),false);assert.equal((await writes(p)).length,1);});
+ await scenario('close while dispatched cannot revive view',async p=>{await prepare(p);await p.evaluate(()=>window.__life.hold('write'));await explicit(p);await waitHeld(p);await panel(p).getByRole('button',{name:'Close',exact:true}).click();await release(p);assert.equal(await panel(p).count(),0);assert.equal(await p.evaluate(()=>window.__admin.subscribers()),0);});
+ console.log('OL2_LIFECYCLE_BROWSER_PASS '+passed);
+}finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
