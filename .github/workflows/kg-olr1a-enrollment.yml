@@ -1,0 +1,55 @@
+name: KG Chart OL-R1A - atomic new learner enrollment (no activation)
+on:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  olr1a-atomic-new-learner:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - name: Exact-head scope and preservation
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          python3 tools/check-olr1a-scope.py
+      - name: Install exact reviewed candidate in isolated PostgreSQL
+        run: |
+          set -euo pipefail
+          python3 tools/build-ol1b-candidate.py >/tmp/ol1b.sql
+          echo '83b9664fe43dfd26ba02122de5f723edbc7a046cfb96605eba38833afe108a12  /tmp/ol1b.sql' | sha256sum -c -
+          docker run -d --name kg-olr1a-test-db --network none -e POSTGRES_PASSWORD=synthetic-ci-only -e POSTGRES_DB=kg_ol1a_fixture postgres:17-alpine
+          for i in {1..50}; do
+            if docker exec kg-olr1a-test-db psql -X -At -v ON_ERROR_STOP=1 -U postgres -d kg_ol1a_fixture -c 'SELECT 1' >/dev/null 2>&1; then break; fi
+            sleep 1
+          done
+          pgdb() { docker exec -i kg-olr1a-test-db psql -X -qAt -v ON_ERROR_STOP=1 -U postgres -d kg_ol1a_fixture; }
+          pgdb < tools/tests/ol1a-production-shape.sql
+          pgdb < tools/tests/ol1b-production-shape.sql
+          pgdb < sql/kg-chart-ol1a-draft-foundation.sql
+          pgdb < /tmp/ol1b.sql
+          pgdb < sql/kg-chart-ol2-chart-read.sql
+          pgdb < sql/kg-chart-ol2-managed-grants.sql
+          pgdb < sql/kg-chart-ol2-lifecycle-state.sql
+          pgdb < sql/kg-chart-ol2-online-media.sql
+          pgdb < sql/kg-chart-olr1a-new-learner.sql
+          pgdb < tools/tests/olr1a-enrollment.sql
+          pgdb < tools/tests/ol2-release-review.sql
+          pgdb < tools/tests/ol2-lifecycle-state.sql
+          test "$(pgdb <<< "SELECT count(*) FROM pg_constraint WHERE conname='kg_ol1a_legacy_only' AND convalidated;")" = 1
+          test "$(pgdb <<< "SELECT count(*) FROM kg_chart_ol1b_private.learners;")" = 0
+          python3 tools/tests/olr1a-concurrency.py
+      - name: Dispose invented database
+        if: always()
+        run: docker rm -f kg-olr1a-test-db || true
