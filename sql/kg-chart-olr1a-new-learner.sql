@@ -404,7 +404,7 @@ BEGIN
    OR EXISTS(SELECT 1 FROM kg_chart_ol1b_private.learners WHERE uid=p_uid OR email=p_email OR enrolled_by=p_uid)
    OR EXISTS(SELECT 1 FROM public.kg_chart_access_profiles WHERE email=p_email)
    OR EXISTS(SELECT 1 FROM public.kg_chart_access_draft_audit WHERE email=p_email OR changed_by=p_uid)
-   OR EXISTS(SELECT 1 FROM kg_chart_ol1b_private.lifecycle_audit WHERE uid=p_uid OR email=p_email OR actor=p_uid)
+   OR EXISTS(SELECT 1 FROM kg_chart_ol1b_private.lifecycle_audit l WHERE l.uid=p_uid OR l.email=p_email OR l.actor=p_uid)
    OR EXISTS(SELECT 1 FROM kg_chart_ol1b_private.source_audit WHERE actor_id=p_uid)
    OR EXISTS(SELECT 1 FROM kg_chart_ol1b_private.save_receipts WHERE uid=p_uid)
    OR EXISTS(SELECT 1 FROM kg_chart_ol1b_private.record_versions WHERE uid=p_uid)
