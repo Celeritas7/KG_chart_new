@@ -102,7 +102,10 @@ function extend(){
   };
   // Fixture bytes: synthetic PNG and silent MP3, no real vocabulary or external network.
   const png='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=';
-  const mp3='/+MYxAAAAANIAAAAAExBTUUzLjEwMFVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVMQU1FMy4xMDBVVVVVVVVVVVVV/+MYxDsAAANIAAAAAFVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVMQU1FMy4xMDBVVVVVVVVVVVVV/+MYxHYAAANIAAAAAFVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVV/+MYxLEAAANIAAAAAFVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVV/+MYxMQAAANIAAAAAFVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVV/+MYxMQAAANIAAAAAFVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVV';
+  const mp3=['/+MYxAAAAANIAAAAAExBTUUzLjEwMF'+'V'.repeat(41)+'MQU1FMy4xMDB'+'V'.repeat(13),
+    '/+MYxDsAAANIAAAAAF'+'V'.repeat(53)+'MQU1FMy4xMDB'+'V'.repeat(13),
+    ...['HY','LE','MQ','MQ'].map(x=>'/+MYx'+x+'AAANIAAAAAF'+'V'.repeat(78))].join('');
+  if(mp3.length!==576)throw Error('Synthetic MP3 fixture length');
   const bytes=kind=>Uint8Array.from(atob(kind==='image'?png:mp3),x=>x.charCodeAt(0));
   const asset='33000000-0000-4000-8000-000000000001';
   let mediaFault=null;
@@ -122,7 +125,11 @@ function extend(){
     return {contract:1,owner_id:id,...b,asset_id:asset,mime_type:b.kind==='image'?'image/png':'audio/mpeg',byte_size:data.length,sha256_hex};
   }
   window.__fakeClient={...adapted,auth:{...adapted.auth,
-    getSession:async()=>({data:{session:owner()?{user:{id:owner()},access_token:'fictional-'+owner()}:null},error:null}),
+    getSession:async()=>{
+      const result=await adapted.auth.getSession();
+      const session=result?.data?.session;
+      return session?{...result,data:{...result.data,session:{...session,access_token:'fictional-'+session.user.id}}}:result;
+    },
     getUser:token=>token&&token!=='fictional-'+owner()?Promise.resolve(denied()):adapted.auth.getUser()
   },async rpc(name,args){
     if(name!=='kg_chart_ol2_my_chart_media')return adapted.rpc(name,args);
@@ -242,7 +249,7 @@ async function scenario(name,run,{enabled=true,media=true,initial={},legacy=fals
       assert.deepEqual(await p.evaluate(()=>window.__kgF1.mediaCalls()),[]);
     }
     ++passed;console.log('PASS '+name);
-  }catch(e){console.error('FAIL '+name+': '+e.message);console.error((await p.locator('body').innerText()).slice(0,3000));console.error('Page errors: '+JSON.stringify(errors));throw e;}
+  }catch(e){console.error('FAIL '+name+': '+e.message);console.error((await p.locator('body').innerText()).slice(0,3000));console.error('Page errors: '+JSON.stringify(errors));console.error('Media diagnostics: '+JSON.stringify(await p.evaluate(()=>({media:window.__ol2Media?.urls(),fetches:window.__ol2Media?.fetches(),mp3:document.createElement('audio').canPlayType('audio/mpeg')}))));throw e;}
   finally{await context.close();}
 }
 const picture=p=>route(p).getByRole('button',{name:'Show picture',exact:true});
@@ -362,6 +369,19 @@ try {
     await open(p,'animals');
     assert.equal(await old.evaluate(a=>a.paused&&!a.hasAttribute('src')),true);
     assert.equal((await urls(p)).live.length,0);
+  });
+  await scenario('active audio detached by sign-out is stopped and released',async p=>{
+    await waitReady(p);await open(p);await show(p);await loadAudio(p);
+    const old=await audio(p).elementHandle();
+    await route(p).getByRole('button',{name:'Sign out',exact:true}).click();
+    await route(p).waitFor({state:'detached'});
+    assert.equal(await old.evaluate(a=>a.paused&&!a.hasAttribute('src')),true);
+    assert.equal((await urls(p)).live.length,0);
+  });
+  await scenario('held projection superseded before binary dispatch',async p=>{
+    await waitReady(p);await open(p);await hold(p,'proof');await picture(p).click();const row=await held(p,'proof');
+    await open(p,'animals');await release(p,row);
+    assert.equal((await fetches(p)).length,0);assert.equal((await urls(p)).created.length,0);
   });
   console.log('OL2_ONLINE_MEDIA_PLAYER_BROWSER_PASS '+passed);
 } finally {await browser.close();await new Promise(resolve=>server.close(resolve));}

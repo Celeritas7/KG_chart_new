@@ -9354,7 +9354,9 @@
           mediaUpdate(view);
         };
         c.bindAudio = (view,entry,element) => {
-          if (!element) { entry.element = null; return; }
+          // React may detach the ref before the parent layout cleanup. Retain
+          // the last node so clearMedia can stop even detached playback.
+          if (!element) return;
           if (!mediaCurrent(view,entry)) { element.pause(); element.removeAttribute('src'); element.load(); return; }
           entry.element = element;
         };
