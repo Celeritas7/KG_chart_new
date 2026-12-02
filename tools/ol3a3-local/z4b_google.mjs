@@ -8,6 +8,10 @@ import {build,transform} from 'esbuild';
 import postcss from 'postcss';
 import tailwindcss from 'tailwindcss';
 
+// A pre-listen compilation failure must not dump source containing the local key.
+const stop=()=>{console.error('OL3A3_Z4B_PAGE_STOP: private app initialization failed');process.exit(1);};
+process.on('uncaughtException',stop);
+process.on('unhandledRejection',stop);
 const selfTest=process.argv.length===3&&process.argv[2]==='--self-test';
 assert.ok(selfTest||process.argv.length===2,'No URL or key arguments accepted');
 let input='';
@@ -35,9 +39,9 @@ one(/const KG_OL2_ONLINE_CHART_ENABLED = false;/g,'const KG_OL2_ONLINE_CHART_ENA
 const client='const supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);';
 assert.equal(script.split(client).length,2);
 script=script.replace(client,client+'\nwindow.__z4bClient = supabase;');
-const compiled=(await transform(script,{loader:'jsx',target:'es2022',format:'iife'})).code;
+const compiled=(await transform(script,{loader:'jsx',target:'es2022',format:'iife',logLevel:'silent'})).code;
 const sdk=await build({stdin:{contents:"import {createClient} from '@supabase/supabase-js';window.supabase={createClient};",
-  resolveDir:process.cwd(),loader:'js'},bundle:true,write:false,platform:'browser',format:'iife',target:'es2022',
+  resolveDir:process.cwd(),loader:'js'},bundle:true,write:false,platform:'browser',format:'iife',target:'es2022',logLevel:'silent',
   define:{'process.env.NODE_ENV':'"production"'}});
 assert.equal(JSON.parse(await readFile('node_modules/@supabase/supabase-js/package.json','utf8')).version,'2.99.3');
 const config=source.match(/<script>\s*(tailwind\.config\s*=[\s\S]*?)<\/script>/)?.[1];

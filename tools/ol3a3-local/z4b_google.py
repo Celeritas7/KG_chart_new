@@ -200,6 +200,19 @@ def stop_page(server):
             server.wait(timeout=5)
 
 
+def cleanup_manual(local, server, emails):
+    # Attempt both cleanups even if the first one fails. Always release
+    # in-process credential references; no broad Docker cleanup fallback.
+    try:
+        stop_page(server)
+    finally:
+        try:
+            local.cleanup()
+        finally:
+            local._google_secret = ''
+            emails.clear()
+
+
 def run_manual():
     require(sys.stdin.isatty() and sys.stdout.isatty() and not os.environ.get('GITHUB_ACTIONS')
             and not os.environ.get('CI'), 'Use an interactive private Linux/WSL terminal, never CI')
@@ -265,10 +278,7 @@ def run_manual():
                     'Managed operation context leaked')
             print('OL3A3_Z4B_MANUAL_OBSERVATIONS_COMPLETE: user-assisted PC observations and local DB receipts; physical devices/hosting separate', flush=True)
         finally:
-            stop_page(server)
-            local.cleanup()
-            local._google_secret = ''
-            emails.clear()
+            cleanup_manual(local, server, emails)
     print('Remove the development OAuth client/test users when finished; do not report credentials or raw browser logs.', flush=True)
 
 
