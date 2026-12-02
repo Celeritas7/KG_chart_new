@@ -1,0 +1,48 @@
+# OL-3A1 — Hosted metadata preflight and inactive installation rehearsal
+
+Reviewed source: `d45b7411c12c9f154b66c79aa8995d32c4fc6a28`, merged #173 (23/23 final-head checks). Read-only Technical assessment: 2 December 2026 JST. **NO-GO for installation or learner activation.** This is the first bounded slice of OL-3A. It establishes the actual hosted baseline and reproducible isolated assembly, not real restricted JWT or device acceptance.
+
+## Verified live baseline
+
+Technical project `ulgrfumbwjovbjzjiems`, ACTIVE_HEALTHY, PostgreSQL 17.6. The connector executed metadata SELECTs only and retrieved the two relevant deployed Edge source files for compatibility review. No real Auth identity, learner records, token, settings value, Storage object content, API invocation or credentials were retrieved or changed. No other project queried.
+
+| Check | Observation |
+| --- | --- |
+| Original KG public source tables | 21/21 exact column/default/constraint and RLS mode match to OL1B preflight; owner postgres |
+| Original KG functions | 14/14 normalized definitions match; owner postgres |
+| Original source policies/triggers | 64 policies, 8 noninternal triggers |
+| Metadata fingerprints (not data fingerprints) | policy a33cd32169ab0ef102e9e57bc05b6bfe; trigger 6a573a2520e89c1fb1b449adcd42bf34; API function privileges fdfd9588a7f325687798d0b9e50d8a05 |
+| Candidate objects | No new KG relations, functions or candidate schemas |
+| API privileges | anon/authenticated/service_role each retain eight effective table privileges across 21 tables; no explicit column ACL or API-role memberships observed. RLS still applies to non-bypass roles. The candidate intentionally narrows these privileges. |
+| Auth dependency | auth.users owned by supabase_auth_admin; postgres has SELECT/TRIGGER and public CREATE. Existing on_auth_user_created trigger invokes public.handle_new_user(), owner postgres; preserve and exercise actual Auth signup/refresh elsewhere before install. |
+| External function dependencies | public.catalyst_reserve_generation(uuid), invoker, service_role execute, uses KG settings; no other text-detected non-KG function or view and no foreign keys from other tables observed. Text inventory is not proof of all dynamic/external dependencies. |
+| External policy dependencies | Three Storage admin mutation policies refer to kg_chart_is_admin; preserve existing public bucket semantics. |
+| Realtime | No KG relation publication and no all-table publication observed |
+| Storage | vocabulary-assets is public; dedicated kg-chart-online-media absent |
+| Edge | kg-pronounce v6 and catalyst-sentence v3 active, verify_jwt=false; both deployed POST handlers validate bearer through Auth getUser themselves, then call legacy kg_chart_is_allowed. No protected-media endpoint deployed. |
+| Data API | SQL session does not expose pgrst.db_schemas; effective gateway schema exposure/cache, real JWT and OAuth behavior remain unverified. |
+
+Supabase connector documentation consulted: [Securing your data](https://supabase.com/docs/guides/database/secure-data), [Auth](https://supabase.com/docs/guides/auth). Public web changelog is unavailable in this conversation. No CLI/migration/hosted deployment performed.
+
+## Blocking findings before first activation
+
+**OL-3A2 — legacy paid pronunciation admission.** Deployed kg-pronounce v6 internally validates a bearer and uses kg_chart_is_allowed. That original function intentionally does not classify current managed state/features. The handler accepts bounded caller-provided language/reference and recording, counts saved daily attempts, invokes Azure, then attempts privileged pronunciation-attempt INSERT; it returns a result even if save fails. OL1B blocks the managed INSERT, not the earlier paid call. Thus a Chart-only managed identity could reach unsupported assessment and a disabled-but-still-allowlisted identity could pass that legacy admission predicate. This is a source-inspected control-flow finding, not a live Azure request or exploit test. Required separate correction: fail closed on positive current legacy-only authorization before any privileged or provider work; preserve admitted legacy callers after inactive backend installation, handle missing/unavailable/malformed snapshot with explicit safe rollout ordering, review revocation races and provider quota. Verify with synthetic spies and real gateway denial without invoking paid provider. Never enable managed access with old deployed function.
+
+**Catalyst compatibility:** deployed catalyst-sentence v3 also uses legacy admission. It reads KG completion/quiz history with caller RLS and normally requires enough learned words before quota reservation or paid generation; Chart-only lacks progress. Do not assume this proves safe for every managed/disabled or historical identity, or that legacy service-role and shared Auth trigger behavior are unaffected. Verify current-scope denial before any privileged content/provider work and existing legacy path compatibility. Keep Catalyst-related change separate and coordinate with its repository. No cross-app mutation in this phase.
+
+**Release grant boundary:** R1A's fresh enrollment fixes Chart only; previous adoption/replacement/lifecycle server RPCs accept other catalog features while their new admin UI offers Chart only. Decide and enforce the reviewed minimum server-side feature surface before activation; keep R2 history/progress and R3 optional grant administration held. Verify old clients/direct API, not just hidden UI. Old public media remains public, including previously delivered/downloaded bytes. First pilot can be text-only; do not claim complete media confidentiality or enable media/picture quiz before separate private staging, source/hash/decode coverage and hosted storage/Edge acceptance.
+
+## Source-pinned review artifacts
+
+`python3 tools/build-ol3a-review.py --preflight` emits one metadata SELECT comparing the pinned OL1B shape/constraints/function definitions and reporting drift and the observed hosted policy/trigger/function-ACL fingerprints. It reads no account/history content and has no database connection. `--manifest` emits SHA-256s of each source and the two generated artifacts. `--bundle` assembles OL1A, OL1B preflight and three modules, positive Chart read, managed grants, lifecycle, media registry and R1A in reviewed order in **one transaction**, stripping only their exact outer transaction boundaries. The existing legacy-only CHECK remains. No media bucket, Edge deployment, activation or real learner rows. All original SQL files byte-pinned to merged base; no historical F/U/RV fixture overlay. This is an inactive **disposable-CI review bundle**, not an approved Technical install command.
+
+Network-isolated PostgreSQL tests the fresh metadata projection, complete bundle with artificial late failure and full rollback, original source rows/shape/constraints/indexes/policies/triggers/signatures/sequences preservation (the older combined preserved-functions hash intentionally changes because OL2 replaced the legacy visibility wrapper), successful inactive install, duplicate-install refusal and existing enrollment/lifecycle/quiz regressions. CI retains the manifest and metadata query, not a production credential or data dump. Tests are distinct from actual Supabase Auth/PostgREST/Edge and device acceptance.
+
+## Next release work and approvals
+
+1. OL-3A2 — close legacy paid Edge admission and review Catalyst/held feature boundary in bounded separate changes. Confirm deployment version/source and safe ordering; no actual deployment without explicit permission.
+2. OL-3A3 — approve a disposable hosted environment and test real JWT, OAuth confirmation, refresh/signout/revocation, PostgREST schema and RPC exposure, existing legacy and shared-project Auth/Edge compatibility, old-client/raw API and current-scope denial; no paid test requests unless separately approved. No existing real learner or production identity tests. If such an environment is unavailable, remain NO-GO; isolated PostgreSQL is not hosted acceptance.
+3. OL-3B — separate source-pinned inactive Technical installation approval. Repeat read-only preflight, review policy/ACL/auth-trigger/Edge changes and external dependencies; verify backup/restore authority and limits (Auth and Storage not guaranteed in ordinary SQL backup; paid external actions cannot be rolled back). Require an owner-approved maintenance window and bounded lock/timeouts; final installation transaction must recheck exact preflight at execution and safely preserve other Technical apps. Prepare compatible pre-activation recovery/rollback; do not roll back an active managed system to unrestricted legacy or drop retained identity/history. Do not run partial scripts, write migration ledger or enable source/server flags without distinct approval. After install verify exact inactive state, service compatibility and current legacy devices.
+4. OL-3C — explicit separately reviewed database activation, matching online source gates, Chart-only first confirmed friend and real-device acceptance with revocation/restore. Never add friend through ordinary legacy Users admission first. Pictures/audio optional later after separate staging and hosted testing. R2/R3, S4C+, owned history, Quiz UX current lesson default, durable recovery, trusted progression, F2E3/F2E4, U4B2B-3E/F6, U4B2B-3F, Reviews 4/5, Batches 5/6 and C4C remain pending as previously allocated. Preserve completed F4/F5/F7A/B and Reviews 1–3. No changes to General_apps, PR #46 or draft #74.
+
+The previous recommendation of a Chart-only first release is retained. No estimated activation date or installation authorization is inferred from the metadata match.

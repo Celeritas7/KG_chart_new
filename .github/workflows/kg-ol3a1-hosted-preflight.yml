@@ -1,0 +1,94 @@
+name: KG Chart OL-3A1 - read-only preflight and inactive bundle rehearsal
+on:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  ol3a1-inactive-bundle-rehearsal:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Exact head and deterministic artifacts
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          python3 tools/check-ol3a1-scope.py
+          python3 tools/build-ol3a-review.py --preflight >/tmp/ol3a-preflight.sql
+          python3 tools/build-ol3a-review.py --bundle >/tmp/ol3a-inactive-review.sql
+          python3 tools/build-ol3a-review.py --bundle >/tmp/ol3a-inactive-review-repeat.sql
+          cmp /tmp/ol3a-inactive-review.sql /tmp/ol3a-inactive-review-repeat.sql
+          python3 tools/build-ol3a-review.py --manifest >/tmp/ol3a-manifest.json
+          cat /tmp/ol3a-manifest.json
+          sha256sum /tmp/ol3a-preflight.sql /tmp/ol3a-inactive-review.sql
+      - name: Disposable PostgreSQL, no network
+        run: |
+          set -euo pipefail
+          docker run -d --name kg-olr1a-test-db --network none -e POSTGRES_PASSWORD=synthetic-ci-only -e POSTGRES_DB=kg_ol1a_fixture postgres:17-alpine
+          for i in {1..50}; do
+            if docker exec kg-olr1a-test-db psql -X -At -v ON_ERROR_STOP=1 -U postgres -d kg_ol1a_fixture -c 'SELECT 1' >/dev/null 2>&1; then break; fi
+            sleep 1
+          done
+          pgdb() { docker exec -i kg-olr1a-test-db psql -X -qAt -v ON_ERROR_STOP=1 -U postgres -d kg_ol1a_fixture; }
+          pgdb < tools/tests/ol1a-production-shape.sql
+          pgdb < tools/tests/ol1b-production-shape.sql
+          pgdb < /tmp/ol3a-preflight.sql >/tmp/ol3a-fixture-preflight.json
+          python3 -c 'import json; d=json.load(open("/tmp/ol3a-fixture-preflight.json")); print(d); assert d["core_shape_matches"]'
+          pgdb < tools/tests/ol1b-preservation.sql >/tmp/ol3a-before.json
+          # Insert a deliberately failing statement immediately before the only
+          # commit, to prove the ENTIRE candidate rolls back on late failure.
+          python3 - <<'PY'
+          from pathlib import Path
+          s=Path('/tmp/ol3a-inactive-review.sql').read_text()
+          assert s.endswith('COMMIT;\n')
+          Path('/tmp/ol3a-late-failure.sql').write_text(s[:-len('COMMIT;\n')]+'SELECT 1/0;\nCOMMIT;\n')
+          PY
+          if pgdb < /tmp/ol3a-late-failure.sql >/tmp/ol3a-late-log 2>&1; then echo 'Late failure accepted'; exit 1; fi
+          grep -Fq 'division by zero' /tmp/ol3a-late-log || { tail -30 /tmp/ol3a-late-log; exit 1; }
+          pgdb < tools/tests/ol1b-preservation.sql >/tmp/ol3a-rollback.json
+          cmp /tmp/ol3a-before.json /tmp/ol3a-rollback.json
+          test "$(pgdb <<< "SELECT to_regnamespace('kg_chart_ol1a_private') IS NULL AND to_regnamespace('kg_chart_ol1b_private') IS NULL AND to_regclass('public.kg_chart_access_profiles') IS NULL;")" = t
+          echo 'OL3A1_FULL_ROLLBACK_PASS'
+          pgdb < /tmp/ol3a-inactive-review.sql
+          test "$(pgdb <<< "SELECT count(*) FROM pg_constraint WHERE conname='kg_ol1a_legacy_only' AND convalidated AND pg_get_constraintdef(oid)='CHECK ((mode = ''legacy''::text))';")" = 1
+          test "$(pgdb <<< "SELECT count(*) FROM kg_chart_ol1b_private.learners;")" = 0
+          test "$(pgdb <<< "SELECT count(*) FROM kg_chart_ol1b_private.online_chart_media;")" = 0
+          pgdb < tools/tests/ol1b-preservation.sql >/tmp/ol3a-installed.json
+          # OL2 deliberately replaced the old public visibility wrapper; the
+          # older combined preserved_functions hash includes that one function.
+          # All other fingerprint categories must match exactly.
+          python3 - <<'PY'
+          import json
+          before=json.load(open('/tmp/ol3a-before.json'))
+          after=json.load(open('/tmp/ol3a-installed.json'))
+          assert set(before)==set(after)
+          assert {k for k in before if before[k]!=after[k]}=={'preserved_functions'}
+          print('OL3A1_SOURCE_PRESERVATION_PASS',len(before)-1)
+          PY
+          if pgdb < /tmp/ol3a-inactive-review.sql >/tmp/ol3a-repeat-log 2>&1; then echo 'Repeat install accepted'; exit 1; fi
+          grep -Fq 'already exists' /tmp/ol3a-repeat-log
+          pgdb < tools/tests/olr1a-enrollment.sql
+          pgdb < tools/tests/ol2-lifecycle-state.sql
+          pgdb < tools/tests/ol2-s4a-quiz.sql
+          pgdb < tools/tests/ol2-s4b-picture-quiz.sql
+          pgdb < tools/tests/ol1b-preservation.sql >/tmp/ol3a-posttests.json
+          cmp /tmp/ol3a-installed.json /tmp/ol3a-posttests.json
+          test "$(pgdb <<< "SELECT count(*) FROM kg_chart_ol1b_private.learners;")" = 0
+          test "$(pgdb <<< "SELECT count(*) FROM pg_constraint WHERE conname='kg_ol1a_legacy_only' AND convalidated;")" = 1
+          echo 'OL3A1_INACTIVE_BUNDLE_REHEARSAL_PASS'
+      - name: Retain review manifest and read-only metadata query
+        uses: actions/upload-artifact@v4
+        with:
+          name: ol3a1-review-${{ github.event.pull_request.head.sha || github.sha }}
+          path: |
+            /tmp/ol3a-manifest.json
+            /tmp/ol3a-preflight.sql
+      - name: Dispose invented database
+        if: always()
+        run: docker rm -f kg-olr1a-test-db || true
