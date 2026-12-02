@@ -78,9 +78,10 @@ def selection(lang, topic='food', features=True):
 def checked_status(result, label, status=200, code=None):
     actual, body = result
     if code is not None:
-        # HTTP mapping of serialization errors differs across PostgREST
-        # versions. Require an error response and the exact SQLSTATE.
-        require(400 <= actual < 600 and isinstance(body, dict) and body.get('code') == code,
+        # Deliberate application conflicts must be returned as HTTP 409,
+        # not retried indefinitely or classified by a transport timeout.
+        valid_status = actual == 409 if code == 'PT409' else 400 <= actual < 600
+        require(valid_status and isinstance(body, dict) and body.get('code') == code,
                 f'{label}: expected {code}, got HTTP {actual}, code={body.get("code") if isinstance(body, dict) else None}')
     else:
         require(actual == status, f'{label}: expected HTTP {status}, got HTTP {actual}, code={body.get("code") if isinstance(body, dict) else None}')
@@ -315,6 +316,15 @@ def acceptance(local, ids):
     require(digest_rows(local, STATE_TABLES) == before, 'Inactive enrollment left partial changes')
     print('OL3A3_Z2_AUTH_PASS: native JWTs, confirmed identity, invalid signature, anonymous, outsider and legacy; inactive fence')
 
+    # Exercise the original legacy-draft RPC on a third, still-legacy
+    # fictional account. Its stale review must return exact HTTP 409.
+    draft = dict(p_email='race@example.invalid', p_expected_revision=0, **selection('ja'))
+    stored = rpc(local, a, 'kg_chart_u2_save_access_draft', draft)
+    require(stored.get('revision') == 1 and stored.get('mode') == 'legacy', 'Legacy draft baseline failed')
+    before = digest_rows(local, STATE_TABLES)
+    rpc(local, a, 'kg_chart_u2_save_access_draft', draft, deny='PT409')
+    require(digest_rows(local, STATE_TABLES) == before, 'Stale legacy draft changed rows')
+    print('OL3A3_Z2A_DRAFT_CONFLICT_PASS: exact HTTP 409 and unchanged rows')
     history = digest_rows(local, ['public.' + t for t in HISTORY_TABLES])
     activate_fixture_only(local)
     # Fresh outsider: only the explicit new learner API. No ordinary allowlist
@@ -322,8 +332,8 @@ def acceptance(local, ids):
     before = digest_rows(local, STATE_TABLES)
     fresh_review = rpc(local, a, REVIEW, fp)
     fresh_args['p_review_digest'] = fresh_review['review_digest']
-    rpc(local, a, ENROLL, dict(fresh_args, p_review_digest='0' * 64), deny='40001')
-    rpc(local, a, ENROLL, dict(fresh_args, p_expected_revision=1), deny='40001')
+    rpc(local, a, ENROLL, dict(fresh_args, p_review_digest='0' * 64), deny='PT409')
+    rpc(local, a, ENROLL, dict(fresh_args, p_expected_revision=1), deny='PT409')
     rpc(local, a, ENROLL, dict(fresh_args, p_topics=selection('my', 'friends')['p_topics']), deny='42501')
     require(digest_rows(local, STATE_TABLES) == before, 'Rejected first enrollment changed state')
     receipt = rpc(local, a, ENROLL, fresh_args)
@@ -339,7 +349,7 @@ def acceptance(local, ids):
                 p_expected_revision=review['revision'], **selection('ja'))
     before = digest_rows(local, STATE_TABLES)
     rpc(local, a, ADOPT, dict(args, p_features=['chart', 'progress']), deny='22023')
-    rpc(local, a, ADOPT, dict(args, p_expected_revision=review['revision']+1), deny='40001')
+    rpc(local, a, ADOPT, dict(args, p_expected_revision=review['revision']+1), deny='PT409')
     require(digest_rows(local, STATE_TABLES) == before, 'Rejected adoption changed state')
     receipt = rpc(local, a, ADOPT, args)
     require(receipt.get('uid') == ja['uid'] and receipt.get('state') == 'active', 'Adoption receipt mismatch')
@@ -354,6 +364,16 @@ def acceptance(local, ids):
     require(rpc(local, b, SNAP) == INACTIVE_LEGACY, 'Legacy Burmese account lost access')
     print('OL3A3_Z2_ENROLL_PASS: atomic fresh enrollment, reviewed adoption, isolated Japanese/Burmese grants and real refresh')
     no_raw_bypass(local, ja, jp, jr, 'ja')
+    # Shared managed-save and media revision guards must fail promptly too,
+    # even before optional feature checks. No optional grants enabled.
+    before = digest_rows(local, STATE_TABLES)
+    rpc(local, ja['access'], 'kg_chart_ol1b_progress_state',
+        {'p_expected_revision': jr-1, 'p_kind': 'rating', 'p_language': 'ja', 'p_vocabulary': WORD}, deny='PT409')
+    rpc(local, ja['access'], 'kg_chart_ol2_my_chart_media',
+        {'p_expected_revision': jr-1, 'p_language': 'ja', 'p_topic': 'food',
+         'p_word': WORD, 'p_kind': 'image', 'p_voice': None}, deny='PT409')
+    require(digest_rows(local, STATE_TABLES) == before, 'Stale reader changed rows')
+    print('OL3A3_Z2A_READER_CONFLICT_PASS: exact HTTP 409 on shared revision and media guards')
 
     # Explicit CAS replacement with held features refused and stale revisions
     # rejected. The same still-valid JWT must observe new permission scope.
@@ -361,12 +381,12 @@ def acceptance(local, ids):
     repl = dict(fp, p_expected_revision=fr, **selection('ja'))
     for bad in (['chart', 'quiz.words'], ['progress'], ['offline.pack'], [], ['chart', 'chart']):
         rpc(local, a, REPLACE, dict(repl, p_features=bad), deny='22023')
-    rpc(local, a, REPLACE, dict(repl, p_expected_revision=fr-1), deny='40001')
+    rpc(local, a, REPLACE, dict(repl, p_expected_revision=fr-1), deny='PT409')
     require(digest_rows(local, STATE_TABLES) == before, 'Rejected grant replacement changed state')
     receipt = rpc(local, a, REPLACE, repl)
     rr = state(local, a, fp)
     require(rr['revision'] == receipt['revision'] == fr+1 and rr['languages'] == ['ja'], 'Replacement readback mismatch')
-    rpc(local, f, TOPIC, {'p_expected_revision': fr, 'p_language': 'my', 'p_topic': 'food'}, deny='40001')
+    rpc(local, f, TOPIC, {'p_expected_revision': fr, 'p_language': 'my', 'p_topic': 'food'}, deny='PT409')
     fr = assert_scope(local, f, fresh['uid'], 'ja')
     print('OL3A3_Z2_REPLACE_PASS: exact CAS, held grants, stale reads, unchanged bearer observes new scope')
 
@@ -388,7 +408,7 @@ def acceptance(local, ids):
         restore = dict(fp, p_expected_revision=closed['revision'], p_to_state='active', **selection('my'))
         before = digest_rows(local, STATE_TABLES)
         rpc(local, a, LIFECYCLE, dict(restore, p_features=['chart', 'quiz.say']), deny='22023')
-        rpc(local, a, LIFECYCLE, dict(restore, p_expected_revision=closed['revision']-1), deny='40001')
+        rpc(local, a, LIFECYCLE, dict(restore, p_expected_revision=closed['revision']-1), deny='PT409')
         require(digest_rows(local, STATE_TABLES) == before, 'Rejected restore changed retained state')
         receipt = rpc(local, a, LIFECYCLE, restore)
         active = state(local, a, fp)
@@ -432,14 +452,25 @@ def acceptance(local, ids):
 
 
 def check_scope():
-    expected = {'tools/ol3a3-local/z2_acceptance.py',
-                '.github/workflows/kg-ol3a3-z2-local.yml',
-                'docs/OL-3A3-Z2-LOCAL-AUTH-API.md'}
+    added = {'tools/ol3a3-local/z2_acceptance.py',
+             '.github/workflows/kg-ol3a3-z2-local.yml',
+             'docs/OL-3A3-Z2-LOCAL-AUTH-API.md',
+             'sql/kg-chart-ol3a3-z2a-gateway-conflicts.sql',
+             'tools/build-ol3z2a-review.py'}
+    modified = {'js/kg-ol2-initial-publication.js', 'js/kg-ol2-managed-replacement.js',
+                'js/kg-ol2-lifecycle.js', 'js/kg-olr1b-enrollment.js',
+                'tools/tests/ol2-initial-publication.test.mjs', 'tools/tests/ol2-managed-replacement.test.mjs',
+                'tools/tests/ol2-lifecycle.test.mjs', 'tools/tests/olr1b-enrollment-browser.mjs'}
     git = lambda *args: subprocess.check_output(['git', *args], cwd=ROOT, text=True)
     if git('merge-base', 'origin/main', 'HEAD').strip() == BASE:
         changes = git('diff', '--name-status', BASE, 'HEAD').splitlines()
-        require({line.split('\t')[-1] for line in changes} == expected
-                and all(line.startswith('A\t') for line in changes), 'Z2 changed unrelated or existing files')
+        require(set(changes) == {'A\t'+p for p in added} | {'M\t'+p for p in modified},
+                'Z2/Z2A changed unreviewed files')
+        for path in sorted(p for p in modified if p.startswith('js/')):
+            original = git('show', BASE + ':' + path)
+            require(original.count("'40001','42501'") == 1 and
+                    (ROOT / path).read_text() == original.replace("'40001','42501'", "'40001','PT409','42501'"),
+                    'Unexpected client edit: ' + path)
         subprocess.run(['git', 'diff', '--check', BASE, 'HEAD'], cwd=ROOT, check=True)
     for path in ('tools/ol3a3-local/foundation.py', 'tools/ol3a3-local/test_foundation.py',
                  'tools/build-ol3a2c-review.py', 'index.html', 'kg-chart-admin.html', 'offline/runtime.js',
@@ -447,6 +478,11 @@ def check_scope():
         require((ROOT / path).read_bytes() == subprocess.check_output(
             ['git', 'show', BASE + ':' + path], cwd=ROOT), f'Reviewed source changed: {path}')
     source_check()
+    manifest = json.loads(subprocess.check_output(
+        ['python3', str(ROOT / 'tools/build-ol3z2a-review.py'), '--manifest'], cwd=ROOT))
+    require(manifest['function_count'] == 16 and manifest['explicit_raise_sites'] == 23
+            and manifest['application_conflict_sqlstate'] == 'PT409', 'Conflict overlay manifest mismatch')
+    print('OL3A3_Z2A_MANIFEST', json.dumps(manifest, sort_keys=True))
     require(not (ROOT / 'supabase/config.toml').exists(), 'Unexpected production CLI config')
     print('OL3A3_Z2_SCOPE_PASS')
 
@@ -463,6 +499,11 @@ def main():
         try:
             local.start()
             ids = local.provision()
+            # Z1 remains byte-identical and independently verifies OL3A2C.
+            # Then apply the separately reviewed additive overlay locally.
+            local.pg((ROOT / 'sql/kg-chart-ol3a3-z2a-gateway-conflicts.sql').read_text())
+            local.pg("NOTIFY pgrst, 'reload schema';")
+            print('OL3A3_Z2A_OVERLAY_PASS: exact 16-function/23-site replacement, ACLs and identity retained')
             local.smoke(ids)
             acceptance(local, ids)
         finally:

@@ -80,6 +80,7 @@ for(const [name,opts,kind] of [
  ['invalidated after mutation',{onWrite:stop=>stop()},'actor-unverified'],
  ['invalidated after readback',{onRead:stop=>stop()},'actor-unverified'],
  ['stale refusal',{reply:{data:null,error:{code:'40001'}},projection:{data:active,error:null}},'rejected'],
+ ['gateway conflict refusal',{reply:{data:null,error:{code:'PT409'}},projection:{data:active,error:null}},'rejected'],
  ['lost acknowledgement',{reply:Error('network')},'unknown'],
  ['wrong acknowledgement',{reply:{data:{...ack(aDisable),uid:actor},error:null}},'unknown'],
  ['readback error',{projection:{data:null,error:{code:'42501'}}},'unknown'],

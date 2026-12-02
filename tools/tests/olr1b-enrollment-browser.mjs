@@ -57,7 +57,7 @@ function extendFixture(){
    else{if(fault==='review-actor')d.actor_id=other;if(fault==='review-extra')d.raw_history=[];if(fault==='review-email')d.email='other@example.invalid';response=ok(d);}
    if(fault.startsWith('review-'))fault='';
   }else if(kind==='enroll'){
-   if(records[email]||fault==='reject'){fault='';response=denied('40001');}
+   if(records[email]||fault==='reject'||fault==='gateway-conflict'){const code=fault==='gateway-conflict'?'PT409':'40001';fault='';response=denied(code);}
    else if(args.p_expected_revision!==0||args.p_review_digest!==digest||!args.p_review_reference||!args.p_languages?.length||
      !args.p_topics?.length||Object.keys(args).sort().join(',')!=='p_email,p_expected_revision,p_languages,p_review_digest,p_review_reference,p_topics,p_uid')response=denied('22023');
    else{
@@ -176,7 +176,7 @@ try{
   await open(p);await fill(p);await choose(p);await p.evaluate(f=>window.__enroll.fault(f),fault);await review(p).click();await outcome(p,'New learner review unavailable or refused');
   assert.equal(await apply(p).count(),0);assert.equal((await writes(p)).length,0);
  });
- for(const [fault,message] of [['reject','Server rejected enrollment'],['lost','Current restricted state matches, but exact enrollment receipt is unconfirmed'],['wrong-ack','Current restricted state matches, but exact enrollment receipt is unconfirmed'],['extra-ack','Current restricted state matches, but exact enrollment receipt is unconfirmed'],['wrong-actor','Current restricted state matches, but exact enrollment receipt is unconfirmed'],['newer','Enrollment outcome or current scope unconfirmed'],['wrong-scope','Enrollment outcome or current scope unconfirmed'],['read-deny','Enrollment outcome or current scope unconfirmed'],['wrong-audit','Enrollment outcome or current scope unconfirmed'],['read-extra','Enrollment outcome or current scope unconfirmed']])
+ for(const [fault,message] of [['reject','Server rejected enrollment'],['gateway-conflict','Server rejected enrollment'],['lost','Current restricted state matches, but exact enrollment receipt is unconfirmed'],['wrong-ack','Current restricted state matches, but exact enrollment receipt is unconfirmed'],['extra-ack','Current restricted state matches, but exact enrollment receipt is unconfirmed'],['wrong-actor','Current restricted state matches, but exact enrollment receipt is unconfirmed'],['newer','Enrollment outcome or current scope unconfirmed'],['wrong-scope','Enrollment outcome or current scope unconfirmed'],['read-deny','Enrollment outcome or current scope unconfirmed'],['wrong-audit','Enrollment outcome or current scope unconfirmed'],['read-extra','Enrollment outcome or current scope unconfirmed']])
  await scenario(fault+' never invents success or retries',async p=>{
   await prepare(p);await p.evaluate(f=>window.__enroll.fault(f),fault);await explicit(p);await outcome(p,message);
   assert.equal((await writes(p)).length,1);assert.equal(await review(p).isDisabled(),true);
