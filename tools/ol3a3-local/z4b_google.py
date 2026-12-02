@@ -347,6 +347,9 @@ if __name__ == '__main__':
     try:
         main()
     except (Exception, KeyboardInterrupt) as exc:
-        # Never print tracebacks or exception contents from real OAuth/DB operations.
+        # Source-only checks run before any credential prompts. Preserve the
+        # exact diagnostic there; never print raw manual OAuth/DB exceptions.
+        if sys.argv[1:] == ['--check-source']:
+            print('OL3A3_Z4B_SOURCE_STOP: ' + str(exc), file=sys.stderr)
         print('OL3A3_Z4B_STOP: ' + type(exc).__name__ + '; no acceptance claimed', file=sys.stderr)
         sys.exit(1)

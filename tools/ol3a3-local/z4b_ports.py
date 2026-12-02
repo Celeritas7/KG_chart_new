@@ -171,4 +171,3 @@ class PortLocal(Local):
               AND NOT EXISTS(SELECT 1 FROM auth.users);""") == 't',
                 'Database is not a fresh native Supabase PG17 instance')
         print('OL3A3_Z4B_R1_STACK_PASS: real local services on reserved KG loopback ports', flush=True)
-
