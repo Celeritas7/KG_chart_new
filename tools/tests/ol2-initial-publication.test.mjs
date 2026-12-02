@@ -50,6 +50,7 @@ for(const [name,opts,expected] of [
  ['generation changed after RPC',{afterRpc:invalidate=>invalidate()},'actor-unverified'],
  ['generation changed after audit',{afterAudit:invalidate=>invalidate()},'actor-unverified'],
  ['stale SQL refusal',{reply:{data:null,error:{code:'40001'}},audit:{data:[],error:null}},'rejected'],
+ ['gateway conflict refusal',{reply:{data:null,error:{code:'PT409'}},audit:{data:[],error:null}},'rejected'],
  ['activation CHECK refusal',{reply:{data:null,error:{code:'23514'}},audit:{data:[],error:null}},'rejected'],
  ['lost acknowledgement',{reply:new Error('network')},'unknown'],
  ['missing acknowledgement',{reply:{data:null,error:null}},'unknown'],

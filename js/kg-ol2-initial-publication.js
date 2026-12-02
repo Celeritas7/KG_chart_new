@@ -62,7 +62,7 @@
       // current administrator, revision and complete selection atomically.
       reply=await sb.rpc('kg_chart_ol1b_publish_learner',args);
       ack=!reply?.error&&ackMatches(reply?.data,args,revision);
-      rejected=reply?.data===null&&['40001','42501','22023','22003','23514'].includes(reply?.error?.code);
+      rejected=reply?.data===null&&['40001','PT409','42501','22023','22003','23514'].includes(reply?.error?.code);
     }catch{/* Unknown transport outcome; never retry. */}
     if(!live()||!await verify()||!live())return {kind:'actor-unverified',dispatched:true};
     let matched=false;

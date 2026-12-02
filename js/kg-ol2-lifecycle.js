@@ -100,7 +100,7 @@
   if(after.kind==='actor-unverified'||!current())return {kind:'actor-unverified',dispatched:true};
   const match=after.kind==='read'&&readbackMatches(after.data,b,expected,actorId);
   if(!reply?.error&&ackMatches(reply?.data,expected)&&match)return {kind:'confirmed',data:after.data};
-  if(reply?.data===null&&['40001','42501','22023','22003','23514'].includes(reply?.error?.code)&&!match)return {kind:'rejected'};
+  if(reply?.data===null&&['40001','PT409','42501','22023','22003','23514'].includes(reply?.error?.code)&&!match)return {kind:'rejected'};
   return {kind:'unknown',matchingCurrent:match,newer:after.kind==='read'&&after.data.revision>expected.p_expected_revision+1};
  }
  function mount(container,{sb,actorId,languages,topicTranslations,current,onClose}){
