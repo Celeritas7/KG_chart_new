@@ -18,11 +18,11 @@ let input='';
 if(!selfTest){
   for await(const chunk of process.stdin){input+=chunk;assert.ok(input.length<16384);}
 }
-const cfg=selfTest?{api:'http://127.0.0.1:54321',
+const cfg=selfTest?{api:'http://127.0.0.1:55321',
   anon:'test.'+Buffer.from(JSON.stringify({role:'anon'})).toString('base64url')+'.invalid'}:JSON.parse(input);
 input='';
 assert.deepEqual(Object.keys(cfg).sort(),['anon','api']);
-assert.equal(cfg.api,'http://127.0.0.1:54321');
+assert.equal(cfg.api,'http://127.0.0.1:55321');
 assert.equal(JSON.parse(Buffer.from(cfg.anon.split('.')[1],'base64url').toString()).role,'anon');
 
 const source=await readFile('index.html','utf8');
@@ -151,7 +151,7 @@ const server=createServer((req,res)=>{
 });
 try{
   await new Promise((resolve,reject)=>{
-    server.once('error',reject);server.listen(selfTest?0:3000,'127.0.0.1',resolve);
+    server.once('error',reject);server.listen(selfTest?0:15300,'127.0.0.1',resolve);
   });
   assert.equal(server.address().address,'127.0.0.1');
   if(selfTest){

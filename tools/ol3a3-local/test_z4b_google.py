@@ -5,6 +5,8 @@ import tomllib
 from unittest.mock import Mock, patch
 
 from z4b_google import overlay_config, ORIGIN, CALLBACK, SECRET_ENV, cleanup_manual
+from z4b_ports import overlay_ports, require_free_ports, PORT_FIELDS, KG_PORTS, DEFAULT_PORTS
+import socket
 
 TEMPLATE = """[auth]
 enabled = true
@@ -53,6 +55,49 @@ class ConfigTest(unittest.TestCase):
         for client in ('', 'https://example.invalid', 'bad"\nsecret="secret', 'prod.apps.googleusercontent.com\n'):
             with self.assertRaises(RuntimeError):
                 overlay_config(TEMPLATE, client)
+
+
+PORT_TEMPLATE = """[api]
+port = 54321
+[db]
+port = 54322
+shadow_port = 54320
+[db.pooler]
+port = 54329
+[studio]
+port = 54323
+[inbucket]
+port = 54324
+[edge_runtime]
+inspector_port = 8083
+[analytics]
+port = 54327
+"""
+
+
+class AlternatePortsTest(unittest.TestCase):
+    def test_exact_pinned_fields(self):
+        actual = tomllib.loads(overlay_ports(PORT_TEMPLATE))
+        for section, key, old, new in PORT_FIELDS:
+            table = actual
+            for part in section.split('.'):
+                table = table[part]
+            self.assertEqual(table[key], new)
+        self.assertFalse(KG_PORTS & DEFAULT_PORTS)
+
+    def test_refuse_changed_template(self):
+        for _, _, old, _ in PORT_FIELDS:
+            with self.assertRaises(RuntimeError):
+                overlay_ports(PORT_TEMPLATE.replace(' = ' + str(old), ' = 12345'))
+        with self.assertRaises(RuntimeError):
+            overlay_ports(PORT_TEMPLATE.replace('[api]', '[unexpected]'))
+
+    def test_refuse_occupied_reserved_port(self):
+        with socket.socket() as blocker:
+            blocker.bind(('127.0.0.1', 15300))
+            blocker.listen()
+            with self.assertRaisesRegex(RuntimeError, '15300'):
+                require_free_ports()
 
 
 class CleanupTest(unittest.TestCase):
