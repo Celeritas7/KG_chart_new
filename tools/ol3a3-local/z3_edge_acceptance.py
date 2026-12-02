@@ -131,10 +131,19 @@ class EdgeLocal(Local):
             folder.mkdir()
             for name, data in self.sources[slug].items():
                 (folder / name).write_bytes(data)
-            # Test-only package metadata enables npm: resolution in the CLI
-            # runtime. The actual TS entrypoint and all imports remain exact.
-            (folder / 'package.json').write_text(json.dumps(
-                {'private': True, 'dependencies': {'@supabase/supabase-js': sdk}}) + '\n')
+            # The pinned Edge runtime selects BYONM (manual node_modules)
+            # if a package.json is discovered without a nodeModulesDir mode.
+            # Our source bind is read-only and has no installed node_modules.
+            # Use Deno's managed global npm cache instead. Direct npm:
+            # imports retain the exact reviewed SDK versions; no TS edits.
+            entry = self.sources[slug]['ol3-entry.ts'].decode('utf-8')
+            require(entry.count('npm:@supabase/supabase-js@' + sdk) == 1,
+                    'Reviewed SDK import missing')
+            (folder / 'deno.json').write_text(json.dumps(
+                {'nodeModulesDir': 'none', 'lock': False, 'imports': {}}) + '\n')
+            require(not (folder / 'package.json').exists()
+                    and not (folder / 'node_modules').exists(),
+                    'Unreviewed local npm resolution mode')
             lines += [f'[functions.{slug}]', 'enabled = true', 'verify_jwt = false',
                       f'entrypoint = "./functions/{slug}/ol3-entry.ts"', '']
         (directory / '.env').write_text(''.join(k + '=' + v + '\n' for k, v in DUMMY.items()))
@@ -168,9 +177,36 @@ class EdgeLocal(Local):
         config = json.loads(env['SUPABASE_INTERNAL_FUNCTIONS_CONFIG'])
         require(set(config) == set(SLUGS) and all(
             x['verifyJWT'] is False and
-            x['entrypointPath'].endswith('/' + slug + '/ol3-entry.ts')
+            x['entrypointPath'].endswith('/' + slug + '/ol3-entry.ts') and
+            x['importMapPath'].endswith('/' + slug + '/deno.json')
             for slug, x in config.items()), 'Wrong Edge runtime entrypoint/gateway configuration')
+        for slug in SLUGS:
+            folder = self.work / 'supabase/functions' / slug
+            require(json.loads((folder / 'deno.json').read_text()) ==
+                    {'nodeModulesDir': 'none', 'lock': False, 'imports': {}},
+                    'Managed npm cache configuration drift')
+            require(not (folder / 'package.json').exists(), 'BYONM package discovery forbidden')
+        print('OL3A3_Z3A_NPM_CONFIG_PASS: native npm imports, managed Deno cache, no local node_modules', flush=True)
         print('OL3A3_Z3_RUNTIME_CONFIG_PASS: exact explicit entries, handler JWT checks, dummy-only secrets', flush=True)
+
+    def boot_diagnostics(self):
+        # Failure evidence only, before destroying the unique disposable
+        # runtime. Never dump env, inspect output, request bodies or tokens.
+        try:
+            self.edge_inspect()
+            result = self.docker('logs', '--tail', '120', self.edge, check=False)
+            raw = (result.stdout + '\n' + result.stderr)[-16000:]
+            for value in (self.anon, self.secret, self.password, *DUMMY.values()):
+                if value:
+                    raw = raw.replace(value, '[redacted]')
+            raw = re.sub(r'eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+',
+                         '[redacted-jwt]', raw)
+            raw = re.sub(r'(https?://)[^\s/@:]+:[^\s/@]+@', r'\1[redacted]@', raw)
+            print('OL3A3_Z3A_EDGE_DIAGNOSTICS_BEGIN', flush=True)
+            print(raw, flush=True)
+            print('OL3A3_Z3A_EDGE_DIAGNOSTICS_END', flush=True)
+        except Exception as exc:
+            print('OL3A3_Z3A_EDGE_DIAGNOSTICS_UNAVAILABLE: ' + type(exc).__name__, flush=True)
 
     def ns(self, binary, *args):
         require(self.fence_pid is not None and self.edge_inspect()['State']['Pid'] == self.fence_pid,
@@ -247,7 +283,7 @@ class EdgeLocal(Local):
                 obj = {}
             require(res.status == expected and isinstance(obj, dict)
                     and (reason is None or (obj.get('ok') is False and obj.get('reason') == reason)),
-                    f'{slug} {method}: expected HTTP {expected}/{reason}, got {res.status}/{obj.get("reason") if isinstance(obj,dict) else None}')
+                    f'{slug} {method}: expected HTTP {expected}/{reason}, got {res.status}/{obj.get("reason") if isinstance(obj,dict) else None}, runtime_code={obj.get("code") if isinstance(obj,dict) else None}')
             return obj
 
 
@@ -413,6 +449,9 @@ def main():
             local.smoke(ids)
             seed_local(local, sql)
             accept(local, ids)
+        except Exception:
+            local.boot_diagnostics()
+            raise
         finally:
             # Destroying the verified Edge container also destroys its own
             # network namespace and firewall rules. Never touch host rules.
