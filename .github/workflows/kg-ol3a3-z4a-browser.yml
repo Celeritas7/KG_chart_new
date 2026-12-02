@@ -13,8 +13,6 @@ jobs:
   ol3a3-z4a-browser:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-    env:
-      PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/kg-ol3z4-browsers
     steps:
       - uses: actions/checkout@v4
         with:
@@ -27,12 +25,26 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          # This bounded repair changes only workflow registration and its evidence note.
+          if test "$(git merge-base origin/main HEAD)" = "a647abc49266f02b9c78f0aa9879cf43b2d5eaae"; then
+            expected="$(printf '%s\n' 'M	.github/workflows/kg-ol3a3-z4a-browser.yml' 'M	docs/OL-3A3-Z4-BROWSER-OAUTH-REVIEW.md')"
+            test "$(git diff --name-status a647abc49266f02b9c78f0aa9879cf43b2d5eaae HEAD)" = "$expected"
+            git diff --check a647abc49266f02b9c78f0aa9879cf43b2d5eaae HEAD
+          fi
           python3 tools/ol3a3-local/z4a_browser.py --check-source
           node --check tools/ol3a3-local/z4a_browser.mjs
+      - name: Configure runner-local browser path
+        run: |
+          set -euo pipefail
+          test -n "$RUNNER_TEMP"
+          printf 'PLAYWRIGHT_BROWSERS_PATH=%s/kg-ol3z4-browsers\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
       - name: Install locked browser dependencies
         run: |
+          set -euo pipefail
+          test "$PLAYWRIGHT_BROWSERS_PATH" = "$RUNNER_TEMP/kg-ol3z4-browsers"
           npm ci --no-audit --no-fund
           npx --no-install playwright install --with-deps chromium
+          test -d "$PLAYWRIGHT_BROWSERS_PATH"
       - name: Install exact public Supabase CLI
         run: |
           set -euo pipefail
