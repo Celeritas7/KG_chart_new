@@ -1,0 +1,302 @@
+#!/usr/bin/env python3
+"""Z4B private PC-only Google OAuth rehearsal. No CI credentials or hosted links."""
+import argparse
+import getpass
+import json
+import os
+from pathlib import Path
+import re
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import tomllib
+import uuid
+
+from foundation import API, ROOT, Local, once, require
+from z2_acceptance import (REVIEW, ENROLL, LIFECYCLE, HISTORY_TABLES, rpc, login,
+                           selection, state, digest_rows, activate_fixture_only)
+from z4a_browser import check_source as check_previous_source
+
+BASE = '79e1f67506f7460bba56aa89c6873d19a41fda11'
+ORIGIN = 'http://127.0.0.1:3000/'
+CALLBACK = API + '/auth/v1/callback'
+SECRET_ENV = 'KG_Z4B_GOOGLE_CLIENT_SECRET'
+SCRIPT = 'tools/ol3a3-local/z4b_google.mjs'
+EXPECTED = {
+    'tools/ol3a3-local/z4b_google.py', SCRIPT,
+    'tools/ol3a3-local/test_z4b_google.py',
+    '.github/workflows/kg-ol3a3-z4b-google.yml',
+    'docs/OL-3A3-Z4B-LOCAL-GOOGLE.md',
+}
+
+
+def check_source():
+    def git(*args):
+        return subprocess.check_output(['git', *args], cwd=ROOT, text=True)
+    changes = git('diff', '--name-status', BASE, 'HEAD').splitlines()
+    require(set(changes) == {'A\t' + p for p in EXPECTED}, 'Z4B scope drift; use the exact reviewed checkpoint')
+    git('diff', '--check', BASE, 'HEAD')
+    require(subprocess.run(['git', 'diff', '--quiet', 'HEAD'], cwd=ROOT).returncode == 0,
+            'Tracked checkout has unreviewed changes')
+    check_previous_source()
+    print('OL3A3_Z4B_SOURCE_PASS: exact additive scope, inactive bundle and reviewed app unchanged', flush=True)
+
+
+def overlay_config(config, client_id):
+    # Match the CLI v2.76.8 init template exactly. Never accept a URL argument
+    # or a linked/edited project config. Only the private temporary config changes.
+    require(re.fullmatch(r'[A-Za-z0-9_-]{1,160}\.apps\.googleusercontent\.com', client_id) is not None,
+            'Expected a dedicated Google web client ID')
+    before = tomllib.loads(config)
+    auth = before['auth']
+    require(auth['enabled'] and auth['enable_signup'] and auth['enable_refresh_token_rotation']
+            and not auth['enable_anonymous_sign_ins'] and not auth['enable_manual_linking']
+            and 'google' not in auth.get('external', {})
+            and all(not p.get('enabled') for p in auth.get('external', {}).values()),
+            'Unexpected local Auth or provider config')
+    result = once(config, r'(?m)^site_url = "http://127\.0\.0\.1:3000"$',
+                  'site_url = "' + ORIGIN + '"')
+    result = once(result, r'(?m)^additional_redirect_urls = \["https://127\.0\.0\.1:3000"\]$',
+                  'additional_redirect_urls = ["' + ORIGIN + '"]')
+    result += (
+        '\n[auth.external.google]\n'
+        'enabled = true\nclient_id = "' + client_id + '"\n'
+        'secret = "env(' + SECRET_ENV + ')"\n'
+        'redirect_uri = "' + CALLBACK + '"\n'
+        'url = ""\nskip_nonce_check = false\nemail_optional = false\n'
+    )
+    expected = before
+    expected['auth']['site_url'] = ORIGIN
+    expected['auth']['additional_redirect_urls'] = [ORIGIN]
+    expected['auth'].setdefault('external', {})['google'] = {
+        'enabled': True, 'client_id': client_id, 'secret': 'env(' + SECRET_ENV + ')',
+        'redirect_uri': CALLBACK, 'url': '', 'skip_nonce_check': False, 'email_optional': False,
+    }
+    require(tomllib.loads(result) == expected, 'Unexpected config changes')
+    return result
+
+
+class GoogleLocal(Local):
+    def __init__(self, work, client_id, client_secret):
+        super().__init__(work)
+        self._google_id = client_id
+        self._google_secret = client_secret
+
+    def run(self, *args, data=None, timeout=60, check=True):
+        # CLI/Docker/SQL output may include OAuth credentials, real test email
+        # or callback details. Keep it in process memory; never echo stderr.
+        p = super().run(*args, data=data, timeout=timeout, check=False)
+        require(not check or p.returncode == 0, 'Private local subprocess failed: ' + args[0])
+        return p
+
+    def cli(self, *args, **kwargs):
+        command = args[0]
+        if command == 'start':
+            conf = self.work / 'supabase/config.toml'
+            require(self.network_created and self.initialized
+                    and not (self.work / 'supabase/.temp/project-ref').exists(),
+                    'Expected newly initialized unlinked local fixture')
+            conf.write_text(overlay_config(conf.read_text(), self._google_id))
+        if command in ('start', 'status', 'stop'):
+            self.env[SECRET_ENV] = self._google_secret
+        try:
+            return super().cli(*args, **kwargs)
+        finally:
+            self.env.pop(SECRET_ENV, None)
+
+
+def observed(instruction):
+    print('\n' + instruction, flush=True)
+    require(input('Type PASS only after observing the required result (anything else aborts): ').strip() == 'PASS',
+            'Operator did not confirm this observation')
+    print('OL3A3_Z4B_USER_OBSERVED', flush=True)
+
+
+def google_identities(local, expected_emails):
+    # Query only this disposable Auth DB; never print identity data. Do not
+    # interpolate personal email into SQL, shell arguments or diagnostic logs.
+    rows = json.loads(local.pg("""SELECT coalesce(jsonb_agg(jsonb_build_object(
+      'uid',u.id,'email',u.email,'confirmed',u.email_confirmed_at IS NOT NULL,
+      'signed_in',u.last_sign_in_at IS NOT NULL,
+      'provider_email',i.identity_data->>'email',
+      'verified',i.identity_data->>'email_verified')),'[]'::jsonb)
+      FROM auth.users u JOIN auth.identities i ON i.user_id=u.id
+      WHERE i.provider='google';"""))
+    require(len(rows) == len(expected_emails) and
+            {row['email'] for row in rows} == set(expected_emails),
+            'Unexpected Google account inventory; stop without admission')
+    for row in rows:
+        require(row['confirmed'] and row['signed_in'] and row['verified'] == 'true'
+                and row['provider_email'] == row['email']
+                and str(uuid.UUID(row['uid'])) == row['uid'],
+                'Local native Auth Google identity not verified')
+    require(local.pg('SELECT count(*) FROM auth.users;') == str(9 + len(expected_emails)),
+            'Unexpected additional Auth account')
+    return {row['email']: row['uid'] for row in rows}
+
+
+def admit(local, admin, person, lang):
+    a = admin['access']
+    review = rpc(local, a, REVIEW, person)
+    require(review.get('uid') == person['p_uid'] and review.get('actor_id') == admin['uid']
+            and review.get('expected_revision') == 0 and review.get('feature') == 'chart',
+            'Fresh restricted enrollment review mismatch')
+    receipt = rpc(local, a, ENROLL, dict(person, p_review_digest=review['review_digest'],
+                  p_review_reference='Consenting disposable Z4B Google identity',
+                  p_expected_revision=0, **selection(lang, features=False)))
+    require(receipt.get('uid') == person['p_uid'] and receipt.get('actor_id') == admin['uid']
+            and receipt.get('revision') == 1 and receipt.get('state') == 'active'
+            and receipt.get('mode') == 'restricted', 'Restricted enrollment receipt mismatch')
+    require(state(local, a, person)['languages'] == [lang], 'Restricted grant readback mismatch')
+    print('OL3A3_Z4B_LOCAL_ENROLL_PASS: reviewed R1A Chart-only enrollment', flush=True)
+    return receipt['revision']
+
+
+def lifecycle(local, admin, person, rev, dest):
+    args = dict(person, p_expected_revision=rev, p_to_state=dest)
+    if dest == 'active':
+        args.update(selection('my'))
+    receipt = rpc(local, admin['access'], LIFECYCLE, args)
+    require(receipt.get('state') == dest and receipt.get('revision') == rev + 1,
+            'Local lifecycle receipt mismatch')
+    current = state(local, admin['access'], person)
+    require(current.get('state') == dest and current.get('revision') == rev + 1,
+            'Local lifecycle readback mismatch')
+    return rev + 1
+
+
+def start_page(local):
+    # No OAuth secret, account identifier, service key or administrator bearer
+    # is inherited by the browser app server. Only local public anon key via stdin.
+    server = subprocess.Popen(['node', str(ROOT / SCRIPT)], cwd=ROOT, env=local.env,
+                              stdin=subprocess.PIPE, text=True)
+    try:
+        server.stdin.write(json.dumps({'api': API, 'anon': local.anon}))
+        server.stdin.close()
+        for _ in range(60):
+            require(server.poll() is None, 'Local app server exited')
+            try:
+                with local.http.open(ORIGIN + '__z4b-ready', timeout=1) as res:
+                    if res.status == 200 and res.read() == b'Z4B_READY':
+                        return server
+            except OSError:
+                pass
+            time.sleep(1)
+        raise RuntimeError('Private local app server did not become ready')
+    except BaseException:
+        stop_page(server)
+        raise
+
+
+def stop_page(server):
+    if server is not None and server.poll() is None:
+        server.terminate()
+        try:
+            server.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            server.kill()
+            server.wait(timeout=5)
+
+
+def cleanup_manual(local, server, emails):
+    # Attempt both cleanups even if the first one fails. Always release
+    # in-process credential references; no broad Docker cleanup fallback.
+    try:
+        stop_page(server)
+    finally:
+        try:
+            local.cleanup()
+        finally:
+            local._google_secret = ''
+            emails.clear()
+
+
+def run_manual():
+    require(sys.stdin.isatty() and sys.stdout.isatty() and not os.environ.get('GITHUB_ACTIONS')
+            and not os.environ.get('CI'), 'Use an interactive private Linux/WSL terminal, never CI')
+    require(input('Dedicated dev client, two consenting test identities, no hosted project or public exposure. Type APPROVE-Z4B: ')
+            == 'APPROVE-Z4B', 'Manual Google test not approved')
+    require((ROOT / 'node_modules/@supabase/supabase-js/package.json').is_file(),
+            'Install the existing npm lockfile first')
+    with socket.socket() as s:
+        s.bind(('127.0.0.1', 3000))
+    client_id = getpass.getpass('Development web client ID (hidden): ').strip()
+    client_secret = getpass.getpass('Development client secret (hidden): ')
+    require(re.fullmatch(r'[A-Za-z0-9_-]{1,160}\.apps\.googleusercontent\.com', client_id) is not None,
+            'Invalid development client ID format')
+    require(12 <= len(client_secret) <= 512 and not any(c.isspace() for c in client_secret),
+            'Invalid development secret format')
+    emails = [getpass.getpass('Consenting development Google account ' + name + ' email (hidden): ').strip().lower()
+              for name in ('A / Japanese', 'B / Burmese')]
+    require(len(set(emails)) == 2 and all(re.fullmatch(r'[^@\s]+@[^@\s]+', e)
+            and not e.endswith('@example.invalid') for e in emails), 'Two distinct development emails required')
+    with tempfile.TemporaryDirectory(prefix='kg-ol3a3-z4b-') as temp:
+        local = GoogleLocal(Path(temp), client_id, client_secret)
+        del client_id, client_secret
+        server = None
+        try:
+            print('Disposable project: ' + local.project, flush=True)
+            local.start()
+            ids = local.provision()
+            local.pg((ROOT / 'sql/kg-chart-ol3a3-z2a-gateway-conflicts.sql').read_text())
+            local.smoke(ids)
+            # Synthetic activation is still subject to the original nine-fictional-user guard.
+            # It occurs BEFORE any consenting real Google development identity is created.
+            activate_fixture_only(local)
+            history = digest_rows(local, ['public.' + t for t in HISTORY_TABLES])
+            admin = login(local, ids, 'admin')
+            google_identities(local, [])
+            server = start_page(local)
+            print('Open ' + ORIGIN + ' in a fresh private browser window on this PC; no phone/LAN/tunnel.', flush=True)
+            observed('Click Continue with Google, cancel before consent, return to the local page; Check session shows SIGNED OUT and no Chart.')
+            google_identities(local, [])
+            observed('Sign in with development account A through real Google consent/callback. Observe KG Chart unapproved denial, then Check session shows SIGNED OUT.')
+            a_ids = google_identities(local, emails[:1])
+            a = {'p_uid': a_ids[emails[0]], 'p_email': emails[0]}
+            admit(local, admin, a, 'ja')
+            observed('Sign in again with A, select Food. Check session shows GOOGLE CHART JA PASS and actual Japanese-only vocabulary. Reload and repeat check.')
+            observed('Use Refresh session in local test panel. Observe REFRESH ROTATION PASS, then GOOGLE CHART JA PASS.')
+            observed('Sign out. Check session shows SIGNED OUT; reload, verify no Chart. In the SAME private window sign in with account B; observe unapproved denial and SIGNED OUT.')
+            both = google_identities(local, emails)
+            require(both[emails[0]] == a['p_uid'], 'Account A identity changed')
+            b = {'p_uid': both[emails[1]], 'p_email': emails[1]}
+            rev = admit(local, admin, b, 'my')
+            observed('Sign in again with B, select Food. Check session shows GOOGLE CHART MY PASS, Burmese-only vocabulary and no Japanese lesson. Reload and repeat.')
+            rev = lifecycle(local, admin, b, rev, 'disabled')
+            observed('Click Refresh access, verify blocked UI and no old lesson. Check session shows GOOGLE CLOSED PASS (not a transport error).')
+            rev = lifecycle(local, admin, b, rev, 'active')
+            observed('Click Refresh access; select Food and verify GOOGLE CHART MY PASS again.')
+            lifecycle(local, admin, b, rev, 'revoked')
+            observed('Click Refresh access; verify blocked UI and no lesson. Check session shows GOOGLE CLOSED PASS. Sign out, reload, verify SIGNED OUT.')
+            observed('Sign in again with A in the same window, select Food; verify GOOGLE CHART JA PASS. Sign out, reload, verify SIGNED OUT. Close the private window.')
+            google_identities(local, emails)
+            require(digest_rows(local, ['public.' + t for t in HISTORY_TABLES]) == history,
+                    'Retained fixture history changed')
+            require(local.pg("SELECT count(*)=0 FROM kg_chart_ol1b_private.operation_context;") == 't',
+                    'Managed operation context leaked')
+            print('OL3A3_Z4B_MANUAL_OBSERVATIONS_COMPLETE: user-assisted PC observations and local DB receipts; physical devices/hosting separate', flush=True)
+        finally:
+            cleanup_manual(local, server, emails)
+    print('Remove the development OAuth client/test users when finished; do not report credentials or raw browser logs.', flush=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    group = parser.add_mutually_exclusive_group(required=True)
+    group.add_argument('--check-source', action='store_true')
+    group.add_argument('--run-manual', action='store_true')
+    args = parser.parse_args()
+    check_source()
+    if args.run_manual:
+        run_manual()
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except (Exception, KeyboardInterrupt) as exc:
+        # Never print tracebacks or exception contents from real OAuth/DB operations.
+        print('OL3A3_Z4B_STOP: ' + type(exc).__name__ + '; no acceptance claimed', file=sys.stderr)
+        sys.exit(1)
