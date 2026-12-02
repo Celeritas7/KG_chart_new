@@ -1,0 +1,50 @@
+name: KG Chart OL-3A2A - legacy paid pronunciation admission
+on:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  ol3a2a-legacy-pronunciation:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Exact source scope
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          python3 tools/check-ol3a2a-scope.py
+      - name: Fictional Auth and Azure spies; isolated runtime
+        run: |
+          docker run --rm --network none --read-only --tmpfs /tmp:rw,exec,size=64m \
+            --mount type=bind,source="$GITHUB_WORKSPACE",target=/work,readonly --workdir /work \
+            node:24-bookworm-slim node --experimental-strip-types --test tools/tests/ol3a2a-legacy-pronunciation.test.mjs
+      - name: Reviewed inactive bundle and actual snapshot contract (disposable only)
+        run: |
+          set -euo pipefail
+          python3 tools/build-ol3a-review.py --bundle >/tmp/ol3a-inactive.sql
+          echo 'ccb0d6c8c80ad7852a03421bb1b7aaad2c241eaddc458eb3f7375f457c5c9039  /tmp/ol3a-inactive.sql' | sha256sum -c -
+          docker run -d --name kg-ol3a2a-db --network none -e POSTGRES_PASSWORD=synthetic-ci-only -e POSTGRES_DB=kg_ol1a_fixture postgres:17-alpine
+          for i in {1..50}; do
+            if docker exec kg-ol3a2a-db psql -X -At -v ON_ERROR_STOP=1 -U postgres -d kg_ol1a_fixture -c 'SELECT 1' >/dev/null 2>&1; then break; fi
+            sleep 1
+          done
+          pgdb() { docker exec -i kg-ol3a2a-db psql -X -qAt -v ON_ERROR_STOP=1 -U postgres -d kg_ol1a_fixture; }
+          pgdb < tools/tests/ol1a-production-shape.sql
+          pgdb < tools/tests/ol1b-production-shape.sql
+          pgdb < /tmp/ol3a-inactive.sql
+          pgdb < tools/tests/ol3a2a-snapshot.sql
+          test "$(pgdb <<< "SELECT count(*) FROM pg_constraint WHERE conname='kg_ol1a_legacy_only' AND convalidated;")" = 1
+          test "$(pgdb <<< "SELECT count(*) FROM kg_chart_ol1b_private.learners;")" = 0
+      - name: Dispose fictional database
+        if: always()
+        run: docker rm -f kg-ol3a2a-db || true
