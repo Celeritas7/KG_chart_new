@@ -1,0 +1,37 @@
+name: KG Chart OL-3A3-Z4B - private Google OAuth preparation (no credentials)
+on:
+  pull_request:
+    paths:
+      - 'tools/ol3a3-local/z4b_google.py'
+      - 'tools/ol3a3-local/z4b_google.mjs'
+      - 'tools/ol3a3-local/test_z4b_google.py'
+      - '.github/workflows/kg-ol3a3-z4b-google.yml'
+      - 'docs/OL-3A3-Z4B-LOCAL-GOOGLE.md'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  ol3a3-z4b-preparation:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Exact reviewed source and credential-free config tests
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          python3 tools/ol3a3-local/z4b_google.py --check-source
+          python3 -m unittest discover -s tools/ol3a3-local -p test_z4b_google.py
+          node --check tools/ol3a3-local/z4b_google.mjs
+      - name: Compile actual reviewed app and verify loopback server without OAuth
+        run: |
+          set -euo pipefail
+          npm ci --no-audit --no-fund
+          node tools/ol3a3-local/z4b_google.mjs --self-test
+          echo 'OL3A3_Z4B_PREPARATION_PASS: credential-free checks only; actual Google and devices NOT RUN'
