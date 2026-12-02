@@ -14,18 +14,20 @@ import time
 import tomllib
 import uuid
 
-from foundation import API, ROOT, Local, once, require
+from foundation import ROOT, once, require
+from z4b_ports import API, ORIGIN, APP_PORT, DEFAULT_PORTS, PortLocal, require_free_ports
 from z2_acceptance import (REVIEW, ENROLL, LIFECYCLE, HISTORY_TABLES, rpc, login,
                            selection, state, digest_rows, activate_fixture_only)
 from z4a_browser import check_source as check_previous_source
 
 BASE = '79e1f67506f7460bba56aa89c6873d19a41fda11'
-ORIGIN = 'http://127.0.0.1:3000/'
+PORT_BASE = '9505430545d243c144181b1136b26b63eb3897f0'
 CALLBACK = API + '/auth/v1/callback'
 SECRET_ENV = 'KG_Z4B_GOOGLE_CLIENT_SECRET'
 SCRIPT = 'tools/ol3a3-local/z4b_google.mjs'
 EXPECTED = {
     'tools/ol3a3-local/z4b_google.py', SCRIPT,
+    'tools/ol3a3-local/z4b_ports.py',
     'tools/ol3a3-local/test_z4b_google.py',
     '.github/workflows/kg-ol3a3-z4b-google.yml',
     'docs/OL-3A3-Z4B-LOCAL-GOOGLE.md',
@@ -38,6 +40,9 @@ def check_source():
     changes = git('diff', '--name-status', BASE, 'HEAD').splitlines()
     require(set(changes) == {'A\t' + p for p in EXPECTED}, 'Z4B scope drift; use the exact reviewed checkpoint')
     git('diff', '--check', BASE, 'HEAD')
+    patch = git('diff', '--name-status', PORT_BASE, 'HEAD').splitlines()
+    require(set(patch) == {('A\t' if p.endswith('/z4b_ports.py') else 'M\t') + p
+                           for p in EXPECTED}, 'Z4B-R1 patch scope drift')
     require(subprocess.run(['git', 'diff', '--quiet', 'HEAD'], cwd=ROOT).returncode == 0,
             'Tracked checkout has unreviewed changes')
     check_previous_source()
@@ -78,7 +83,7 @@ def overlay_config(config, client_id):
     return result
 
 
-class GoogleLocal(Local):
+class GoogleLocal(PortLocal):
     def __init__(self, work, client_id, client_secret):
         super().__init__(work)
         self._google_id = client_id
@@ -220,8 +225,7 @@ def run_manual():
             == 'APPROVE-Z4B', 'Manual Google test not approved')
     require((ROOT / 'node_modules/@supabase/supabase-js/package.json').is_file(),
             'Install the existing npm lockfile first')
-    with socket.socket() as s:
-        s.bind(('127.0.0.1', 3000))
+    require_free_ports()
     client_id = getpass.getpass('Development web client ID (hidden): ').strip()
     client_secret = getpass.getpass('Development client secret (hidden): ')
     require(re.fullmatch(r'[A-Za-z0-9_-]{1,160}\.apps\.googleusercontent\.com', client_id) is not None,
@@ -282,21 +286,70 @@ def run_manual():
     print('Remove the development OAuth client/test users when finished; do not report credentials or raw browser logs.', flush=True)
 
 
+def check_ports_local():
+    # This automated check runs only on disposable GitHub-hosted runners,
+    # not the user's machine. Hold the old ports as a simulated second app;
+    # the actual native KG stack must not touch or require them.
+    from contextlib import ExitStack
+    require(os.environ.get('GITHUB_ACTIONS') == 'true'
+            and os.environ.get('RUNNER_ENVIRONMENT') == 'github-hosted',
+            'Native coexistence test is restricted to disposable CI')
+    with ExitStack() as stack:
+        sentinels = []
+        for port in sorted(DEFAULT_PORTS):
+            s = stack.enter_context(socket.socket())
+            s.bind(('127.0.0.1', port))
+            s.listen(4)
+            sentinels.append(s)
+        with tempfile.TemporaryDirectory(prefix='kg-ol3a3-z4b-r1-ci-') as temp:
+            local = PortLocal(Path(temp))
+            server = None
+            try:
+                local.start()
+                ids = local.provision()
+                local.pg((ROOT / 'sql/kg-chart-ol3a3-z2a-gateway-conflicts.sql').read_text())
+                local.smoke(ids)
+                activate_fixture_only(local)
+                server = start_page(local)
+                with local.http.open(ORIGIN + '__z4b-ready', timeout=5) as res:
+                    require(res.status == 200 and res.read() == b'Z4B_READY',
+                            'Alternate local app did not respond')
+                require(all(s.getsockname()[1] in DEFAULT_PORTS for s in sentinels),
+                        'Default-port sentinel missing')
+                print('OL3A3_Z4B_R1_COEXISTENCE_PASS: real alternate native stack, HTTP smoke and app; old ports occupied', flush=True)
+            finally:
+                cleanup_manual(local, server, [])
+        for s in sentinels:
+            with socket.socket() as probe:
+                probe.settimeout(2)
+                require(probe.connect_ex(s.getsockname()) == 0,
+                        'Default-port sentinel no longer reachable after cleanup')
+            c, _ = s.accept()
+            c.close()
+        print('OL3A3_Z4B_R1_CLEANUP_PASS: default-port listeners preserved; KG stack removed', flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument('--check-source', action='store_true')
     group.add_argument('--run-manual', action='store_true')
+    group.add_argument('--check-ports-local', action='store_true')
     args = parser.parse_args()
     check_source()
     if args.run_manual:
         run_manual()
+    elif args.check_ports_local:
+        check_ports_local()
 
 
 if __name__ == '__main__':
     try:
         main()
     except (Exception, KeyboardInterrupt) as exc:
-        # Never print tracebacks or exception contents from real OAuth/DB operations.
+        # Source-only checks run before any credential prompts. Preserve the
+        # exact diagnostic there; never print raw manual OAuth/DB exceptions.
+        if sys.argv[1:] == ['--check-source']:
+            print('OL3A3_Z4B_SOURCE_STOP: ' + str(exc), file=sys.stderr)
         print('OL3A3_Z4B_STOP: ' + type(exc).__name__ + '; no acceptance claimed', file=sys.stderr)
         sys.exit(1)
