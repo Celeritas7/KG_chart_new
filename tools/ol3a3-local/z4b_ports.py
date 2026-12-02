@@ -39,8 +39,11 @@ def overlay_ports(config):
     for section, key, old, new in PORT_FIELDS:
         table = expected
         for part in section.split('.'):
+            require(isinstance(table, dict) and part in table,
+                    'Missing CLI init section: ' + section)
             table = table[part]
-        require(table[key] == old, 'Unexpected CLI init port field: ' + section + '.' + key)
+        require(isinstance(table, dict) and table.get(key) == old,
+                'Unexpected CLI init port field: ' + section + '.' + key)
         # Match exactly one active assignment in the specific TOML section.
         pattern = (r'(?m)(^\[' + re.escape(section) + r'\]\n'
                    r'(?:(?!^\[)[\s\S])*?^' + key + r' = )' + str(old) + '$')
