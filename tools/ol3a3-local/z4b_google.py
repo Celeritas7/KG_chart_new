@@ -16,13 +16,14 @@ import uuid
 
 from foundation import ROOT, once, require
 from z4b_ports import API, ORIGIN, APP_PORT, DEFAULT_PORTS, PortLocal, require_free_ports
-from z2_acceptance import (REVIEW, ENROLL, LIFECYCLE, HISTORY_TABLES, rpc, login,
-                           selection, state, digest_rows, activate_fixture_only)
+from z2_acceptance import (REVIEW, ENROLL, LIFECYCLE, STATE, HISTORY_TABLES, rpc, login,
+                           refresh_session, selection, state, digest_rows, activate_fixture_only)
 from z4a_browser import check_source as check_previous_source
 
 BASE = '79e1f67506f7460bba56aa89c6873d19a41fda11'
 PORT_BASE = '9505430545d243c144181b1136b26b63eb3897f0'
 DIAGNOSTIC_BASE = 'c3d70e039de5c0e3dbc2035ed91842e3177da85e'
+MANUAL_SESSION_BASE = 'e6a6b333df5179d1463a40b37418731c8b48b705'
 DIAGNOSTIC_PATHS = {
     'tools/ol3a3-local/z4b_google.py',
     'tools/ol3a3-local/test_z4b_google.py',
@@ -38,11 +39,32 @@ EXPECTED = {
     '.github/workflows/kg-ol3a3-z4b-google.yml',
     'docs/OL-3A3-Z4B-LOCAL-GOOGLE.md',
 }
-STAGES = frozenset({
-    'STACK_START', 'PROVISION', 'FIXTURE_CORRECTION', 'HTTP_SMOKE',
-    'FIXTURE_ACTIVATION', 'HISTORY_CHECK', 'ADMIN_LOGIN', 'IDENTITY_CHECK',
-    'APP_START', 'USER_OBSERVATIONS', 'FINAL_CHECKS', 'PAGE_STOP', 'STACK_STOP',
+LIFECYCLE_STAGES = {
+    'disabled': 'LIFECYCLE_DISABLE',
+    'active': 'LIFECYCLE_RESTORE',
+    'revoked': 'LIFECYCLE_REVOKE',
+}
+HTTP_STAGES = frozenset({
+    'ADMIN_LOGIN', 'ADMIN_REFRESH', 'ENROLL_REVIEW', 'ENROLL_APPLY', 'ENROLL_READBACK',
+    *LIFECYCLE_STAGES.values(),
+    *(stage + '_READBACK' for stage in LIFECYCLE_STAGES.values()),
 })
+STAGES = HTTP_STAGES | frozenset({
+    'STACK_START', 'PROVISION', 'FIXTURE_CORRECTION', 'HTTP_SMOKE',
+    'FIXTURE_ACTIVATION', 'HISTORY_CHECK', 'IDENTITY_CHECK',
+    'APP_START', 'USER_OBSERVATIONS', 'FINAL_CHECKS', 'PAGE_STOP', 'STACK_STOP',
+    'GOOGLE_INVENTORY', 'GOOGLE_ACCOUNT_SET', 'GOOGLE_IDENTITY_VERIFY',
+    'GOOGLE_ACCOUNT_COUNT', 'ACCOUNT_A_CONTINUITY', 'ENROLL_RECEIPT',
+})
+REQUESTS = {
+    ('POST', '/auth/v1/token?grant_type=password'): 'AUTH_LOGIN',
+    ('POST', '/auth/v1/token?grant_type=refresh_token'): 'AUTH_REFRESH',
+    ('GET', '/auth/v1/user'): 'AUTH_USER',
+    ('POST', '/rest/v1/rpc/' + REVIEW): 'ENROLL_REVIEW',
+    ('POST', '/rest/v1/rpc/' + ENROLL): 'ENROLL_APPLY',
+    ('POST', '/rest/v1/rpc/' + LIFECYCLE): 'LIFECYCLE_APPLY',
+    ('POST', '/rest/v1/rpc/' + STATE): 'ACCESS_READBACK',
+}
 COMMANDS = {
     ('supabase', '--version'): 'SUPABASE_VERSION',
     ('supabase', 'init'): 'SUPABASE_INIT',
@@ -108,6 +130,9 @@ def check_source():
     diagnostic_patch = git('diff', '--name-status', DIAGNOSTIC_BASE, 'HEAD').splitlines()
     require(set(diagnostic_patch) == {'M\t' + p for p in DIAGNOSTIC_PATHS},
             'Z4B-R2 diagnostic patch scope drift')
+    manual_patch = git('diff', '--name-status', MANUAL_SESSION_BASE, 'HEAD').splitlines()
+    require(set(manual_patch) == {'M\t' + p for p in DIAGNOSTIC_PATHS},
+            'Z4B-R3 manual session patch scope drift')
     require(subprocess.run(['git', 'diff', '--quiet', 'HEAD'], cwd=ROOT).returncode == 0,
             'Tracked checkout has unreviewed changes')
     check_previous_source()
@@ -181,6 +206,20 @@ class GoogleLocal(PortLocal):
         require(not check or p.returncode == 0, 'Private local subprocess failed')
         return p
 
+    def request(self, method, path, *, key, bearer=None, body=None):
+        # Preserve PortLocal's per-request loopback/container verification.
+        # Only administrative requests expect HTTP 200; smoke tests include
+        # deliberate denials and must not produce failure diagnostics here.
+        result = super().request(method, path, key=key, bearer=bearer, body=body)
+        status = result[0]
+        stage = safe_stage(self._stage)
+        if stage in HTTP_STAGES and (type(status) is not int or status != 200):
+            code = str(status) if type(status) is int and 100 <= status <= 599 else 'UNAVAILABLE'
+            request = REQUESTS.get((method, path), 'LOCAL_REQUEST')
+            emit_diagnostic('OL3A3_Z4B_HTTP_STOP: stage=' + stage + ' request=' + request
+                            + ' status=' + code, error=True)
+        return result
+
     def cli(self, *args, **kwargs):
         command = args[0]
         if command == 'start':
@@ -197,7 +236,8 @@ class GoogleLocal(PortLocal):
             self.env.pop(SECRET_ENV, None)
 
 
-def observed(instruction):
+def observed(local, instruction):
+    set_stage(local, 'USER_OBSERVATIONS')
     print('\n' + instruction, flush=True)
     require(input('Type PASS only after observing the required result (anything else aborts): ').strip() == 'PASS',
             'Operator did not confirm this observation')
@@ -207,6 +247,7 @@ def observed(instruction):
 def google_identities(local, expected_emails):
     # Query only this disposable Auth DB; never print identity data. Do not
     # interpolate personal email into SQL, shell arguments or diagnostic logs.
+    set_stage(local, 'GOOGLE_INVENTORY')
     rows = json.loads(local.pg("""SELECT coalesce(jsonb_agg(jsonb_build_object(
       'uid',u.id,'email',u.email,'confirmed',u.email_confirmed_at IS NOT NULL,
       'signed_in',u.last_sign_in_at IS NOT NULL,
@@ -214,43 +255,64 @@ def google_identities(local, expected_emails):
       'verified',i.identity_data->>'email_verified')),'[]'::jsonb)
       FROM auth.users u JOIN auth.identities i ON i.user_id=u.id
       WHERE i.provider='google';"""))
+    set_stage(local, 'GOOGLE_ACCOUNT_SET')
     require(len(rows) == len(expected_emails) and
             {row['email'] for row in rows} == set(expected_emails),
             'Unexpected Google account inventory; stop without admission')
+    set_stage(local, 'GOOGLE_IDENTITY_VERIFY')
     for row in rows:
         require(row['confirmed'] and row['signed_in'] and row['verified'] == 'true'
                 and row['provider_email'] == row['email']
                 and str(uuid.UUID(row['uid'])) == row['uid'],
                 'Local native Auth Google identity not verified')
+    set_stage(local, 'GOOGLE_ACCOUNT_COUNT')
     require(local.pg('SELECT count(*) FROM auth.users;') == str(9 + len(expected_emails)),
             'Unexpected additional Auth account')
     return {row['email']: row['uid'] for row in rows}
 
 
+def refresh_admin(local, admin):
+    # Human observations can outlive the separate fictional administrator's
+    # access token. Reuse the strict native Auth identity/session/rotation
+    # checks; retain the latest credentials only after they all pass. A failed
+    # refresh aborts the run, and no administrative write is retried.
+    set_stage(local, 'ADMIN_REFRESH')
+    admin.update(refresh_session(local, admin))
+
+
 def admit(local, admin, person, lang):
+    refresh_admin(local, admin)
     a = admin['access']
+    set_stage(local, 'ENROLL_REVIEW')
     review = rpc(local, a, REVIEW, person)
     require(review.get('uid') == person['p_uid'] and review.get('actor_id') == admin['uid']
             and review.get('expected_revision') == 0 and review.get('feature') == 'chart',
             'Fresh restricted enrollment review mismatch')
+    set_stage(local, 'ENROLL_APPLY')
     receipt = rpc(local, a, ENROLL, dict(person, p_review_digest=review['review_digest'],
                   p_review_reference='Consenting disposable Z4B Google identity',
                   p_expected_revision=0, **selection(lang, features=False)))
+    set_stage(local, 'ENROLL_RECEIPT')
     require(receipt.get('uid') == person['p_uid'] and receipt.get('actor_id') == admin['uid']
             and receipt.get('revision') == 1 and receipt.get('state') == 'active'
             and receipt.get('mode') == 'restricted', 'Restricted enrollment receipt mismatch')
+    set_stage(local, 'ENROLL_READBACK')
     require(state(local, a, person)['languages'] == [lang], 'Restricted grant readback mismatch')
     print('OL3A3_Z4B_LOCAL_ENROLL_PASS: reviewed R1A Chart-only enrollment', flush=True)
     return receipt['revision']
 
 
 def lifecycle(local, admin, person, rev, dest):
+    require(dest in LIFECYCLE_STAGES, 'Unexpected local lifecycle destination')
+    refresh_admin(local, admin)
     args = dict(person, p_expected_revision=rev, p_to_state=dest)
     if dest == 'active':
         args.update(selection('my'))
+    set_stage(local, LIFECYCLE_STAGES[dest])
     receipt = rpc(local, admin['access'], LIFECYCLE, args)
     require(receipt.get('state') == dest and receipt.get('revision') == rev + 1,
             'Local lifecycle receipt mismatch')
+    set_stage(local, LIFECYCLE_STAGES[dest] + '_READBACK')
     current = state(local, admin['access'], person)
     require(current.get('state') == dest and current.get('revision') == rev + 1,
             'Local lifecycle readback mismatch')
@@ -369,30 +431,30 @@ def run_manual():
             set_stage(local, 'APP_START')
             server = start_page(local)
             print('Open ' + ORIGIN + ' in a fresh private browser window on this PC; no phone/LAN/tunnel.', flush=True)
-            set_stage(local, 'USER_OBSERVATIONS')
-            observed('Click Continue with Google, cancel before consent, return to the local page; Check session shows SIGNED OUT and no Chart.')
+            observed(local, 'Click Continue with Google, cancel before consent, return to the local page; Check session shows SIGNED OUT and no Chart.')
             google_identities(local, [])
-            observed('Sign in with development account A through real Google consent/callback. Observe KG Chart unapproved denial, then Check session shows SIGNED OUT.')
+            observed(local, 'Sign in with development account A through real Google consent/callback. Observe KG Chart unapproved denial, then Check session shows SIGNED OUT.')
             a_ids = google_identities(local, emails[:1])
             a = {'p_uid': a_ids[emails[0]], 'p_email': emails[0]}
             admit(local, admin, a, 'ja')
-            observed('Sign in again with A, select Food. Check session shows GOOGLE CHART JA PASS and actual Japanese-only vocabulary. Reload and repeat check.')
-            observed('Use Refresh session in local test panel. Observe REFRESH ROTATION PASS, then GOOGLE CHART JA PASS.')
-            observed('Sign out. Check session shows SIGNED OUT; reload, verify no Chart. In the SAME private window sign in with account B; observe unapproved denial and SIGNED OUT.')
+            observed(local, 'Sign in again with A, select Food. Check session shows GOOGLE CHART JA PASS and actual Japanese-only vocabulary. Reload and repeat check.')
+            observed(local, 'Use Refresh session in local test panel. Observe REFRESH ROTATION PASS. Reselect Food and wait for the vocabulary cards, then use Check session and observe GOOGLE CHART JA PASS.')
+            observed(local, 'Sign out. Check session shows SIGNED OUT; reload, verify no Chart. In the SAME private window sign in with account B; observe unapproved denial and SIGNED OUT.')
             both = google_identities(local, emails)
+            set_stage(local, 'ACCOUNT_A_CONTINUITY')
             require(both[emails[0]] == a['p_uid'], 'Account A identity changed')
             b = {'p_uid': both[emails[1]], 'p_email': emails[1]}
             rev = admit(local, admin, b, 'my')
-            observed('Sign in again with B, select Food. Check session shows GOOGLE CHART MY PASS, Burmese-only vocabulary and no Japanese lesson. Reload and repeat.')
+            observed(local, 'Sign in again with B, select Food. Check session shows GOOGLE CHART MY PASS, Burmese-only vocabulary and no Japanese lesson. Reload and repeat.')
             rev = lifecycle(local, admin, b, rev, 'disabled')
-            observed('Click Refresh access, verify blocked UI and no old lesson. Check session shows GOOGLE CLOSED PASS (not a transport error).')
+            observed(local, 'Click Refresh access, verify blocked UI and no old lesson. Check session shows GOOGLE CLOSED PASS (not a transport error).')
             rev = lifecycle(local, admin, b, rev, 'active')
-            observed('Click Refresh access; select Food and verify GOOGLE CHART MY PASS again.')
+            observed(local, 'Click Refresh access; select Food and verify GOOGLE CHART MY PASS again.')
             lifecycle(local, admin, b, rev, 'revoked')
-            observed('Click Refresh access; verify blocked UI and no lesson. Check session shows GOOGLE CLOSED PASS. Sign out, reload, verify SIGNED OUT.')
-            observed('Sign in again with A in the same window, select Food; verify GOOGLE CHART JA PASS. Sign out, reload, verify SIGNED OUT. Close the private window.')
-            set_stage(local, 'FINAL_CHECKS')
+            observed(local, 'Click Refresh access; verify blocked UI and no lesson. Check session shows GOOGLE CLOSED PASS. Sign out, reload, verify SIGNED OUT.')
+            observed(local, 'Sign in again with A in the same window, select Food; verify GOOGLE CHART JA PASS. Sign out, reload, verify SIGNED OUT. Close the private window.')
             google_identities(local, emails)
+            set_stage(local, 'FINAL_CHECKS')
             require(digest_rows(local, ['public.' + t for t in HISTORY_TABLES]) == history,
                     'Retained fixture history changed')
             require(local.pg("SELECT count(*)=0 FROM kg_chart_ol1b_private.operation_context;") == 't',
@@ -432,6 +494,10 @@ def check_ports_local():
                 local.pg((ROOT / 'sql/kg-chart-ol3a3-z2a-gateway-conflicts.sql').read_text())
                 local.smoke(ids)
                 activate_fixture_only(local)
+                admin = login(local, ids, 'admin')
+                refresh_admin(local, admin)
+                refresh_admin(local, admin)
+                print('OL3A3_Z4B_R3_ADMIN_REFRESH_PASS: fictional administrator native identity, session continuity and consecutive rotation; no Google', flush=True)
                 server = start_page(local)
                 with local.http.open(ORIGIN + '__z4b-ready', timeout=5) as res:
                     require(res.status == 200 and res.read() == b'Z4B_READY',
