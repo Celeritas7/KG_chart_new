@@ -22,6 +22,12 @@ from z4a_browser import check_source as check_previous_source
 
 BASE = '79e1f67506f7460bba56aa89c6873d19a41fda11'
 PORT_BASE = '9505430545d243c144181b1136b26b63eb3897f0'
+DIAGNOSTIC_BASE = 'c3d70e039de5c0e3dbc2035ed91842e3177da85e'
+DIAGNOSTIC_PATHS = {
+    'tools/ol3a3-local/z4b_google.py',
+    'tools/ol3a3-local/test_z4b_google.py',
+    'docs/OL-3A3-Z4B-LOCAL-GOOGLE.md',
+}
 CALLBACK = API + '/auth/v1/callback'
 SECRET_ENV = 'KG_Z4B_GOOGLE_CLIENT_SECRET'
 SCRIPT = 'tools/ol3a3-local/z4b_google.mjs'
@@ -32,6 +38,62 @@ EXPECTED = {
     '.github/workflows/kg-ol3a3-z4b-google.yml',
     'docs/OL-3A3-Z4B-LOCAL-GOOGLE.md',
 }
+STAGES = frozenset({
+    'STACK_START', 'PROVISION', 'FIXTURE_CORRECTION', 'HTTP_SMOKE',
+    'FIXTURE_ACTIVATION', 'HISTORY_CHECK', 'ADMIN_LOGIN', 'IDENTITY_CHECK',
+    'APP_START', 'USER_OBSERVATIONS', 'FINAL_CHECKS', 'PAGE_STOP', 'STACK_STOP',
+})
+COMMANDS = {
+    ('supabase', '--version'): 'SUPABASE_VERSION',
+    ('supabase', 'init'): 'SUPABASE_INIT',
+    ('supabase', 'start'): 'SUPABASE_START',
+    ('supabase', 'status'): 'SUPABASE_STATUS',
+    ('supabase', 'stop'): 'SUPABASE_STOP',
+    ('docker', 'info'): 'DOCKER_INFO',
+    ('docker', 'network', 'create'): 'DOCKER_NETWORK_CREATE',
+    ('docker', 'network', 'inspect'): 'DOCKER_NETWORK_INSPECT',
+    ('docker', 'network', 'rm'): 'DOCKER_NETWORK_REMOVE',
+    ('docker', 'inspect'): 'DOCKER_CONTAINER_INSPECT',
+    ('docker', 'exec'): 'DATABASE_SQL',
+    ('docker', 'ps'): 'DOCKER_CONTAINER_LIST',
+    ('docker', 'volume', 'ls'): 'DOCKER_VOLUME_LIST',
+}
+
+
+def safe_stage(stage):
+    return stage if type(stage) is str and stage in STAGES else 'LOCAL_OPERATION'
+
+
+def emit_diagnostic(message, *, error=False):
+    # A disconnected terminal must not prevent cleanup or replace its cause.
+    try:
+        print(message, file=sys.stderr if error else sys.stdout, flush=True)
+    except (OSError, ValueError):
+        pass
+
+
+def set_stage(local, stage):
+    require(stage in STAGES, 'Unknown private local stage')
+    local._stage = stage
+    emit_diagnostic('OL3A3_Z4B_STAGE: ' + stage)
+
+
+def failure_reason(exc):
+    # Never format an exception: TimeoutExpired can carry command/output secrets.
+    for kind, label in ((subprocess.TimeoutExpired, 'TIMEOUT'),
+                        (KeyboardInterrupt, 'INTERRUPTED'),
+                        (FileNotFoundError, 'EXECUTABLE_OR_FILE_MISSING'),
+                        (PermissionError, 'PERMISSION_DENIED'),
+                        (OSError, 'OS_ERROR'), (RuntimeError, 'RUNTIME_ERROR')):
+        if isinstance(exc, kind):
+            return label
+    return 'LOCAL_FAILURE'
+
+
+def report_failure(stage, exc, *, cleanup=False):
+    marker = 'OL3A3_Z4B_CLEANUP_STOP' if cleanup else 'OL3A3_Z4B_STAGE_STOP'
+    emit_diagnostic(marker + ': stage=' + safe_stage(stage) + ' reason=' + failure_reason(exc),
+                    error=True)
 
 
 def check_source():
@@ -43,6 +105,9 @@ def check_source():
     patch = git('diff', '--name-status', PORT_BASE, 'HEAD').splitlines()
     require(set(patch) == {('A\t' if p.endswith('/z4b_ports.py') else 'M\t') + p
                            for p in EXPECTED}, 'Z4B-R1 patch scope drift')
+    diagnostic_patch = git('diff', '--name-status', DIAGNOSTIC_BASE, 'HEAD').splitlines()
+    require(set(diagnostic_patch) == {'M\t' + p for p in DIAGNOSTIC_PATHS},
+            'Z4B-R2 diagnostic patch scope drift')
     require(subprocess.run(['git', 'diff', '--quiet', 'HEAD'], cwd=ROOT).returncode == 0,
             'Tracked checkout has unreviewed changes')
     check_previous_source()
@@ -88,12 +153,32 @@ class GoogleLocal(PortLocal):
         super().__init__(work)
         self._google_id = client_id
         self._google_secret = client_secret
+        self._stage = 'LOCAL_OPERATION'
 
     def run(self, *args, data=None, timeout=60, check=True):
         # CLI/Docker/SQL output may include OAuth credentials, real test email
         # or callback details. Keep it in process memory; never echo stderr.
-        p = super().run(*args, data=data, timeout=timeout, check=False)
-        require(not check or p.returncode == 0, 'Private local subprocess failed: ' + args[0])
+        command = next((label for prefix, label in COMMANDS.items()
+                        if args[:len(prefix)] == prefix), 'LOCAL_SUBPROCESS')
+        stage = safe_stage(self._stage)
+        limit = (format(timeout, 'g') if type(timeout) in (int, float)
+                 and 0 <= timeout <= 3600 else 'UNAVAILABLE')
+        detail = 'stage=' + stage + ' command=' + command + ' timeout_s=' + limit
+        if stage == 'STACK_START':
+            emit_diagnostic('OL3A3_Z4B_COMMAND_BEGIN: ' + detail)
+        try:
+            p = super().run(*args, data=data, timeout=timeout, check=False)
+        except (Exception, KeyboardInterrupt) as exc:
+            emit_diagnostic('OL3A3_Z4B_COMMAND_STOP: ' + detail + ' reason=' + failure_reason(exc),
+                            error=True)
+            raise
+        # A missing network is expected at the end of cleanup (check=False).
+        # A failed scoped stop still needs a diagnostic before cleanup rejects it.
+        if p.returncode and (check or command == 'SUPABASE_STOP'):
+            code = str(p.returncode) if type(p.returncode) is int else 'UNAVAILABLE'
+            emit_diagnostic('OL3A3_Z4B_COMMAND_STOP: ' + detail + ' reason=EXIT exit_code=' + code,
+                            error=True)
+        require(not check or p.returncode == 0, 'Private local subprocess failed')
         return p
 
     def cli(self, *args, **kwargs):
@@ -177,6 +262,7 @@ def start_page(local):
     # is inherited by the browser app server. Only local public anon key via stdin.
     server = subprocess.Popen(['node', str(ROOT / SCRIPT)], cwd=ROOT, env=local.env,
                               stdin=subprocess.PIPE, text=True)
+    local._page_server = server
     try:
         server.stdin.write(json.dumps({'api': API, 'anon': local.anon}))
         server.stdin.close()
@@ -191,7 +277,12 @@ def start_page(local):
             time.sleep(1)
         raise RuntimeError('Private local app server did not become ready')
     except BaseException:
-        stop_page(server)
+        try:
+            stop_page(server)
+            local._page_server = None
+        except (Exception, KeyboardInterrupt) as exc:
+            # Keep the handle for the outer cleanup; preserve the startup error.
+            report_failure('PAGE_STOP', exc, cleanup=True)
         raise
 
 
@@ -205,17 +296,31 @@ def stop_page(server):
             server.wait(timeout=5)
 
 
-def cleanup_manual(local, server, emails):
+def cleanup_manual(local, server, emails, *, primary_failure=False):
     # Attempt both cleanups even if the first one fails. Always release
     # in-process credential references; no broad Docker cleanup fallback.
+    failure = None
+    if server is None:
+        server = vars(local).get('_page_server')
     try:
-        stop_page(server)
+        for stage, action in (('PAGE_STOP', lambda: stop_page(server)),
+                              ('STACK_STOP', local.cleanup)):
+            set_stage(local, stage)
+            try:
+                action()
+                if stage == 'PAGE_STOP':
+                    local._page_server = None
+            except (Exception, KeyboardInterrupt) as exc:
+                report_failure(stage, exc, cleanup=True)
+                if failure is None:
+                    failure = exc
     finally:
-        try:
-            local.cleanup()
-        finally:
-            local._google_secret = ''
-            emails.clear()
+        local._google_id = ''
+        local._google_secret = ''
+        local.env.pop(SECRET_ENV, None)
+        emails.clear()
+    if failure is not None and not primary_failure:
+        raise failure
 
 
 def run_manual():
@@ -240,20 +345,31 @@ def run_manual():
         local = GoogleLocal(Path(temp), client_id, client_secret)
         del client_id, client_secret
         server = None
+        failed = False
         try:
             print('Disposable project: ' + local.project, flush=True)
+            set_stage(local, 'STACK_START')
             local.start()
+            set_stage(local, 'PROVISION')
             ids = local.provision()
+            set_stage(local, 'FIXTURE_CORRECTION')
             local.pg((ROOT / 'sql/kg-chart-ol3a3-z2a-gateway-conflicts.sql').read_text())
+            set_stage(local, 'HTTP_SMOKE')
             local.smoke(ids)
             # Synthetic activation is still subject to the original nine-fictional-user guard.
             # It occurs BEFORE any consenting real Google development identity is created.
+            set_stage(local, 'FIXTURE_ACTIVATION')
             activate_fixture_only(local)
+            set_stage(local, 'HISTORY_CHECK')
             history = digest_rows(local, ['public.' + t for t in HISTORY_TABLES])
+            set_stage(local, 'ADMIN_LOGIN')
             admin = login(local, ids, 'admin')
+            set_stage(local, 'IDENTITY_CHECK')
             google_identities(local, [])
+            set_stage(local, 'APP_START')
             server = start_page(local)
             print('Open ' + ORIGIN + ' in a fresh private browser window on this PC; no phone/LAN/tunnel.', flush=True)
+            set_stage(local, 'USER_OBSERVATIONS')
             observed('Click Continue with Google, cancel before consent, return to the local page; Check session shows SIGNED OUT and no Chart.')
             google_identities(local, [])
             observed('Sign in with development account A through real Google consent/callback. Observe KG Chart unapproved denial, then Check session shows SIGNED OUT.')
@@ -275,14 +391,19 @@ def run_manual():
             lifecycle(local, admin, b, rev, 'revoked')
             observed('Click Refresh access; verify blocked UI and no lesson. Check session shows GOOGLE CLOSED PASS. Sign out, reload, verify SIGNED OUT.')
             observed('Sign in again with A in the same window, select Food; verify GOOGLE CHART JA PASS. Sign out, reload, verify SIGNED OUT. Close the private window.')
+            set_stage(local, 'FINAL_CHECKS')
             google_identities(local, emails)
             require(digest_rows(local, ['public.' + t for t in HISTORY_TABLES]) == history,
                     'Retained fixture history changed')
             require(local.pg("SELECT count(*)=0 FROM kg_chart_ol1b_private.operation_context;") == 't',
                     'Managed operation context leaked')
             print('OL3A3_Z4B_MANUAL_OBSERVATIONS_COMPLETE: user-assisted PC observations and local DB receipts; physical devices/hosting separate', flush=True)
+        except (Exception, KeyboardInterrupt) as exc:
+            failed = True
+            report_failure(local._stage, exc)
+            raise
         finally:
-            cleanup_manual(local, server, emails)
+            cleanup_manual(local, server, emails, primary_failure=failed)
     print('Remove the development OAuth client/test users when finished; do not report credentials or raw browser logs.', flush=True)
 
 
@@ -304,6 +425,7 @@ def check_ports_local():
         with tempfile.TemporaryDirectory(prefix='kg-ol3a3-z4b-r1-ci-') as temp:
             local = PortLocal(Path(temp))
             server = None
+            failed = False
             try:
                 local.start()
                 ids = local.provision()
@@ -317,8 +439,11 @@ def check_ports_local():
                 require(all(s.getsockname()[1] in DEFAULT_PORTS for s in sentinels),
                         'Default-port sentinel missing')
                 print('OL3A3_Z4B_R1_COEXISTENCE_PASS: real alternate native stack, HTTP smoke and app; old ports occupied', flush=True)
+            except (Exception, KeyboardInterrupt):
+                failed = True
+                raise
             finally:
-                cleanup_manual(local, server, [])
+                cleanup_manual(local, server, [], primary_failure=failed)
         for s in sentinels:
             with socket.socket() as probe:
                 probe.settimeout(2)

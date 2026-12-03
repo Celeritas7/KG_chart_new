@@ -1,10 +1,16 @@
-"""Credential-free config tests. Never start Docker or contact Google."""
+"""Credential-free config and failure tests. Never start Docker or contact Google."""
+from contextlib import ExitStack, redirect_stderr, redirect_stdout
+import io
+from pathlib import Path
+import subprocess
+import tempfile
 import unittest
 import tomllib
 
 from unittest.mock import Mock, patch
 
-from z4b_google import overlay_config, ORIGIN, CALLBACK, SECRET_ENV, cleanup_manual
+from z4b_google import (overlay_config, ORIGIN, CALLBACK, SECRET_ENV, cleanup_manual,
+                        GoogleLocal, set_stage, run_manual, start_page)
 from z4b_ports import overlay_ports, require_free_ports, PORT_FIELDS, KG_PORTS, DEFAULT_PORTS
 import socket
 
@@ -105,7 +111,8 @@ class CleanupTest(unittest.TestCase):
         local = Mock()
         local._google_secret = 'fictional-secret'
         emails = ['fictional@example.invalid']
-        with patch('z4b_google.stop_page', side_effect=RuntimeError('page stop failed')):
+        with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()), \
+                patch('z4b_google.stop_page', side_effect=RuntimeError('page stop failed')):
             with self.assertRaises(RuntimeError):
                 cleanup_manual(local, Mock(), emails)
         local.cleanup.assert_called_once_with()
@@ -117,12 +124,314 @@ class CleanupTest(unittest.TestCase):
         local._google_secret = 'fictional-secret'
         local.cleanup.side_effect = RuntimeError('stack cleanup failed')
         emails = ['fictional@example.invalid']
-        with patch('z4b_google.stop_page') as stop:
+        with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()), \
+                patch('z4b_google.stop_page') as stop:
             with self.assertRaises(RuntimeError):
                 cleanup_manual(local, None, emails)
         stop.assert_called_once_with(None)
         self.assertEqual(local._google_secret, '')
         self.assertEqual(emails, [])
+
+
+PRIVATE = 'FICTIONAL_SECRET_SENTINEL_42'
+PRIVATE_EMAIL = 'diagnostic-private@example.invalid'
+PRIVATE_URL = 'https://example.invalid/callback?code=FICTIONAL_CALLBACK_SENTINEL'
+PRIVATE_PAYLOAD = '\n'.join((PRIVATE, PRIVATE_EMAIL, PRIVATE_URL))
+
+
+class DiagnosticsTest(unittest.TestCase):
+    def setUp(self):
+        self.contexts = ExitStack()
+        self.addCleanup(self.contexts.close)
+        self.directory = Path(self.contexts.enter_context(tempfile.TemporaryDirectory()))
+        self.stdout, self.stderr = io.StringIO(), io.StringIO()
+        self.contexts.enter_context(redirect_stdout(self.stdout))
+        self.contexts.enter_context(redirect_stderr(self.stderr))
+        self.local = GoogleLocal(self.directory, CLIENT, PRIVATE)
+
+    def assert_no_private_output(self):
+        output = self.stdout.getvalue() + self.stderr.getvalue()
+        for private in (PRIVATE, PRIVATE_EMAIL, PRIVATE_URL, CLIENT):
+            self.assertNotIn(private, output)
+
+    def test_timeout_identifies_operation_without_exception_contents(self):
+        cases = (
+            (('supabase', 'start', '--network-id', PRIVATE), 'SUPABASE_START', 540),
+            (('supabase', '--version'), 'SUPABASE_VERSION', 60),
+            (('docker', 'inspect', PRIVATE), 'DOCKER_CONTAINER_INSPECT', 60),
+            (('docker', 'exec', '-i', PRIVATE, 'psql'), 'DATABASE_SQL', 150),
+        )
+        self.local.env[SECRET_ENV] = PRIVATE
+        for args, label, timeout in cases:
+            with self.subTest(command=label):
+                failure = subprocess.TimeoutExpired(args, timeout, output=PRIVATE_PAYLOAD,
+                                                    stderr=PRIVATE_PAYLOAD)
+                set_stage(self.local, 'STACK_START')
+                with patch('foundation.subprocess.run', side_effect=failure) as execute:
+                    with self.assertRaises(subprocess.TimeoutExpired) as raised:
+                        self.local.run(*args, data=PRIVATE_PAYLOAD, timeout=timeout)
+                self.assertIs(raised.exception, failure)
+                self.assertIn('stage=STACK_START command=' + label +
+                              ' timeout_s=' + str(timeout) + ' reason=TIMEOUT',
+                              self.stderr.getvalue())
+                self.assertEqual(execute.call_args.kwargs['timeout'], timeout)
+                self.assertTrue(execute.call_args.kwargs['capture_output'])
+                self.assertEqual(execute.call_args.kwargs['input'], PRIVATE_PAYLOAD)
+                self.assert_no_private_output()
+
+    def test_nonzero_exit_reports_only_numeric_status(self):
+        result = subprocess.CompletedProcess(('supabase', 'start', PRIVATE), 17,
+                                             PRIVATE_PAYLOAD, PRIVATE_PAYLOAD)
+        set_stage(self.local, 'STACK_START')
+        with patch('foundation.subprocess.run', return_value=result):
+            with self.assertRaisesRegex(RuntimeError, '^Private local subprocess failed$'):
+                self.local.run('supabase', 'start', PRIVATE)
+        self.assertIn('command=SUPABASE_START timeout_s=60 reason=EXIT exit_code=17',
+                      self.stderr.getvalue())
+        self.assert_no_private_output()
+
+    def test_unknown_command_stage_and_timeout_do_not_echo_values(self):
+        self.local._stage = PRIVATE_EMAIL
+        failure = subprocess.TimeoutExpired([PRIVATE_URL, PRIVATE], PRIVATE,
+                                            output=PRIVATE_PAYLOAD, stderr=PRIVATE_PAYLOAD)
+        with patch('foundation.subprocess.run', side_effect=failure):
+            with self.assertRaises(subprocess.TimeoutExpired):
+                self.local.run(PRIVATE_URL, PRIVATE, timeout=PRIVATE)
+        self.assertIn('stage=LOCAL_OPERATION command=LOCAL_SUBPROCESS '
+                      'timeout_s=UNAVAILABLE reason=TIMEOUT', self.stderr.getvalue())
+        self.assert_no_private_output()
+
+    def test_os_failures_and_interrupts_preserve_safe_categories(self):
+        for failure, reason in (
+            (FileNotFoundError(2, PRIVATE_PAYLOAD, PRIVATE_URL), 'EXECUTABLE_OR_FILE_MISSING'),
+            (PermissionError(13, PRIVATE_PAYLOAD, PRIVATE_URL), 'PERMISSION_DENIED'),
+            (OSError(PRIVATE_PAYLOAD), 'OS_ERROR'),
+            (KeyboardInterrupt(PRIVATE_PAYLOAD), 'INTERRUPTED'),
+        ):
+            with self.subTest(reason=reason):
+                with patch('foundation.subprocess.run', side_effect=failure):
+                    with self.assertRaises(type(failure)) as raised:
+                        self.local.run('supabase', '--version')
+                self.assertIs(raised.exception, failure)
+                self.assertIn('reason=' + reason, self.stderr.getvalue())
+                self.assert_no_private_output()
+
+    def test_expected_missing_network_is_not_a_failure_diagnostic(self):
+        result = subprocess.CompletedProcess(('docker', 'network', 'inspect', PRIVATE), 1,
+                                             '', PRIVATE_PAYLOAD)
+        set_stage(self.local, 'STACK_STOP')
+        with patch('foundation.subprocess.run', return_value=result):
+            self.assertIs(self.local.run('docker', 'network', 'inspect', PRIVATE,
+                                         check=False), result)
+        self.assertEqual(self.stderr.getvalue(), '')
+        self.assert_no_private_output()
+
+    def test_unchecked_stop_failure_is_reported_for_cleanup(self):
+        result = subprocess.CompletedProcess(('supabase', 'stop'), 9,
+                                             PRIVATE_PAYLOAD, PRIVATE_PAYLOAD)
+        set_stage(self.local, 'STACK_STOP')
+        with patch('foundation.subprocess.run', return_value=result):
+            self.assertIs(self.local.run('supabase', 'stop', check=False, timeout=120), result)
+        self.assertIn('stage=STACK_STOP command=SUPABASE_STOP timeout_s=120 '
+                      'reason=EXIT exit_code=9', self.stderr.getvalue())
+        self.assert_no_private_output()
+
+    def test_successful_commands_outside_startup_are_quiet(self):
+        result = subprocess.CompletedProcess(('docker', 'exec'), 0,
+                                             PRIVATE_PAYLOAD, PRIVATE_PAYLOAD)
+        self.local._stage = 'HTTP_SMOKE'
+        with patch('foundation.subprocess.run', return_value=result):
+            self.assertIs(self.local.run('docker', 'exec', PRIVATE), result)
+        self.assertEqual(self.stdout.getvalue(), '')
+        self.assertEqual(self.stderr.getvalue(), '')
+
+    def test_cli_timeout_always_removes_secret_from_child_environment(self):
+        config = self.directory / 'supabase/config.toml'
+        config.parent.mkdir()
+        config.write_text(TEMPLATE)
+        self.local.initialized = self.local.network_created = True
+        for command in ('start', 'status', 'stop'):
+            with self.subTest(command=command):
+                failure = subprocess.TimeoutExpired([PRIVATE], 60, stderr=PRIVATE_PAYLOAD)
+
+                def fail_with_private_environment(*args, **kwargs):
+                    self.assertEqual(kwargs['env'][SECRET_ENV], PRIVATE)
+                    raise failure
+
+                with patch('foundation.subprocess.run', side_effect=fail_with_private_environment):
+                    with self.assertRaises(subprocess.TimeoutExpired) as raised:
+                        self.local.cli(command)
+                self.assertIs(raised.exception, failure)
+                self.assertNotIn(SECRET_ENV, self.local.env)
+                self.assert_no_private_output()
+
+    def test_both_cleanup_failures_reported_and_first_preserved(self):
+        for primary_failure in (False, True):
+            with self.subTest(primary_failure=primary_failure):
+                self.local._google_id, self.local._google_secret = CLIENT, PRIVATE
+                self.local.env[SECRET_ENV] = PRIVATE
+                emails = [PRIVATE_EMAIL]
+                page_failure = RuntimeError(PRIVATE_PAYLOAD)
+                stack_failure = subprocess.TimeoutExpired([PRIVATE], 120, stderr=PRIVATE_PAYLOAD)
+                with patch('z4b_google.stop_page', side_effect=page_failure), \
+                        patch.object(self.local, 'cleanup', side_effect=stack_failure) as clean:
+                    if primary_failure:
+                        cleanup_manual(self.local, Mock(), emails, primary_failure=True)
+                    else:
+                        with self.assertRaises(RuntimeError) as raised:
+                            cleanup_manual(self.local, Mock(), emails)
+                        self.assertIs(raised.exception, page_failure)
+                clean.assert_called_once_with()
+                self.assertIn('OL3A3_Z4B_CLEANUP_STOP: stage=PAGE_STOP reason=RUNTIME_ERROR',
+                              self.stderr.getvalue())
+                self.assertIn('OL3A3_Z4B_CLEANUP_STOP: stage=STACK_STOP reason=TIMEOUT',
+                              self.stderr.getvalue())
+                self.assertEqual((self.local._google_id, self.local._google_secret, emails),
+                                 ('', '', []))
+                self.assertNotIn(SECRET_ENV, self.local.env)
+                self.assert_no_private_output()
+
+    def test_cleanup_interrupt_still_attempts_stack_and_clears_private_values(self):
+        failure = KeyboardInterrupt(PRIVATE_PAYLOAD)
+        emails = [PRIVATE_EMAIL]
+        self.local.env[SECRET_ENV] = PRIVATE
+        with patch('z4b_google.stop_page', side_effect=failure), \
+                patch.object(self.local, 'cleanup') as clean:
+            with self.assertRaises(KeyboardInterrupt) as raised:
+                cleanup_manual(self.local, Mock(), emails)
+        self.assertIs(raised.exception, failure)
+        clean.assert_called_once_with()
+        self.assertEqual((self.local._google_id, self.local._google_secret, emails), ('', '', []))
+        self.assertNotIn(SECRET_ENV, self.local.env)
+        self.assertIn('stage=PAGE_STOP reason=INTERRUPTED', self.stderr.getvalue())
+        self.assert_no_private_output()
+
+    def test_broken_diagnostic_streams_cannot_interrupt_cleanup_or_mask_failure(self):
+        for primary_failure in (False, True):
+            with self.subTest(primary_failure=primary_failure):
+                self.local._google_id, self.local._google_secret = CLIENT, PRIVATE
+                self.local.env[SECRET_ENV] = PRIVATE
+                emails = [PRIVATE_EMAIL]
+                page_failure = RuntimeError(PRIVATE_PAYLOAD)
+                original = subprocess.TimeoutExpired([PRIVATE], 540, stderr=PRIVATE_PAYLOAD)
+                broken_stdout, broken_stderr = Mock(), Mock()
+                broken_stdout.write.side_effect = OSError(PRIVATE_PAYLOAD)
+                broken_stderr.write.side_effect = OSError(PRIVATE_PAYLOAD)
+                expected = original if primary_failure else page_failure
+                with redirect_stdout(broken_stdout), redirect_stderr(broken_stderr), \
+                        patch('z4b_google.stop_page', side_effect=page_failure) as stop, \
+                        patch.object(self.local, 'cleanup') as clean:
+                    with self.assertRaises(type(expected)) as raised:
+                        if primary_failure:
+                            try:
+                                raise original
+                            finally:
+                                cleanup_manual(self.local, None, emails, primary_failure=True)
+                        else:
+                            cleanup_manual(self.local, None, emails)
+                self.assertIs(raised.exception, expected)
+                stop.assert_called_once_with(None)
+                clean.assert_called_once_with()
+                broken_stdout.write.assert_called()
+                broken_stderr.write.assert_called()
+                self.assertEqual((self.local._google_id, self.local._google_secret, emails),
+                                 ('', '', []))
+                self.assertNotIn(SECRET_ENV, self.local.env)
+                self.assert_no_private_output()
+
+    def test_manual_start_timeout_preserved_when_cleanup_succeeds_or_fails(self):
+        for cleanup_failure in (None, RuntimeError(PRIVATE_PAYLOAD)):
+            with self.subTest(cleanup_failed=cleanup_failure is not None):
+                failure = subprocess.TimeoutExpired(['supabase', 'start', PRIVATE], 540,
+                                                    output=PRIVATE_PAYLOAD, stderr=PRIVATE_PAYLOAD)
+                self.exercise_manual_start_failure(failure, cleanup_failure)
+
+    def test_manual_start_interrupt_still_cleans_up(self):
+        self.exercise_manual_start_failure(KeyboardInterrupt(PRIVATE_PAYLOAD), None)
+
+    def exercise_manual_start_failure(self, failure, cleanup_failure):
+        self.local._google_id, self.local._google_secret = CLIENT, PRIVATE
+        self.local.env[SECRET_ENV] = PRIVATE
+        captured = []
+
+        def clean_and_capture(local, server, emails, **kwargs):
+            captured.append(emails)
+            return cleanup_manual(local, server, emails, **kwargs)
+
+        with ExitStack() as contexts:
+            contexts.enter_context(patch.dict('os.environ', {}, clear=True))
+            for target in ('sys.stdin.isatty', 'sys.stdout.isatty', 'Path.is_file'):
+                contexts.enter_context(patch('z4b_google.' + target, return_value=True))
+            contexts.enter_context(patch('builtins.input', return_value='APPROVE-Z4B'))
+            contexts.enter_context(patch('z4b_google.getpass.getpass', side_effect=(
+                CLIENT, PRIVATE, 'learner-a@example.test', 'learner-b@example.test')))
+            contexts.enter_context(patch('z4b_google.require_free_ports'))
+            contexts.enter_context(patch('z4b_google.GoogleLocal', return_value=self.local))
+            contexts.enter_context(patch('foundation.subprocess.run', side_effect=failure))
+            contexts.enter_context(patch.object(self.local, 'start', side_effect=lambda:
+                self.local.run('supabase', 'start', '--network-id', PRIVATE, timeout=540)))
+            clean = contexts.enter_context(patch.object(self.local, 'cleanup', side_effect=cleanup_failure))
+            stop = contexts.enter_context(patch('z4b_google.stop_page'))
+            contexts.enter_context(patch('z4b_google.cleanup_manual', side_effect=clean_and_capture))
+            provision = contexts.enter_context(patch.object(self.local, 'provision'))
+            activate = contexts.enter_context(patch('z4b_google.activate_fixture_only'))
+            page = contexts.enter_context(patch('z4b_google.start_page'))
+            with self.assertRaises(type(failure)) as raised:
+                run_manual()
+        self.assertIs(raised.exception, failure)
+        clean.assert_called_once_with()
+        stop.assert_called_once_with(None)
+        provision.assert_not_called()
+        activate.assert_not_called()
+        page.assert_not_called()
+        self.assertEqual(captured, [[]])
+        self.assertEqual((self.local._google_id, self.local._google_secret), ('', ''))
+        self.assertNotIn(SECRET_ENV, self.local.env)
+        self.assertIn('OL3A3_Z4B_STAGE_STOP: stage=STACK_START reason=', self.stderr.getvalue())
+        self.assertNotIn('OL3A3_Z4B_STAGE_STOP: stage=STACK_STOP', self.stderr.getvalue())
+        if cleanup_failure is not None:
+            self.assertIn('OL3A3_Z4B_CLEANUP_STOP: stage=STACK_STOP', self.stderr.getvalue())
+        self.assertNotIn('MANUAL_OBSERVATIONS_COMPLETE', self.stdout.getvalue())
+        self.assert_no_private_output()
+        for email in ('learner-a@example.test', 'learner-b@example.test'):
+            self.assertNotIn(email, self.stdout.getvalue() + self.stderr.getvalue())
+
+    def test_page_start_failure_and_failed_stop_preserve_error_and_retry_handle(self):
+        server = Mock()
+        failure = BrokenPipeError(PRIVATE_PAYLOAD)
+        server.stdin.write.side_effect = failure
+        stop_failure = subprocess.TimeoutExpired([PRIVATE], 5, stderr=PRIVATE_PAYLOAD)
+        self.local.anon = 'fictional-anon-key'
+        with patch('z4b_google.subprocess.Popen', return_value=server), \
+                patch('z4b_google.stop_page', side_effect=[stop_failure, None]) as stop, \
+                patch.object(self.local, 'cleanup') as clean:
+            with self.assertRaises(BrokenPipeError) as raised:
+                start_page(self.local)
+            self.assertIs(raised.exception, failure)
+            self.assertIs(self.local._page_server, server)
+            cleanup_manual(self.local, None, [], primary_failure=True)
+        self.assertEqual(stop.call_count, 2)
+        self.assertTrue(all(call.args == (server,) for call in stop.call_args_list))
+        clean.assert_called_once_with()
+        self.assertIsNone(self.local._page_server)
+        self.assertIn('OL3A3_Z4B_CLEANUP_STOP: stage=PAGE_STOP reason=TIMEOUT',
+                      self.stderr.getvalue())
+        self.assert_no_private_output()
+
+    def test_page_start_failure_with_successful_stop_releases_handle(self):
+        server = Mock()
+        failure = BrokenPipeError(PRIVATE_PAYLOAD)
+        server.stdin.write.side_effect = failure
+        self.local.anon = 'fictional-anon-key'
+        with patch('z4b_google.subprocess.Popen', return_value=server), \
+                patch('z4b_google.stop_page') as stop:
+            with self.assertRaises(BrokenPipeError) as raised:
+                start_page(self.local)
+        self.assertIs(raised.exception, failure)
+        stop.assert_called_once_with(server)
+        self.assertIsNone(self.local._page_server)
+        self.assertEqual(self.stderr.getvalue(), '')
+        self.assert_no_private_output()
 
 
 if __name__ == '__main__':
