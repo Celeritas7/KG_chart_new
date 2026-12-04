@@ -1,0 +1,174 @@
+{
+  "purpose": "Source-pinned OL-3B review inputs only; not a deployable approval or live preflight receipt",
+  "date_jst": "2026-12-04",
+  "decision": "NO-GO",
+  "kg_revision": "b4f3ed7c7080594a69f6d843a408d22c1c08d952",
+  "catalyst_revision": "a7d6dbc4cba5c91a4e93f7ab2844c75196bcea7b",
+  "source_verification": "GitHub file blob IDs retrieved at the listed exact revisions; original native Edge package pins matched 6/6. SQL bundle digest retained from previously verified review; not regenerated during this metadata preparation.",
+  "preflight": {
+    "generator": "tools/build-ol3a-review.py",
+    "argument": "--preflight",
+    "scope": "metadata-only SELECT; execution requires separate read-only approval",
+    "prior_expected": {
+      "tables": 21,
+      "functions": 14,
+      "policies": 64,
+      "triggers": 8,
+      "policy_md5": "a33cd32169ab0ef102e9e57bc05b6bfe",
+      "trigger_md5": "6a573a2520e89c1fb1b449adcd42bf34",
+      "function_acl_md5": "fdfd9588a7f325687798d0b9e50d8a05"
+    },
+    "fresh_hosted_result": "NOT_RUN"
+  },
+  "inactive_sql": {
+    "generator": "tools/build-ol3z2a-review.py",
+    "argument": "--bundle",
+    "expected_sha256": "455c2a370c06d185cb0fbd26b6c2981531b7b90da44fb13343ef1e890904f9bb",
+    "activation": "forbidden",
+    "transaction_count": 1,
+    "sql_inputs": [
+      {
+        "path": "sql/kg-chart-ol1a-draft-foundation.sql",
+        "git_blob": "5a3cd0e85bf8e978f032eee7e4183cf09fc43fdf"
+      },
+      {
+        "path": "sql/kg-chart-ol1b-preflight.sql",
+        "git_blob": "5c3333fec23883efd80f5fc5a66fad5dbc6fad4f"
+      },
+      {
+        "path": "sql/kg-chart-ol1b-identity-lifecycle.sql",
+        "git_blob": "cfc613c92e8b56c4e5e83016d01946fb949d6f84"
+      },
+      {
+        "path": "sql/kg-chart-ol1b-source-authorization.sql",
+        "git_blob": "6ccf1a3e29fcc2c1d81e9944c735b7ddf4f16e6c"
+      },
+      {
+        "path": "sql/kg-chart-ol1b-learning-saves.sql",
+        "git_blob": "a773f4844e961d6b9944fb0112a4928e312a4b42"
+      },
+      {
+        "path": "sql/kg-chart-ol2-chart-read.sql",
+        "git_blob": "572b7c37a9f6f0e85dcb38b4930f11d4612e6af0"
+      },
+      {
+        "path": "sql/kg-chart-ol2-managed-grants.sql",
+        "git_blob": "aaa705677a19cc1fc54c6226989610e819c436a6"
+      },
+      {
+        "path": "sql/kg-chart-ol2-lifecycle-state.sql",
+        "git_blob": "85f16a4f840e73d45d53f849bc9ec53ee7136a17"
+      },
+      {
+        "path": "sql/kg-chart-ol2-online-media.sql",
+        "git_blob": "bf1c14fea06376c81210a87961cc03865b33330f"
+      },
+      {
+        "path": "sql/kg-chart-olr1a-new-learner.sql",
+        "git_blob": "0bd32d9dc5b93afe590ede58f0054cd3302a58cb"
+      },
+      {
+        "path": "sql/kg-chart-ol3a2c-chart-only-grants.sql",
+        "git_blob": "b70b01ce20eede0dc71cdcd811c446363c49da5a"
+      },
+      {
+        "path": "sql/kg-chart-ol3a3-z2a-gateway-conflicts.sql",
+        "git_blob": "178e28872540bc1d393fd4c09431ec390e318f9b"
+      }
+    ],
+    "builders": [
+      {
+        "path": "tools/build-ol3a-review.py",
+        "git_blob": "41abf725cf8533f1d98492ce667b163b554d1da7"
+      },
+      {
+        "path": "tools/build-ol3a2c-review.py",
+        "git_blob": "4c545617f76f06d055de6b2aa4bfa1d0757c42fd"
+      },
+      {
+        "path": "tools/build-ol3z2a-review.py",
+        "git_blob": "058224d141d85e4a808b32936809d20b0164a958"
+      }
+    ]
+  },
+  "edge_packages": [
+    {
+      "repository": "Celeritas7/KG_chart_new",
+      "revision": "b4f3ed7c7080594a69f6d843a408d22c1c08d952",
+      "slug": "kg-pronounce",
+      "sdk": "2.99.3",
+      "entrypoint": "ol3-entry.ts",
+      "verify_jwt": false,
+      "files": [
+        {
+          "path": "supabase/functions/kg-pronounce/ol3-entry.ts",
+          "git_blob": "f44d89ee4402065958d0980b65917b0ed8fb85fb"
+        },
+        {
+          "path": "supabase/functions/kg-pronounce/ol3-legacy.ts",
+          "git_blob": "b45c0d57b9e0b0f5ccaadc005897ea81a8a84e4e"
+        },
+        {
+          "path": "supabase/functions/kg-pronounce/core.ts",
+          "git_blob": "307a2851e063fdd02f08cffa51f9626bbb2900ba"
+        }
+      ]
+    },
+    {
+      "repository": "Celeritas7/Catalyst",
+      "revision": "a7d6dbc4cba5c91a4e93f7ab2844c75196bcea7b",
+      "slug": "catalyst-sentence",
+      "sdk": "2.119.2",
+      "entrypoint": "ol3-entry.ts",
+      "verify_jwt": false,
+      "files": [
+        {
+          "path": "supabase/functions/catalyst-sentence/ol3-entry.ts",
+          "git_blob": "6367eb678050e7af2ea2a6f7bda53324121f25a1"
+        },
+        {
+          "path": "supabase/functions/catalyst-sentence/ol3-legacy.ts",
+          "git_blob": "c2f03c6ec0676385a7a1c170c62c35437c1b474b"
+        },
+        {
+          "path": "supabase/functions/catalyst-sentence/core.ts",
+          "git_blob": "8c287e04a068485d97b360ff901f1463076928b0"
+        }
+      ]
+    }
+  ],
+  "application_review_files": [
+    {
+      "path": "index.html",
+      "git_blob": "9fd3975d41cc22c4515245c2381a2ea163ef2f19"
+    },
+    {
+      "path": "kg-chart-admin.html",
+      "git_blob": "363fc265ff09c563612e03b742c439495d0efb61"
+    },
+    {
+      "path": "offline/runtime.js",
+      "git_blob": "8cfd0769a94eafd8bf0ff85f179efe3ee29a93ed"
+    }
+  ],
+  "gates": {
+    "so1_fix_workflows": {
+      "pr": 188,
+      "head": "499bcdc9cc3abaf808c073c6817ffd9db93814db",
+      "successful_workflow_runs": 31,
+      "failed_workflow_runs": 0,
+      "dedicated_run": 47237396209,
+      "conclusion": "success",
+      "detailed_marker_log": "unavailable: connector timeouts"
+    },
+    "managed_hosted_acceptance": "NOT_RUN",
+    "physical_android_ipad": "NOT_RUN",
+    "development_oauth_cleanup": "UNCONFIRMED",
+    "read_only_hosted_preflight": "NOT_APPROVED_OR_RUN_THIS_PHASE",
+    "alternative_gate_order": "NOT_APPROVED",
+    "backup_recovery": "NOT_VERIFIED_FOR_CURRENT_PRODUCTION",
+    "inactive_installation": "NOT_APPROVED",
+    "edge_deployment": "NOT_APPROVED",
+    "activation": "NOT_APPROVED"
+  }
+}
