@@ -7,6 +7,7 @@ on:
       - 'tools/ol3c-shared-trust-candidate.sql'
       - 'tools/tests/ol3c-trust-candidate-*.sql'
       - 'docs/OL-3C-VERIFIED-CLIENT-CANDIDATE.md'
+      - 'docs/OL-3C-CONSOLIDATED-COMPATIBILITY.md'
       - '.github/workflows/kg-ol3c-verified-client.yml'
   workflow_dispatch:
 permissions:
