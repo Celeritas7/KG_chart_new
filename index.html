@@ -9368,7 +9368,8 @@
     // own current frame; refreshing, switching selection, sign-out and auth
     // transitions invalidate all prior work. Nothing is saved to browser storage.
     function OL2OnlineChartRoute() {
-      const { user, authGeneration, isCurrentAuth, signOut } = useAuth();
+      const { user, authGeneration, isCurrentAuth } = useAuth();
+      const logout = useContext(OL2LogoutContext);
       const owner = user?.id;
       const controller = React.useRef(null);
       const [frame,setFrame] = useState(null);
@@ -9385,7 +9386,7 @@
         let language = null, topic = null, mode = null;
         let ratingGrant=false, ratingNotice=null, audioPrefNotice=null, flagNotice=null;
         let quizGrant=false, quizNotice=null, suspendedQuiz=null;
-        const authCurrent = () => !disposed && controller.current === c && isCurrentAuth(owner,authGeneration);
+        const authCurrent = () => !disposed && !logout?.blocked() && controller.current === c && isCurrentAuth(owner,authGeneration);
         const reachable = () => navigator.onLine !== false && !document.hidden;
         const current = ticket => authCurrent() && reachable() && ticket === sequence;
         const releaseMedia = entry => {
@@ -10091,7 +10092,7 @@
               <div><h1 className="text-xl font-bold">KG Chart</h1><p className="text-sm">Online learner · Chart</p></div>
               <div className="flex flex-wrap gap-2">
                 <button type="button" className="px-3 py-2 rounded-lg border border-white" onClick={() => c?.refresh(view)}>Refresh access</button>
-                <button type="button" className="px-3 py-2 rounded-lg border border-white" onClick={() => void signOut()}>Sign out</button>
+                <button type="button" className="px-3 py-2 rounded-lg border border-white" onClick={() => { if (isCurrentAuth(owner,authGeneration)) logout?.request(owner); }}>Sign out</button>
               </div>
             </div>
           </header>
@@ -10372,14 +10373,125 @@
     }
     // End OL-2 online Chart reader.
 
+    // Z4C-SO1: same-tab online logout intent; not a server permission decision.
+    // A reload must not mount AuthProvider until an interrupted logout is resolved.
+    const OL2LogoutContext = createContext(null);
+    const OL2_LOGOUT_KEY = 'kg-chart.online-logout.v1';
+    function ol2ReadLogoutIntent() {
+      try {
+        const raw = sessionStorage.getItem(OL2_LOGOUT_KEY);
+        if (raw === null) return null;
+        const v = JSON.parse(raw);
+        if (ol2ChartKeys(v,['owner','sid']) && ol2ChartUuid(v.owner) &&
+            (v.sid === null || ol2ChartUuid(v.sid))) return v;
+      } catch (_) {}
+      return {owner:null,sid:null}; // Storage inaccessible or corrupt: do not mount a session.
+    }
+    function ol2LogoutSessionId(session) {
+      // Unverified JWT metadata used only to avoid retrying a different
+      // session. Never use this value to authorize a learner or an RPC.
+      try {
+        const token = session?.access_token;
+        const claims = JSON.parse(atob(token.split('.')[1].replace(/-/g,'+').replace(/_/g,'/')));
+        return ol2ChartUuid(claims.session_id) ? claims.session_id : null;
+      } catch (_) { return null; }
+    }
+    function OL2OnlineLogoutGate({ children }) {
+      const [intent,setIntent] = useState(ol2ReadLogoutIntent);
+      const [phase,setPhase] = useState('checking');
+      const pending = React.useRef(intent);
+      const busy = React.useRef(false);
+      const active = React.useRef(true);
+      function persist(ticket) {
+        const raw = JSON.stringify(ticket);
+        sessionStorage.setItem(OL2_LOGOUT_KEY,raw);
+        if (sessionStorage.getItem(OL2_LOGOUT_KEY) !== raw) throw Error('Logout intent unavailable');
+      }
+      async function resolveLogout(send) {
+        const ticket = pending.current;
+        if (!ticket || busy.current) return;
+        busy.current = true;
+        setPhase('checking');
+        try {
+          const before = await supabase.auth.getSession();
+          if (!active.current || pending.current !== ticket) return;
+          if (before?.error || !before?.data || !Object.hasOwn(before.data,'session'))
+            throw Error('Session unavailable');
+          const session = before.data.session;
+          if (session !== null) {
+            const sid = ol2LogoutSessionId(session);
+            if (!ticket.owner || session?.user?.id !== ticket.owner ||
+                (ticket.sid !== null && ticket.sid !== sid)) {
+              setPhase('changed');
+              return;
+            }
+            // On startup only inspect; never auto-dispatch a logout against
+            // a restored account. The retry is a deliberate local action.
+            if (!send) { setPhase('retry'); return; }
+            if (ticket.sid === null && sid !== null) ticket.sid = sid;
+            persist(ticket);
+            const result = await supabase.auth.signOut({scope:'local'});
+            if (!active.current || pending.current !== ticket) return;
+            if (!result || result.error) throw Error('Logout unconfirmed');
+            const after = await supabase.auth.getSession();
+            if (!active.current || pending.current !== ticket) return;
+            if (after?.error || after?.data?.session !== null)
+              throw Error('Session still present');
+          }
+          // Only a confirmed empty SDK session may unlock normal login.
+          sessionStorage.removeItem(OL2_LOGOUT_KEY);
+          if (sessionStorage.getItem(OL2_LOGOUT_KEY) !== null) throw Error('Logout intent retained');
+          pending.current = null;
+          setIntent(null);
+        } catch (_) {
+          if (active.current && pending.current === ticket) setPhase('retry');
+        } finally { busy.current = false; }
+      }
+      useEffect(() => {
+        active.current = true;
+        if (pending.current) void resolveLogout(false);
+        return () => { active.current = false; };
+      },[]);
+      function request(owner) {
+        if (pending.current || !ol2ChartUuid(owner)) return;
+        const ticket = {owner,sid:null};
+        // Record intent synchronously before starting any SDK operation.
+        pending.current = ticket;
+        setIntent(ticket);
+        try { persist(ticket); }
+        catch (_) { setPhase('storage'); return; }
+        void resolveLogout(true);
+      }
+      const control = React.useMemo(() => ({request,blocked:()=>pending.current !== null}),[]);
+      if (intent) return (
+        <main data-ol2-logout={phase} className="min-h-screen bg-jade-700 flex items-center justify-center p-4">
+          <style>{'body:has([data-ol2-logout]) [data-kg-install-prompt]{display:none!important}'}</style>
+          <section className="bg-white rounded-2xl max-w-md w-full p-6 space-y-4 text-gray-900">
+            <h2 className="text-xl font-bold">Finishing sign-out</h2>
+            {phase === 'checking' ? <p role="status">Checking or signing out. Lessons are hidden until the session is cleared.</p> :
+              <>
+                <p role="alert">{phase === 'changed' ?
+                  'The current session does not match the original sign-out. No logout was sent. Close this tab, or check again after the original session has ended.' :
+                  phase === 'storage' ? 'This tab could not save sign-out state. Keep it open and retry; do not reload until sign-out is confirmed.' :
+                  'Sign-out is not confirmed. Lessons are hidden. Retry to finish signing out of this session.'}</p>
+                <button type="button" className="px-4 py-2 bg-jade-700 text-white rounded-lg"
+                  onClick={()=>void resolveLogout(phase !== 'changed')}>{phase === 'changed' ? 'Check session again' : 'Retry sign-out'}</button>
+              </>}
+          </section>
+        </main>
+      );
+      return <OL2LogoutContext.Provider value={control}>{children}</OL2LogoutContext.Provider>;
+    }
+
     function App() {
-      return (
+      const body = (
         <AuthProvider>
           <AuthGate>
             {KG_OL2_ONLINE_CHART_ENABLED && !window.KGOffline ? <OL2OnlineChartRoute /> : <AppContent />}
           </AuthGate>
         </AuthProvider>
       );
+      return KG_OL2_ONLINE_CHART_ENABLED && !window.KGOffline ? <OL2OnlineLogoutGate>{body}</OL2OnlineLogoutGate> : body;
     }
 
     ReactDOM.createRoot(document.getElementById('root')).render(<App />);
