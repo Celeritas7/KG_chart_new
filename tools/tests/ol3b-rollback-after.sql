@@ -128,8 +128,8 @@ DO $$ BEGIN
  OR EXISTS(SELECT p.* FROM rb_pol p JOIN rb_original_rel r ON p.rel=r.oid EXCEPT SELECT * FROM rb_original_pol)
  OR EXISTS(SELECT * FROM rb_original_trg EXCEPT SELECT * FROM rb_trg)
  OR EXISTS(SELECT t.* FROM rb_trg t JOIN rb_original_rel r ON t.rel=r.oid EXCEPT SELECT * FROM rb_original_trg)
- OR EXISTS(SELECT * FROM rb_original_defaults EXCEPT SELECT * FROM pg_default_acl)
- OR EXISTS(SELECT * FROM pg_default_acl EXCEPT SELECT * FROM rb_original_defaults)
+ OR EXISTS(SELECT * FROM rb_original_defaults EXCEPT SELECT * FROM rb_defaults)
+ OR EXISTS(SELECT * FROM rb_defaults EXCEPT SELECT * FROM rb_original_defaults)
  OR EXISTS(SELECT * FROM rb_before_compensation EXCEPT SELECT * FROM pg_temp.rb_rows())
  OR EXISTS(SELECT * FROM pg_temp.rb_rows() EXCEPT SELECT * FROM rb_before_compensation)
  THEN RAISE EXCEPTION 'Original catalog or preserved rows mismatch'; END IF;

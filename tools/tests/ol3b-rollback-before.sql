@@ -51,7 +51,9 @@ CREATE TEMP TABLE rb_original_rel AS SELECT * FROM pg_temp.rb_rel;
 CREATE TEMP TABLE rb_original_fn AS SELECT * FROM pg_temp.rb_fn;
 CREATE TEMP TABLE rb_original_pol AS SELECT * FROM pg_temp.rb_pol;
 CREATE TEMP TABLE rb_original_trg AS SELECT * FROM pg_temp.rb_trg;
-CREATE TEMP TABLE rb_original_defaults AS SELECT * FROM pg_default_acl;
+CREATE TEMP VIEW rb_defaults AS SELECT oid,defaclrole,defaclnamespace,defaclobjtype,
+ array(SELECT a::text FROM unnest(defaclacl) a ORDER BY a::text) AS acl FROM pg_default_acl;
+CREATE TEMP TABLE rb_original_defaults AS SELECT * FROM rb_defaults;
 CREATE TEMP TABLE rb_affected_fn(signature text PRIMARY KEY);
 INSERT INTO rb_affected_fn VALUES
  ('public.kg_chart_my_answers(text)'),('public.kg_chart_review_langs()'),('public.kg_chart_can_review(text)'),
@@ -86,7 +88,11 @@ DECLARE r record;
 BEGIN
  FOR r IN SELECT * FROM pg_temp.rb_rel WHERE kind IN ('r','S') LOOP
    object_oid:=r.oid;
+   IF r.kind='S' THEN
+     EXECUTE format('SELECT jsonb_build_object(''last_value'',last_value,''is_called'',is_called) FROM %I.%I',r.ns,r.name) INTO payload;
+   ELSE
    EXECUTE format('SELECT coalesce(jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)),''[]''::jsonb) FROM %I.%I t',r.ns,r.name) INTO payload;
+   END IF;
    RETURN NEXT;
  END LOOP;
 END $$;
