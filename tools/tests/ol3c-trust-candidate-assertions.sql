@@ -19,7 +19,7 @@ DO $$ DECLARE i int; u text; s text; n int; BEGIN
    s:='20000000-0000-0000-0000-'||lpad(i::text,12,'0');
    PERFORM set_config('request.jwt.claims',jsonb_build_object('role','authenticated','sub',u,'session_id',s)::text,true);
    IF kg_chart_shared_trust_private.is_trusted() IS DISTINCT FROM (i=1)
-      OR (SELECT count(*) FROM public.fixture_existing_private)<>CASE WHEN i=1 THEN 1 ELSE 0 END
+      OR (SELECT count(*) FROM public.fixture_existing_private)<>(CASE WHEN i=1 THEN 1 ELSE 0 END)
    THEN RAISE EXCEPTION 'Unexpected trust decision: fictional case %',i; END IF;
    IF i<>1 THEN
      UPDATE public.fixture_existing_private SET note='forbidden';
