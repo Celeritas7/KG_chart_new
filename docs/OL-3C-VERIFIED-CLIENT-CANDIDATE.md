@@ -1,0 +1,23 @@
+# OL-3C verified client and trusted-account candidate
+
+Preparation only: no deployed source changes, migrations, actual registry entries or friend activation. This is part of the existing hosted-acceptance phase, not a new release phase.
+
+The candidate predicate in `tools/ol3c-shared-trust-candidate.sql` uses the checked-in KG identity contracts (managed learner UID **or** canonical email, including disabled/revoked entries, and any nonlegacy access profile) and the live Auth user/session model. It defaults to an empty, inactive private registry, accepts only independently approved exact account identities, denies anonymous Auth, duplicate email, unconfirmed/deleted/banned users, absent or mismatched sessions, and preserves the existing KG identity tables. It is guarded for a disposable local database and is not an installable production migration. Auth session row lifetime, actual logout/refresh behavior, schema owners and privileges must be confirmed under bounded hosted acceptance; a simulated session claim is not an actual JWT. No private registry entries or production object inventory belong in this public repository.
+
+`tools/ol3c-client/verified-rest.mjs` is a reusable candidate for the reviewed legacy REST clients. It creates a project-bound client with a separate session storage namespace, verifies the current account through Auth, and uses a user JWT rather than a bare anonymous key. It does not perform sign-in, copy tokens across projects/origins, sign out an existing account, expose credentials, grant authorization, or install itself. The server must enforce trust. Browser storage is origin-specific; even the same storage key does not make a session available on a different origin. An explicit sign-in flow and redirect handling are required where necessary and must be approved per app.
+
+Integration contract (checked-in source paths, not deployed-client proof):
+
+| Source | Required integration |
+| --- | --- |
+| Commonplace `Mechanical/Brown_507_Movements/index.html` | Replace direct REST helper and direct state upsert with a project-bound adapter; one verified lease for initial data load, check response before showing a confirmed save. Preserve pending notes/bookmark changes and display a sign-in/retry state. |
+| Weekly Focus `js/japanese_source.js` | Replace bare-key `jpGet` including exact count header; keep unrelated app auth separate. Invalidate rendered private source cache on account change; retain local study/outbox state. |
+| Writing Test `js/japanese_source.js`, `js/ghost_test.js` | Replace both read helper and direct review/marking/daily-log requests. Use one verified identity lease for the full read/modify/write workflow; keep original attempt/session IDs, distinguish unconfirmed writes from confirmed saves, preserve handwriting/outbox, reconcile before retry. Remove any fallback to a General_apps key; do not change legacy data owner identifiers without separate reviewed mapping. |
+| Scriptura `lib/vocabulary.js` | Retain its existing separate Technical Auth verification; do not change unless exact integration testing proves necessary. |
+| Catalyst | Retain existing Google session and reviewed service access; no new provider dispatch. |
+
+The adapter accepts a caller-declared table/method set, not raw endpoints, and returns buffered JSON/status/exact count only after fencing the active session. Token rotation invalidates an unfinished logical operation; acquire a fresh lease for a new operation. If a write was dispatched but acknowledgement is uncertain, the caller must retain the original operation and reconcile rather than replay it blindly. It cannot undo a committed request or remove data already displayed/cached: actual callers must implement their own account-switch UI invalidation and outbox ownership. Do not delete legacy offline state.
+
+Tests cover fixture read/count, upsert, sign-out, rotation, switch-away-and-back, wrong project verification, response-body delay, server denial, uncertain writes, and trusted gate revocation. There are no network/provider calls in these rehearsals. These are not substitutes for testing the actual apps or the full private catalog correction. No other repository is modified here.
+
+Next: privately approve exact trusted accounts and explicit public-reference scope; use the existing private inventory to prepare a per-object correction (views, routines, sequences, storage byte delivery, default grants, service dependencies). Stage actual compatible client source changes with owner authorization, then rehearse the exact database change and owner compatibility before separate production approval. Do not install this local-only candidate or open KG enrollment. Keep restricted access inactive.
