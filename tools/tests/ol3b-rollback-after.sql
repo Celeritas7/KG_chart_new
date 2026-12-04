@@ -76,7 +76,7 @@ BEGIN;
 SET LOCAL lock_timeout='5s';
 SET LOCAL statement_timeout='120s';
 DO $rollback$
-DECLARE r record; a record; target text; kind text; role_sql text;
+DECLARE r record; entry record; role_sql text;
 BEGIN
  IF EXISTS(SELECT FROM kg_chart_ol1b_private.learners) OR EXISTS(SELECT FROM kg_chart_ol1b_private.operation_context)
  OR EXISTS(SELECT FROM kg_chart_ol1b_private.write_intents) OR EXISTS(SELECT FROM kg_chart_ol1b_private.lifecycle_audit)
@@ -103,9 +103,9 @@ BEGIN
    OR EXISTS(SELECT FROM aclexplode(r.raw_acl) a WHERE a.grantee<>r.owner AND a.grantee NOT IN (0,'anon'::regrole::oid,'authenticated'::regrole::oid,'service_role'::regrole::oid))
    THEN RAISE EXCEPTION 'Unreviewed fixture ACL'; END IF;
    EXECUTE format('REVOKE ALL ON %s %s FROM PUBLIC,anon,authenticated,service_role',r.object_kind,r.target);
-   FOR a IN SELECT * FROM aclexplode(r.raw_acl) WHERE grantee<>r.owner LOOP
-     role_sql:=CASE WHEN a.grantee=0 THEN 'PUBLIC' ELSE quote_ident(pg_get_userbyid(a.grantee)) END;
-     EXECUTE format('GRANT %s ON %s %s TO %s',a.privilege_type,r.object_kind,r.target,role_sql);
+   FOR entry IN SELECT * FROM aclexplode(r.raw_acl) WHERE grantee<>r.owner LOOP
+     role_sql:=CASE WHEN entry.grantee=0 THEN 'PUBLIC' ELSE quote_ident(pg_get_userbyid(entry.grantee)) END;
+     EXECUTE format('GRANT %s ON %s %s TO %s',entry.privilege_type,r.object_kind,r.target,role_sql);
    END LOOP;
  END LOOP;
  FOR r IN SELECT * FROM rb_new_rel LOOP
