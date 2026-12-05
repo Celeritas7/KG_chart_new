@@ -70,3 +70,44 @@ apply. Fixture tests exercise missing and overloaded targets, preservation of
 unreferenced objects and original policies, independent holds, rejected source
 index shapes, and private non-overwriting output. No hosted findings or private
 inputs are included in the checked-in index or tests.
+
+
+## Exact routine guard rehearsal
+
+The named Chinese rating/progress and Burmese song-review RPC source contracts
+motivate a narrowly scoped, local-only correction candidate. The new renderer
+supports only their explicit identity arguments; an overloaded, missing or
+changed routine requires private review. It verifies the exact bundle and
+manifest, requires a captured PL/pgSQL function with its expected execution
+mode and explicit search path, and emits rollback-only SQL. Before any change,
+the disposable database must match all selected definition, owner, ACL and
+effective API-role fingerprints. The guard wraps the original routine block
+before its declarations and exception handlers. It requires the verified
+trusted predicate and, for the Chinese caller-supplied UID contracts, the
+original authenticated UID. Original signatures, return types, attributes,
+body statements and non-PUBLIC/non-anonymous direct grants are preserved in
+the rehearsal; no service grants are invented. If removal of PUBLIC access
+changes an existing effective authenticated or service grant, the rehearsal
+fails and rolls back.
+
+The private input manifest is version 1, purpose
+`routine-local-rehearsal-only`, with the exact bundle digest and explicitly
+selected `objects` containing `name`, `args`, proposed
+`classification: trusted-only` and `service_path: hold`. The latter is
+mandatory: the retained grant is not proof of service runtime compatibility.
+No service caller is admitted through an inferred exception. The command
+`python3 tools/ol3c-routine-rehearsal.py --bundle /private/exact.json --manifest /private/routines.json --output /private/rehearsal.sql`
+does not execute SQL. It writes privately and never produces an installation
+migration. Local execution requires the named disposable database, Unix
+socket, postgres user and reviewed trust/identity fixture. The full
+transaction always rolls back. No real catalog definitions, hashes, roles or
+identities are included in repository fixtures.
+
+The added PostgreSQL rehearsal uses fictional owner ratings and song review
+records to exercise trusted return/write compatibility, newer-wins behavior,
+wrong-owner and untrusted denial before the original body, anonymous closure,
+unselected overload preservation, exact ACL drift and inherited-service
+grant holds, and rollback/retry. Private routine definitions, actual service
+and indirect callers, exact owner classifications, and installation approval
+remain independently held. The fixture does not establish the full hosted
+boundary or automatically convert a live routine.
