@@ -158,3 +158,65 @@ This does not establish that every view expression, indirect routine,
 existing service caller or legacy owner is compatible. The actual view
 definitions and original-owner behavior still require private semantic
 review, alongside the separate identity and public-content decisions.
+
+
+## Storage metadata and consolidated correction rehearsal
+
+The private Storage manifest is version 1, purpose
+`storage-metadata-local-rehearsal-only`, exact `bundle_sha256`,
+`service_path: hold` and a complete, explicit `buckets` list of
+`bucket`, `classification` pairs. The bounded renderer supports
+`public-reference-read-only` only for a bucket captured as public and
+`trusted-only` only for a bucket captured as private. A proposed visibility
+change, missing bucket, unknown classification or existing bucket-management
+policy stays held. No real bucket classification or service path is approved
+by selecting a fictional rehearsal value.
+
+The renderer checks original Storage table definitions, policies, visibility,
+role memberships and default grants again in the disposable transaction.
+It keeps original grants and permissive policies and adds restrictive object
+metadata policies for anonymous and authenticated users. Trusted clients
+retain only their existing allowed paths, including upsert; untrusted clients
+cannot insert, update, delete or move objects to an unclassified bucket.
+Future/unclassified buckets are excluded even for trusted metadata access.
+Bucket management remains unchanged under the supported original no-policy
+RLS contract. Unexpected bypass privileges, ownership and column ACLs hold.
+The renderer performs no bucket or object data update, no Storage API
+operation, and no byte delivery test. Public buckets still permit public
+download URLs regardless of metadata SELECT restrictions.
+
+Use only in the protected local review workflow:
+`python3 tools/ol3c-storage-rehearsal.py --bundle /private/exact.json --manifest /private/storage.json --output /private/storage-rehearsal.sql`.
+The output is private, guarded for the disposable database and ends in
+ROLLBACK. It is not an installer. Actual public-to-private transitions need
+a separately approved Storage API/delivery plan, preservation of existing
+URLs and offline packs, and byte-level acceptance.
+
+The consolidated CI harness uses the four existing bounded renderers
+(ordinary tables with source-bound contracts, views/owned sequences, exact
+routine guards, and Storage metadata). It rechecks their original fictional
+inputs, refuses transaction-boundary changes, and runs all four in one
+rollback-only transaction. Combined trusted/nontrusted/service fixture checks,
+a late Storage drift failure after the earlier changes, an injected error,
+session interruption and clean retry verify rollback of captured metadata
+and fictional records. Sequence counters are deliberately excluded from the
+row/metadata rollback comparison. The combined fixture is not a production
+installer or full-project compatibility proof.
+
+## Gate 1 handoff: private evidence and owner decisions
+
+Repository patterns and fictional rehearsals do not resolve the actual
+per-object correction. Do not repeat generic fixture development merely
+because CI is green. The next concrete operator work is to retain the
+approved exact catalog capture privately, generate the existing worksheet,
+and review it against actual source-operation contracts. Keep the exact
+trusted identities/legacy mappings and explicit public reference/media
+classification as separate decisions. Do not copy identities, routine bodies,
+catalog digests or private worksheet output to a repository or chat. A
+shareable summary may contain aggregate readiness counts only.
+
+Before installation approval, the exact scoped correction must still
+reconcile unselected objects and unsupported dependencies, actual service,
+gateway, historical-client and Storage byte-delivery paths, and preserve the
+existing KG inactive baseline. The current publication conflict still holds
+all coordinated merges. No additional release gates are introduced.
