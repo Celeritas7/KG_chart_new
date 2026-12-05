@@ -4,10 +4,14 @@ on:
     paths:
       - 'tools/ol3c-client/**'
       - 'tools/tests/ol3c-verified-rest.test.mjs'
+      - 'tools/ol3c-dependency-readiness.py'
+      - 'tools/tests/ol3c-dependency-readiness.test.py'
+      - 'tools/tests/fixtures/ol3c-dependency-client.mjs'
       - 'tools/ol3c-shared-trust-candidate.sql'
       - 'tools/tests/ol3c-trust-candidate-*.sql'
       - 'docs/OL-3C-VERIFIED-CLIENT-CANDIDATE.md'
       - 'docs/OL-3C-CONSOLIDATED-COMPATIBILITY.md'
+      - 'docs/OL-3C-DEPENDENCY-READINESS.md'
       - '.github/workflows/kg-ol3c-verified-client.yml'
   workflow_dispatch:
 permissions:
@@ -21,7 +25,7 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
-      - name: Verified REST session behavior (no network)
+      - name: Verified REST and source dependency review (no network)
         env:
           EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
@@ -29,6 +33,8 @@ jobs:
           test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
           node --test tools/tests/ol3c-verified-rest.test.mjs
           echo OL3C_VERIFIED_REST_FIXTURE_PASS
+          python3 tools/tests/ol3c-dependency-readiness.test.py
+          echo OL3C_DEPENDENCY_READINESS_FIXTURE_PASS
       - name: Isolated source-shaped trusted identity rehearsal
         run: |
           set -euo pipefail
