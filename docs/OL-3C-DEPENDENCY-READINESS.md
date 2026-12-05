@@ -8,6 +8,8 @@ The [ordinary-table rehearsal](OL-3C-SCOPED-TABLE-CORRECTION.md) pins table fing
 
 `tools/ol3c-dependency-readiness.py` connects an explicitly reviewed client-operation contract to that unchanged inventory format. It checks the exact source and catalog bindings, derives a bounded dependency list, compares the recorded authenticated grants with the operation's needs, and reports missing scope or unsupported surfaces. It does not issue SQL, contact a database/API, fetch source, read records, modify an application or propose grants. The existing inventory SQL, trust candidate and scoped-table renderer are unchanged.
 
+The [bound table proposal and recovery rehearsal](OL-3C-BOUND-TABLE-REHEARSAL.md) adds a separate caller of this checker for the supported ordinary-table subset. It reruns the checks from raw inputs, requires exact source-reached table scope, binds the full input digests and passes the result to the unchanged rollback-only renderer. It also rechecks required privileges under the generated table locks. Cached reports cannot substitute for that review. This connection preserves the checker's overall `HOLD` and independent owner decisions; it does not make unsupported dependencies installable.
+
 ### Reviewed source shapes motivating the fixtures
 
 These are observations from public source at the exact reviewed candidate commits. They are not hosted catalog findings or classification decisions.
@@ -79,4 +81,4 @@ The 23 standard-library tests construct fictional catalog JSON and a disposable 
 
 The existing exact-head, read-only `kg-ol3c-verified-client.yml` workflow runs this command alongside the canonical transport and isolated trust tests, with path filters for the new tool, test, fixture and this document. CI runs only the fictional inputs; it must never receive a real inventory, source-owner mapping or private report as an artifact.
 
-This closes the mechanical link between reviewed client operations and the dependencies visible in the existing inventory. The exact guarded server proposal, private owner decisions, unmodeled dependency work, recovery/compatibility rehearsal and separately authorized hosted acceptance remain open before any installation or deployment.
+This closes the mechanical link between reviewed client operations and the dependencies visible in the existing inventory. The bound-table continuation connects the supported subset to exact local SQL and interrupted-rehearsal recovery. Private owner decisions, the complete guarded server proposal, unmodeled dependencies, original-owner/client compatibility and separately authorized hosted acceptance remain open before any installation or deployment.
