@@ -1,0 +1,202 @@
+{
+  "version": 1,
+  "purpose": "documented-companion-references-only",
+  "sources": [
+    {
+      "repository": "Celeritas7/Commonplace",
+      "commit": "480ec579d973039f7bf1a0eda0fd7fcfe3ca5505",
+      "path": "docs/OL-3C-MECHANISMS-COMPATIBILITY.md",
+      "relations": [
+        "mechanisms_book_movements",
+        "mechanisms_book_categories",
+        "mechanisms_book_movement_categories",
+        "mechanisms_book_user_state"
+      ],
+      "routines": [],
+      "buckets": [
+        "mechanisms-book-diagrams"
+      ]
+    },
+    {
+      "repository": "Celeritas7/Weekly_focus",
+      "commit": "80a55156cf51f6c753a2fe74cdda5d717b2685d5",
+      "path": "docs/OL-3C-TECHNICAL-COMPATIBILITY.md",
+      "relations": [
+        "japanese_user_reviews",
+        "japanese_unified_words",
+        "japanese_unified_word_books",
+        "japanese_self_study_topics",
+        "japanese_self_study_words",
+        "japanese_unified_user_progress",
+        "japanese_v_words_per_day",
+        "japanese_vocabulary",
+        "japanese_v_vocabulary_full"
+      ],
+      "routines": [],
+      "buckets": []
+    },
+    {
+      "repository": "Celeritas7/writing_test",
+      "commit": "e8b8585278665b033a11805a388b22c6a9e6d0fc",
+      "path": "docs/OL-3C-TECHNICAL-COMPATIBILITY.md",
+      "relations": [
+        "japanese_unified_words",
+        "japanese_unified_word_books",
+        "japanese_self_study_topics",
+        "japanese_self_study_words",
+        "japanese_unified_user_progress",
+        "japanese_v_words_per_day",
+        "japanese_v_vocabulary_full",
+        "japanese_vocabulary",
+        "japanese_user_reviews",
+        "japanese_user_markings",
+        "japanese_daily_test_log"
+      ],
+      "routines": [],
+      "buckets": []
+    },
+    {
+      "repository": "Celeritas7/Chinese_study_app",
+      "commit": "dc69cffa259109455e62037fb07be0023414ba6a",
+      "path": "docs/ol3c-technical-compatibility.md",
+      "relations": [
+        "chinese_study_app_sources",
+        "chinese_study_app_words",
+        "chinese_study_app_tone_rules",
+        "chinese_study_app_tone_rule_words",
+        "chinese_study_app_user_word_ratings"
+      ],
+      "routines": [
+        "chinese_study_app_upsert_rating"
+      ],
+      "buckets": []
+    },
+    {
+      "repository": "Celeritas7/Burmese_study_app_advanced",
+      "commit": "33e53c08bc63c679a86b0423671e71ee3729a67e",
+      "path": "docs/ol3c-technical-compatibility.md",
+      "relations": [
+        "burmese_app_words",
+        "burmese_app_categories",
+        "burmese_app_consonants",
+        "burmese_app_anchor_words",
+        "burmese_app_sentences",
+        "burmese_app_word_sentences",
+        "burmese_app_user_state",
+        "burmese_app_progress_events",
+        "speak_log",
+        "burmese_app_song_review_state"
+      ],
+      "routines": [
+        "burmese_merge_song_reviews"
+      ],
+      "buckets": [
+        "audio"
+      ]
+    },
+    {
+      "repository": "Celeritas7/Japanese_study_app_advanced",
+      "commit": "fb092ba23454800c52d22fbe4e9d020f6162347a",
+      "path": "docs/ol3c-technical-compatibility.md",
+      "relations": [
+        "japanese_user_markings",
+        "japanese_marking_categories",
+        "japanese_self_study_topics",
+        "japanese_self_study_words",
+        "japanese_daily_activity",
+        "japanese_user_reviews",
+        "japanese_unified_words",
+        "japanese_unified_word_books",
+        "japanese_unified_sentences",
+        "japanese_unified_word_sentences",
+        "japanese_word_groups",
+        "japanese_word_group_members",
+        "japanese_group_study_log",
+        "japanese_kanji_story_groups",
+        "japanese_kanji_stories",
+        "japanese_kanji_similar_groups",
+        "japanese_story_alerts",
+        "japanese_word_alerts",
+        "japanese_scripts",
+        "japanese_script_words",
+        "japanese_anime_subtitles",
+        "japanese_anime_scenes",
+        "japanese_anime_words",
+        "japanese_kana_exceptions",
+        "japanese_vocabulary",
+        "japanese_kanji_story_drafts",
+        "japanese_kanji_group_proposals",
+        "japanese_kanji_components",
+        "japanese_sentence_attempts"
+      ],
+      "routines": [],
+      "buckets": []
+    },
+    {
+      "repository": "Celeritas7/Japanese_study_app",
+      "commit": "f736ab5f5ae2de5b7e5d767d91c5cbb29b50d258",
+      "path": "docs/OL-3C-TECHNICAL-COMPATIBILITY.md",
+      "relations": [
+        "japanese_vocabulary",
+        "japanese_user_markings",
+        "japanese_kanji_story_groups",
+        "japanese_kanji_stories",
+        "japanese_kanji_similar_groups",
+        "japanese_story_alerts",
+        "japanese_daily_test_log"
+      ],
+      "routines": [],
+      "buckets": []
+    },
+    {
+      "repository": "Celeritas7/Combined_japanese_goi",
+      "commit": "a7442df817dde8fd56e7223be716e315b844b189",
+      "path": "docs/OL-3C-TECHNICAL-COMPATIBILITY.md",
+      "relations": [
+        "vocabulary",
+        "user_markings"
+      ],
+      "routines": [],
+      "buckets": []
+    },
+    {
+      "repository": "Celeritas7/Chinese_study_app_simple",
+      "commit": "7c02564bedca02b91f69977c0a70482b4b1d4877",
+      "path": "docs/OL-3C-COMPATIBILITY.md",
+      "relations": [
+        "chinese_study_app_hanzi_database",
+        "chinese_study_app_user_word_ratings"
+      ],
+      "routines": [],
+      "buckets": []
+    },
+    {
+      "repository": "Celeritas7/Japanese_grammer_app",
+      "commit": "707eca89dab7cf177cb19170615e2a5cf2200b1c",
+      "path": "docs/OL-3C-COMPATIBILITY.md",
+      "relations": [
+        "japanese_grammer_points",
+        "japanese_grammer_groups",
+        "japanese_grammer_conjunctions",
+        "japanese_grammer_quiz_questions",
+        "japanese_grammer_user_card_marks",
+        "japanese_grammer_user_quiz_results",
+        "japanese_grammer_user_streaks"
+      ],
+      "routines": [],
+      "buckets": []
+    },
+    {
+      "repository": "Celeritas7/Burmese_consonent_study_app_advanced",
+      "commit": "fb112dc57acb63445a0363cc272f5651bdb7aa1c",
+      "path": "docs/OL-3C-TECHNICAL-COMPATIBILITY.md",
+      "relations": [
+        "burmese_app_v_consonant_summary",
+        "burmese_app_words",
+        "burmese_app_writing_marks"
+      ],
+      "routines": [],
+      "buckets": []
+    }
+  ]
+}

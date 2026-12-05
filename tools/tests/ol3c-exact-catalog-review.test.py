@@ -107,6 +107,50 @@ def run(psql):
     require(not tool.compare(captured, psql.query_json(tool.capture_sql()))["drift"], "DETAIL_RECOVERY_DIFFERS")
     print("OL3C_EXACT_CATALOG_BINDING_AND_DRIFT_PASS")
 
+    # Use only fictional source targets in the matching regression. The shipped
+    # companion manifest is a reference index, not a production capture.
+    source_index = {"version": 1, "purpose": "documented-companion-references-only",
+        "sources": [{"repository": "fictional/client", "commit": "a"*40, "path": "docs/fixture.md",
+                     "relations": ["fixture_exact_child", "fixture_missing"], "routines": ["fixture_label"],
+                     "buckets": ["fixture_missing_bucket"]}]}
+    sheet = tool.worksheet(captured, source_index)
+    require(sheet["status"] == "HOLD" and sheet["installation_authorized"] is False
+            and sheet["trusted_identity_decision"]["identities"] == []
+            and sheet["content_classification_decision"]["status"] == "PENDING_SEPARATE_PER_OBJECT_APPROVAL",
+            "WORKSHEET_APPROVAL_INFERRED")
+    entries = {tuple(e["key"]): e for e in sheet["objects"]}
+    require(len(entries) == len(captured["details"]["relations"]) + len(captured["details"]["routines"])
+            + len(captured["inventory"]["storage_buckets"]), "WORKSHEET_OBJECTS_OMITTED")
+    require(all(e["classification_decision"] is None and e["owner_compatibility_review"] is None
+                and e["exact_correction_review"] is None for e in entries.values()), "WORKSHEET_DEFAULT_APPROVAL")
+    child_entry = entries[("relation","public","fixture_exact_child")]
+    require(len(child_entry["documented_sources"]) == 1 and child_entry["evidence"]["catalog"] == child
+            and any(p["name"] == "exact_policy" for p in child_entry["evidence"]["policies"]),
+            "WORKSHEET_ORIGINAL_EVIDENCE_LOST")
+    require(entries[("relation","public","fixture_exact_parent")]["documented_sources"] == [],
+            "WORKSHEET_UNREFERENCED_INFERRED")
+    missing = {r["name"]: r for r in sheet["unresolved_source_targets"]}
+    require(missing["fixture_missing"]["candidate_keys"] == []
+            and missing["fixture_missing_bucket"]["candidate_keys"] == []
+            and len(missing["fixture_label"]["candidate_keys"]) == 2
+            and missing["fixture_label"]["reason"] == "EXACT_ROUTINE_SIGNATURE_REQUIRED",
+            "WORKSHEET_MISSING_OR_OVERLOADED_TARGET_AUTO_RESOLVED")
+    for invalid in ("duplicate-source", "bad-commit", "duplicate-name", "approval"):
+        bad = deepcopy(source_index)
+        if invalid == "duplicate-source": bad["sources"].append(deepcopy(bad["sources"][0]))
+        if invalid == "bad-commit": bad["sources"][0]["commit"] = "main"
+        if invalid == "duplicate-name": bad["sources"][0]["relations"].append("fixture_exact_child")
+        if invalid == "approval": bad["sources"][0]["approved"] = True
+        try:
+            tool.worksheet(captured, bad)
+        except ValueError:
+            pass
+        else:
+            raise fixture.RehearsalFailure("INVALID_WORKSHEET_SOURCE_ACCEPTED")
+    require(tool.worksheet(captured, tool.dependency.read_json(tool.ROOT / "ol3c-reviewed-app-dependencies.json"))
+            ["status"] == "HOLD", "SHIPPED_INDEX_INVALID")
+    print("OL3C_PRIVATE_WORKSHEET_MATCHING_AND_INDEPENDENT_HOLDS_PASS")
+
     with tempfile.TemporaryDirectory(prefix="ol3c-private-fixture-") as directory:
         root = Path(directory)
         src, out = root / "bundle.json", root / "report.json"
@@ -114,6 +158,18 @@ def run(psql):
         cmd = [sys.executable, str(HERE.parent / "ol3c-exact-catalog-review.py"), "check", "--bundle", str(src), "--output", str(out)]
         result = subprocess.run(cmd, capture_output=True, text=True, timeout=10)
         require(result.returncode == 0 and out.stat().st_mode & 0o777 == 0o600, "PRIVATE_REPORT_FAILED")
+        worksheet_path = root / "worksheet.json"
+        worksheet_cmd = [sys.executable, str(HERE.parent / "ol3c-exact-catalog-review.py"),
+                         "worksheet", "--bundle", str(src), "--output", str(worksheet_path)]
+        result = subprocess.run(worksheet_cmd, capture_output=True, text=True, timeout=10)
+        require(result.returncode == 0 and worksheet_path.stat().st_mode & 0o777 == 0o600,
+                "PRIVATE_WORKSHEET_WRITE_FAILED")
+        require(json.loads(worksheet_path.read_text(encoding="utf-8"))["status"] == "HOLD",
+                "PRIVATE_WORKSHEET_AUTHORIZATION_CHANGED")
+        worksheet_bytes = worksheet_path.read_bytes()
+        result = subprocess.run(worksheet_cmd, capture_output=True, text=True, timeout=10)
+        require(result.returncode != 0 and worksheet_path.read_bytes() == worksheet_bytes,
+                "PRIVATE_WORKSHEET_OVERWRITTEN")
         before = out.read_bytes()
         result = subprocess.run(cmd, capture_output=True, text=True, timeout=10)
         require(result.returncode != 0 and out.read_bytes() == before, "PRIVATE_REPORT_OVERWRITTEN")

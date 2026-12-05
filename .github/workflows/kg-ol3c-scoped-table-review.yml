@@ -8,6 +8,7 @@ on:
       - 'tools/ol3c-shared-access-inventory.sql'
       - 'tools/ol3c-exact-catalog-details.sql'
       - 'tools/ol3c-exact-catalog-review.py'
+      - 'tools/ol3c-reviewed-app-dependencies.json'
       - 'tools/tests/ol3c-exact-catalog-review.test.py'
       - 'docs/OL-3C-EXACT-CATALOG-REVIEW.md'
       - 'tools/tests/ol3c-scoped-table-review*'

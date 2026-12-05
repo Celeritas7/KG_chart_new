@@ -34,3 +34,39 @@ The old source-bound dependency checker still needs a source contract tied to th
 ## Fictional CI
 
 The existing isolated PostgreSQL workflow runs the new exact-catalog fixture after the bound ordinary-table rehearsal. It verifies real overloaded routines, a view referencing a routine, a policy referencing a cross-schema routine, a trigger, a foreign key, a serial default, unique index, column ACL and transitive role edge. It checks mismatch rejection, detects a changed default absent from the old compact inventory, verifies restored equality, and checks private non-overwriting report creation. All input values are fictional. Passing CI proves only these repository and fixture properties, not hosted authorization.
+
+## Private owner-decision and correction worksheet
+
+`tools/ol3c-reviewed-app-dependencies.json` records the documented direct names
+from the eleven companion compatibility records at full source commits. This
+index is public-source evidence only: it is not exhaustive coverage, an exact
+source-operation contract, a claim of hosted existence, or an approval. It
+does not resolve historical clients, KG's separate installed baseline, or other
+service integrations.
+
+After the exact private bundle has been collected in protected local storage:
+
+```sh
+python3 tools/ol3c-exact-catalog-review.py worksheet --bundle /private/exact.json --output /private/worksheet.json
+```
+
+The worksheet first verifies the exact bundle. It preserves every captured
+relation (including views and sequences), routine overload and bucket, original
+policies and catalog definitions, role membership/default privilege evidence,
+and known source documentation references. Missing names and every name-only
+routine reference stay unresolved; candidates are not substituted or selected.
+Objects without a documented companion reference remain in the worksheet for
+review and cannot be silently excluded. The trusted-identity decision is
+separate from the per-object content classification; all decisions, compatibility
+reviews and correction reviews start pending. The report binds the bundle and
+the reference index but does not replace the source-operation dependency checker
+or the exact per-object rollback rehearsal.
+
+The output contains real private catalog definitions if the input is real.
+Keep it in a private directory, outside repositories, chat and CI. The command
+does not connect to the database, emit migration SQL, infer identities, or grant
+access. The existing private-output non-overwrite and repository-path guards
+apply. Fixture tests exercise missing and overloaded targets, preservation of
+unreferenced objects and original policies, independent holds, rejected source
+index shapes, and private non-overwriting output. No hosted findings or private
+inputs are included in the checked-in index or tests.

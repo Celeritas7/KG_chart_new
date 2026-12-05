@@ -160,6 +160,96 @@ def compare(baseline, fresh):
             "drift": not (same_inventory and same_details)}
 
 
+def worksheet(bundle, source_index):
+    """Private evidence worksheet, never an access classification or proposal."""
+    review = verify(bundle)
+    exact(source_index, {"version", "purpose", "sources"})
+    require(type(source_index["version"]) is int and source_index["version"] == 1
+            and source_index["purpose"] == "documented-companion-references-only")
+    require(isinstance(source_index["sources"], list) and source_index["sources"])
+    inventory, details = bundle["inventory"], bundle["details"]
+    public = {(r["schema"], r["name"]): r for r in inventory["relations"]}
+    storage = {("storage", r["name"]): r for r in inventory["storage_tables"]}
+    functions = {(r["schema"], r["name"], r["args"]): r for r in inventory["routines"]}
+    relations = {(r["schema"], r["name"]): r for r in details["relations"]}
+    routines = {(r["schema"], r["name"], r["args"]): r for r in details["routines"]}
+    buckets = index_rows(inventory["storage_buckets"], {"bucket", "public"}, ("bucket",))
+    policy_map = {}
+    policy_keys = set()
+    for p in inventory["policies"]:
+        exact(p, {"schema", "relation", "name", "command", "permissive", "roles", "using_expr", "check_expr"})
+        key = (p["schema"], p["relation"])
+        identity = (*key, p["name"])
+        require(key in relations and identity not in policy_keys, "POLICY_SCOPE_INVALID")
+        policy_keys.add(identity)
+        policy_map.setdefault(key, []).append(p)
+
+    matches, unresolved, seen = {}, [], set()
+    for source in source_index["sources"]:
+        exact(source, {"repository", "commit", "path", "relations", "routines", "buckets"})
+        repository, commit, path = (source[k] for k in ("repository", "commit", "path"))
+        require(isinstance(repository, str) and dependency.REPOSITORY.fullmatch(repository)
+                and isinstance(commit, str) and dependency.COMMIT.fullmatch(commit)
+                and isinstance(path, str), "SOURCE_REFERENCE_INVALID")
+        dependency.relative_path(path)
+        require(repository not in seen, "DUPLICATE_SOURCE_REPOSITORY")
+        seen.add(repository)
+        provenance = {"repository": repository, "commit": commit, "path": path}
+        for field, kind in (("relations", "relation"), ("routines", "routine"), ("buckets", "bucket")):
+            names = source[field]
+            require(isinstance(names, list) and all(isinstance(n, str) and n for n in names)
+                    and len(names) == len(set(names)), "SOURCE_NAMES_INVALID")
+            for name in names:
+                if kind != "bucket":
+                    dependency.name(name)
+                # Name-only lookup. In particular, never infer an overload or a
+                # missing relation's replacement from a similarly named object.
+                if kind == "relation":
+                    candidates = [("relation", "public", name)] if ("public", name) in relations else []
+                elif kind == "routine":
+                    candidates = [("routine", *k) for k in routines if k[:2] == ("public", name)]
+                else:
+                    candidates = [("bucket", name)] if (name,) in buckets else []
+                if not candidates or kind == "routine":
+                    unresolved.append({"source": provenance, "kind": kind, "name": name,
+                        "candidate_keys": [list(k) for k in candidates],
+                        "reason": "EXACT_ROUTINE_SIGNATURE_REQUIRED" if candidates else "DOCUMENTED_TARGET_NOT_CAPTURED"})
+                for key in candidates:
+                    matches.setdefault(key, []).append(provenance)
+
+    entries = []
+    def entry(key, evidence):
+        entries.append({"key": list(key), "documented_sources": matches.get(key, []),
+                        "source_match_is_not_operation_binding": True,
+                        "classification_decision": None, "owner_compatibility_review": None,
+                        "exact_correction_review": None, "evidence": evidence})
+    for key, row in sorted(relations.items()):
+        entry(("relation", *key), {"catalog": row, "inventory": public.get(key, storage.get(key)),
+                                   "policies": policy_map.get(key, [])})
+    for key, row in sorted(routines.items()):
+        entry(("routine", *key), {"catalog": row, "inventory": functions[key]})
+    for key, row in sorted(buckets.items()):
+        entry(("bucket", *key), {"bucket_metadata": row, "byte_delivery_verified": False})
+    return {
+        "version": 1, "purpose": "private-owner-decision-and-exact-correction-worksheet-only",
+        "status": "HOLD", "installation_authorized": False,
+        "bundle_sha256": review["bundle_sha256"], "source_index_sha256": digest(source_index),
+        "source_evidence_level": "documented-direct-references-not-complete-operation-contracts",
+        "trusted_identity_decision": {"status": "PENDING_SEPARATE_PRIVATE_APPROVAL", "identities": []},
+        "content_classification_decision": {"status": "PENDING_SEPARATE_PER_OBJECT_APPROVAL",
+            "choices_for_review": ["trusted-only", "public-reference-read-only", "internal-service", "hold"]},
+        "objects": entries, "unresolved_source_targets": unresolved,
+        "global_evidence": {k: inventory[k] for k in ("default_acl", "api_role_memberships",
+            "api_schema_usage", "publications", "publication_relations", "view_dependencies",
+            "sequence_dependencies", "gateway_schema_setting")},
+        "role_details": {"roles": details["roles"], "memberships": details["memberships"]},
+        "remaining_holds": review["remaining_holds"] + [
+            "SOURCE_DOCUMENTATION_NOT_EXACT_OPERATION_CONTRACT",
+            "MISSING_OR_OVERLOADED_TARGETS_REQUIRE_SOURCE_AND_HOSTED_ROUTE_REVIEW",
+            "UNREFERENCED_OBJECTS_ARE_NOT_APPROVED_FOR_PUBLIC_ACCESS_OR_EXCLUSION"],
+    }
+
+
 def main():
     parser = dependency.PrivateArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -167,6 +257,9 @@ def main():
     check = commands.add_parser("check")
     check.add_argument("--bundle", required=True, type=Path)
     check.add_argument("--output", required=True, type=Path)
+    sheet = commands.add_parser("worksheet")
+    sheet.add_argument("--bundle", required=True, type=Path)
+    sheet.add_argument("--output", required=True, type=Path)
     drift = commands.add_parser("compare")
     drift.add_argument("--baseline", required=True, type=Path)
     drift.add_argument("--fresh", required=True, type=Path)
@@ -176,8 +269,13 @@ def main():
         if args.command == "capture-sql":
             print(capture_sql(), end="")
             return 0
-        report = (verify(dependency.read_json(args.bundle)) if args.command == "check" else
-                  compare(dependency.read_json(args.baseline), dependency.read_json(args.fresh)))
+        if args.command == "worksheet":
+            report = worksheet(dependency.read_json(args.bundle),
+                               dependency.read_json(ROOT / "ol3c-reviewed-app-dependencies.json"))
+        elif args.command == "check":
+            report = verify(dependency.read_json(args.bundle))
+        else:
+            report = compare(dependency.read_json(args.baseline), dependency.read_json(args.fresh))
         import json
         bound.write_private_sql(args.output, json.dumps(report, sort_keys=True, indent=2) + "\n")
         print("OL3C_EXACT_CATALOG_REVIEW_ONLY; authorization=HOLD" +
