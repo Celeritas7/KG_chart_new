@@ -6,6 +6,10 @@ on:
       - 'tools/ol3c-bound-table-rehearsal.py'
       - 'tools/ol3c-dependency-readiness.py'
       - 'tools/ol3c-shared-access-inventory.sql'
+      - 'tools/ol3c-exact-catalog-details.sql'
+      - 'tools/ol3c-exact-catalog-review.py'
+      - 'tools/tests/ol3c-exact-catalog-review.test.py'
+      - 'docs/OL-3C-EXACT-CATALOG-REVIEW.md'
       - 'tools/tests/ol3c-scoped-table-review*'
       - 'tools/tests/ol3c-scoped-table-rehearsal*'
       - 'tools/tests/ol3c-bound-table-rehearsal*'
@@ -46,4 +50,6 @@ jobs:
             sleep 1
           done
           python3 tools/tests/ol3c-scoped-table-rehearsal.py --psql \
+            docker exec -i kg-ol3c-scoped psql -U postgres -d kg_ol3c_scoped_fixture
+          python3 tools/tests/ol3c-exact-catalog-review.test.py --psql \
             docker exec -i kg-ol3c-scoped psql -U postgres -d kg_ol3c_scoped_fixture
