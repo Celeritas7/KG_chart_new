@@ -111,3 +111,50 @@ grant holds, and rollback/retry. Private routine definitions, actual service
 and indirect callers, exact owner classifications, and installation approval
 remain independently held. The fixture does not establish the full hosted
 boundary or automatically convert a live routine.
+
+
+## Exact-bound view and owned-sequence rehearsal
+
+This continuation targets the three documented language-app view read paths,
+not all views or sequences in the project. The private manifest must name
+the views, their exact direct ordinary public-table dependencies and the
+complete owned-sequence set for those tables. It is version 1 with
+purpose `view-sequence-local-rehearsal-only`, the exact `bundle_sha256`,
+proposed `classification: trusted-only`, `service_path: hold`, and
+explicit `views`, `tables`, `sequences` name arrays. The renderer refuses
+missing/extra scope, unsupported relation kinds, view routine dependencies,
+column ACLs, missing captured reads, and ambiguous sequence ownership or
+generation. Original catalog details, policies and role topology are compared
+again in the guarded disposable transaction before changing anything. The
+rendered private SQL is sensitive; base64 is quoting, not encryption.
+
+The rehearsal adds restrictive trust and anonymous-denial policies to the
+selected underlying tables, preserves original predicates and incumbent
+effective privileges, switches the selected views to security-invoker and
+retains only the existing authenticated read privilege. It creates no new
+grants. All other effective role grants must match or the transaction fails.
+Serial columns retain their existing authenticated USAGE; identity sequences
+need no direct authenticated privilege for generated inserts. Anonymous
+sequence privileges and unnecessary authenticated sequence privileges are
+removed only from the explicitly selected owned sequences. Shared defaults,
+unsupported inheritance and client ownership cause a hold. Serial USAGE
+still permits direct sequence operations in SQL and is not a row-level
+trust boundary. Review actual gateway, routine and service access separately.
+
+Run the renderer locally:
+`python3 tools/ol3c-view-sequence-rehearsal.py --bundle /private/exact.json --manifest /private/views.json --output /private/rehearsal.sql`.
+It does not execute SQL or emit an installer. The only execution target is
+the named disposable PostgreSQL fixture, with rollback and the existing
+reviewed trust predicate. Definition/ACL/policy and row rollback does not
+restore sequence counters after nextval; the tests deliberately advance only
+fictional counters and never rehearse inserts against a real database.
+The fixtures exercise three named view shapes with fictional records,
+authorized and denied reads, serial/identity inserts, anonymous closure,
+service read/grant preservation, extra/missing scope rejection, definition
+drift, a shared default counterexample, and clean retry. No private hosted
+definition or actual owner approval is committed.
+
+This does not establish that every view expression, indirect routine,
+existing service caller or legacy owner is compatible. The actual view
+definitions and original-owner behavior still require private semantic
+review, alongside the separate identity and public-content decisions.

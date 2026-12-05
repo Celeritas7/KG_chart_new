@@ -9,6 +9,8 @@ on:
       - 'tools/ol3c-exact-catalog-details.sql'
       - 'tools/ol3c-exact-catalog-review.py'
       - 'tools/ol3c-routine-rehearsal.py'
+      - 'tools/ol3c-view-sequence-rehearsal.py'
+      - 'tools/tests/ol3c-view-sequence-rehearsal.test.py'
       - 'tools/tests/ol3c-routine-rehearsal.test.py'
       - 'tools/ol3c-reviewed-app-dependencies.json'
       - 'tools/tests/ol3c-exact-catalog-review.test.py'
@@ -57,4 +59,6 @@ jobs:
           python3 tools/tests/ol3c-exact-catalog-review.test.py --psql \
             docker exec -i kg-ol3c-scoped psql -U postgres -d kg_ol3c_scoped_fixture
           python3 tools/tests/ol3c-routine-rehearsal.test.py --psql \
+            docker exec -i kg-ol3c-scoped psql -U postgres -d kg_ol3c_scoped_fixture
+          python3 tools/tests/ol3c-view-sequence-rehearsal.test.py --psql \
             docker exec -i kg-ol3c-scoped psql -U postgres -d kg_ol3c_scoped_fixture
