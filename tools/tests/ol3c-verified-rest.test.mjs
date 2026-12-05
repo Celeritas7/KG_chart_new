@@ -10,7 +10,7 @@ const B = '10000000-0000-0000-0000-000000000002';
 const user = id => ({ id, email_confirmed_at: '2026-01-01T00:00:00Z', is_anonymous: false });
 const makeSession = (id = A, access_token = 'fictional-user-token-a') => ({ user: user(id), access_token });
 const bad = (code, uncertain) => e => e.code === code && (uncertain === undefined || e.uncertain === uncertain);
-function fixture() {
+function fixture(extra = {}) {
   let current = makeSession(), verified = user(A), cb, verifyError = null, sessionError = null;
   let reply = async () => new Response(JSON.stringify([{ id: 1 }]),
     { status: 200, headers: { 'content-range': '0-0/1' } });
@@ -26,7 +26,7 @@ function fixture() {
   };
   const fetchImpl = async (...args) => { calls.push(args); return reply(...args); };
   const opts = { projectRef: REF, publishableKey: KEY, createClient, fetchImpl,
-    resources: { fixture_reference: ['GET','HEAD'], fixture_reviews: ['GET','POST'], fixture_state: ['GET','POST','PATCH'] } };
+    resources: { fixture_reference: ['GET','HEAD'], fixture_reviews: ['GET','POST'], fixture_state: ['GET','POST','PATCH'] }, ...extra };
   const api = createVerifiedRest(opts);
   return { api, opts, calls, verifies, config, get unsubscribed() { return unsubscribed; },
     set session(s) { current = s; }, set verified(u) { verified = u; },
@@ -158,4 +158,37 @@ test('releasing a lease and closing the adapter reject further access without si
   x.api.close();
   assert.equal(x.unsubscribed, true);
   await assert.rejects(x.api.begin(), bad('TECHNICAL_SESSION_CLOSED'));
+});
+
+test('the caller can fence a complete logical load before exposing its buffered result', async () => {
+  const x = fixture(), lease = await x.api.begin();
+  await x.api.request(lease, 'fixture_reference');
+  await x.api.assert(lease);
+  x.event('SIGNED_IN', makeSession(B, 'fictional-b'));
+  await assert.rejects(x.api.assert(lease), bad('TECHNICAL_SESSION_CHANGED'));
+  x.api.release(lease);
+  await assert.rejects(x.api.assert(lease), bad('TECHNICAL_LEASE_REQUIRED'));
+});
+
+test('private display invalidation is synchronous and never exposes tokens', async () => {
+  const events = [], x = fixture({ onInvalidate: event => events.push(event) });
+  x.event('INITIAL_SESSION', makeSession());
+  assert.equal(events.length, 0);
+  const lease = await x.api.begin();
+  x.event('TOKEN_REFRESHED', makeSession(A, 'fictional-rotated'));
+  assert.deepEqual(events, [{ reason: 'TOKEN_REFRESHED', uid: A }]);
+  await assert.rejects(x.api.assert(lease), bad('TECHNICAL_SESSION_CHANGED'));
+  x.event('SIGNED_OUT', null);
+  assert.deepEqual(events[1], { reason: 'SIGNED_OUT', uid: null });
+  x.api.close(); x.api.close();
+  assert.equal(events.length, 3);
+  assert.deepEqual(events[2], { reason: 'CLOSED', uid: null });
+});
+
+test('a failed display listener cannot disable session fencing', async () => {
+  const x = fixture({ onInvalidate: () => { throw Error('fixture UI failure'); } });
+  const lease = await x.api.begin();
+  assert.doesNotThrow(() => x.event('SIGNED_IN', makeSession(B, 'fictional-b')));
+  await assert.rejects(x.api.request(lease, 'fixture_reference'), bad('TECHNICAL_SESSION_CHANGED'));
+  assert.equal(x.calls.length, 0);
 });

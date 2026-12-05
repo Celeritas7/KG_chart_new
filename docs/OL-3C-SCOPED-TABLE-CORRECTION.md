@@ -6,6 +6,8 @@ The reviewed legacy client paths require exact per-object authorization, without
 
 The capture covers relation definition metadata, policy expressions, ACLs, column definitions, constraints, user triggers and selected effective role grants. It does not prove all indirect dependencies, role memberships, function bodies, view behavior, sequences, Storage byte delivery, future object grants or gateway isolation. It is one component of the exact correction, not release acceptance. A separate reviewed operation-specific change is required for any held surfaces. The fixture uses a synthetic trust predicate; the source-shaped predicate and verified REST candidate are reviewed separately in PR #195. The production trust predicate and source changes are still uninstalled.
 
+The [bound table proposal](OL-3C-BOUND-TABLE-REHEARSAL.md) now provides the combined source/dependency-to-SQL preparation path. It reruns the offline dependency checker against exact source bytes and raw inventory, binds the complete contracts and capture, requires exact ordinary-table scope equality, and checks source-derived required privileges inside the generated transaction. The original renderer below remains the rollback-only foundation; its prose evidence field alone does not establish the new source binding or dependency check. Neither interface clears owner approvals or authorizes installation.
+
 Private review workflow (never publish real capture, identity, object manifests or generated SQL):
 
 ```sh
@@ -15,4 +17,4 @@ python3 tools/ol3c-scoped-table-review.py render --capture private-capture.json 
 
 The first command produces a SELECT-only catalog query. The second uses a version-1 `local-proposal-only` manifest containing explicit object names, fingerprints, `trusted-only` classification and source/dependency evidence. No automatic expansion of the named scope. Actual private proposals remain outside the repository. Owner review of the classification, private trusted-account membership, compatible client preparation and exact dependency closure is required before any separately approved installation. Do not run the generated SQL against Technical.
 
-CI checks only fictional objects: exact metadata drift rejection, preserved grants, denied anonymous/nontrusted operations, trusted CRUD, out-of-scope preservation and rollback. No real application data, credentials or hosted test calls.
+CI checks only fictional objects: exact metadata drift rejection, preserved grants, denied anonymous/nontrusted operations, trusted CRUD, out-of-scope preservation and rollback. The combined bound-proposal rehearsal additionally compares complete scoped fingerprints and fixture records after normal rollback, partial failure and session interruption, and checks recovery before retry. No real application data, credentials or hosted test calls.
