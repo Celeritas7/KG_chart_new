@@ -14,6 +14,7 @@ import time
 import tomllib
 
 from foundation import Local, ROOT, INACTIVE_LEGACY, require, source_check
+from fasttrack_routine_plan import rehearse as rehearse_exact_routine_plan
 from z2_acceptance import (
     SNAP, CATALOG, TOPIC, REVIEW, ENROLL, LIFECYCLE, HISTORY_TABLES,
     activate_fixture_only, digest_rows, jwt_claims, rpc, selection, target,
@@ -150,6 +151,7 @@ def metadata_counts(local, public_only=False):
 
 def acceptance(local, ids):
     local.pg(FIXTURE.read_text())
+    rehearse_exact_routine_plan(local)
     local.pg("NOTIFY pgrst, 'reload schema';")
     owner, _ = access_token(local, ids, 'admin')
     incumbent, _ = access_token(local, ids, 'burmese')

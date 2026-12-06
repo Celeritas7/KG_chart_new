@@ -3,6 +3,7 @@ on:
   pull_request:
     paths:
       - 'tools/ol3a3-local/fasttrack_guest.py'
+      - 'tools/ol3a3-local/fasttrack_routine_plan.py'
       - 'tools/tests/kg-friend-fasttrack-fixture.sql'
       - 'tools/tests/kg-friend-fasttrack-acl.sql'
       - 'tools/kg-friend-fasttrack-public-projection.sql'
@@ -24,7 +25,8 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "${{ github.event.pull_request.head.sha }}"
-          python3 -m py_compile tools/ol3a3-local/fasttrack_guest.py
+          python3 -m py_compile tools/ol3a3-local/fasttrack_guest.py tools/ol3a3-local/fasttrack_routine_plan.py
+          python3 tools/ol3a3-local/fasttrack_routine_plan.py --check-source
           python3 tools/ol3a3-local/fasttrack_guest.py --check-source
       - name: Install previously pinned local CLI
         run: |

@@ -90,3 +90,48 @@ bounded rehearsal with non-public residuals is **not** complete guest
 isolation. Hosted readiness, existing hook configuration, managed-service
 paths, rollback authority and preexisting anonymous exposure remain HOLD.
 No production changes or companion application changes are authorized.
+
+## Exact routine-only hosted preparation (same Step 1)
+
+Exact candidate `3bbe36c6dae29dced6fa0f13635c0a14eee2b882` passed 26/26
+workflows. Native fixture run 47614233854 corrected 10 entries, preserved 341
+incumbent privilege observations, and held one non-fixture schema. Its public
+schema proof was exactly four allowed KG RPCs and zero other direct
+relation/sequence/routine privileges. Do not claim the local non-system
+residual was closed.
+
+Targeted live **read-only metadata** on the existing Technical project then
+found exactly 22 PUBLIC EXECUTE entries on ordinary public functions, all
+owned by postgres with explicit ACLs and owner grantors, zero non-owner
+grantors or projected grant-option holds. All four required KG functions
+exist; no guest role exists; the KG activation constraint remains in place.
+No other projected PUBLIC relation, column, sequence or schema correction
+entry was identified. These are aggregates only, not a private catalog
+export, approved change scope, or proof of gateway isolation.
+
+The new exact routine renderer and owner-terminal preparation helper reuse
+the retained recovery certificate/backup without recapture. They stage
+read-only, digest-checked, private forward/inverse **review drafts** with
+the exact routine definition/ACL and role graph checks. All 22 functions
+are ordinary functions with explicit original ACLs; no function body,
+learning record, companion table, managed schema or existing owner
+identity is changed. The renderer preserves effective existing-role EXECUTE
+and grant options; only the exact missing non-PUBLIC privileges are added,
+and only those new direct grants are removed by the inverse. The reviewed
+drafts end in ROLLBACK and cannot be run by the capture helper. The same
+renderer is exercised on 22 fictional routines in the existing native
+fixture, including exact inverse, review rollback and definition drift
+denial. The real hosted draft is created only on the owner's PC in the
+existing private recovery directory, never in the repository or chat.
+
+This is the routine ACL component, not a complete installer. Before Step 2,
+verify the existing Technical Auth Hook and actual API schemas in the
+dashboard, with no setting changes. The exact owner default function ACL
+and future routine exposure must be qualified before guest activation.
+Bind the routine component to the existing guest role/hook and the
+inactive KG enrollment fence in one coordinated installation plan; do not
+execute these standalone review drafts in Technical. Preserve previous
+anonymous access risk as an explicit limitation, not a false privacy claim.
+Do not start a fresh backup, audit unrelated language databases, or change
+companion application source. No deployment, provider calls, activation,
+enrollment or additional expenditure authorized.
