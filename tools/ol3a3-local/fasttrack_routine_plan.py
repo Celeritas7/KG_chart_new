@@ -83,7 +83,7 @@ WITH permitted AS (
  WHERE n.nspname='public' AND a.grantee=0 AND a.privilege_type='EXECUTE'
  AND NOT EXISTS(SELECT FROM permitted t WHERE t.oid=p.oid)
  __FENCE__
-), chosen AS (__SELECTED__),
+), chosen(oid) AS (__SELECTED__),
 roles AS (
  SELECT r.oid,r.rolname,r.rolsuper FROM pg_roles r WHERE r.rolname<>'kg_chart_fasttrack_guest'
 ), objs AS (
@@ -174,16 +174,23 @@ def validate(packet, *, fixture=False):
     return roles, rows
 
 
-def guard(expected, *, fixture=False):
-    # Embed expected metadata as hex, never as a raw dollar-quoted SQL body.
+def guard(expected, *, fixture=False, phase):
+    # Explicit OID captures and discovered-scope captures share one named
+    # chosen(oid) column. Keep large expected values out of the query
+    # expression that can appear in a PostgreSQL error context.
+    require(phase in ('before', 'after'), 'Invalid guard stage')
     ids = [r['oid'] for r in expected['routines']]
     query = capture_query(fixture=fixture, ids=ids)
     encoded = json_bytes(expected).hex()
-    return ("DO $kg_fasttrack_guard$\nBEGIN\n IF (" + query + ") IS DISTINCT FROM "
-            "convert_from(decode('" + encoded + "','hex'),'UTF8')::jsonb "
-            "THEN RAISE EXCEPTION 'Fast-track exact routine or role metadata drift'; END IF;\n"
-            "END $kg_fasttrack_guard$;\n")
-
+    return ("DO $kg_fasttrack_guard$\n"
+            "DECLARE\n expected_snapshot jsonb;\n actual_snapshot jsonb;\nBEGIN\n"
+            " expected_snapshot := convert_from(decode('" + encoded + "','hex'),'UTF8')::jsonb;\n"
+            " SELECT (" + query + ") INTO actual_snapshot;\n"
+            " IF actual_snapshot IS DISTINCT FROM expected_snapshot THEN\n"
+            " RAISE EXCEPTION 'Fast-track " + phase + " routine or role metadata drift (fields: %)', "
+            "(SELECT array_agg(k ORDER BY k) FROM jsonb_object_keys(expected_snapshot) AS keys(k) "
+            "WHERE expected_snapshot->k IS DISTINCT FROM actual_snapshot->k);\n"
+            " END IF;\nEND $kg_fasttrack_guard$;\n")
 
 def render(packet, *, fixture=False):
     roles, rows = validate(packet, fixture=fixture)
@@ -214,7 +221,8 @@ def render(packet, *, fixture=False):
               "SET LOCAL standard_conforming_strings=on;\n"
               "SET LOCAL lock_timeout='5s';\nSET LOCAL statement_timeout='90s';\n")
     def draft(a, b, body):
-        return prefix + guard(a, fixture=fixture) + '\n'.join(body) + '\n' + guard(b, fixture=fixture) + 'ROLLBACK;\n'
+        return (prefix + guard(a, fixture=fixture, phase='before') + '\n'.join(body) + '\n'
+                + guard(b, fixture=fixture, phase='after') + 'ROLLBACK;\n')
     return draft(packet, after, forward), draft(after, packet, reverse), after, additions
 
 
@@ -341,27 +349,37 @@ def rehearse(local):
     print('FASTTRACK_ROUTINE_NUMERIC_OID_CONTRACT_PASS')
     forward, inverse, after, additions = render(before, fixture=True)
     ids = [r['oid'] for r in before['routines']]
+    # Execute the explicit-ID capture before the generated transaction. This
+    # directly detects a missing CTE column name or type/selection mismatch.
+    require(get(ids) == before, 'Explicit OID capture differs from discovered scope')
+    print('FASTTRACK_ROUTINE_EXACT_ID_CAPTURE_PASS')
     # Production review files roll back. Prove both exact postconditions, then
     # commit only inside the already verified, disposable local test stack.
     require(forward.endswith('ROLLBACK;\n') and inverse.endswith('ROLLBACK;\n'), 'Unsafe draft boundary')
-    local.pg(forward)
+    # Fixture-only psql diagnostic mode: preserve the primary error, not
+    # the huge private expected JSON in PL/pgSQL exception context.
+    def run_draft(sql):
+        return local.pg('\\set VERBOSITY terse\n' + sql)
+    run_draft(forward)
     require(get() == before, 'Forward review did not roll back')
-    local.pg(forward[:-len('ROLLBACK;\n')] + 'COMMIT;\n')
+    run_draft(forward[:-len('ROLLBACK;\n')] + 'COMMIT;\n')
     require(get(ids) == after, 'Forward exact ACL state mismatch')
     require(local.pg("SELECT NOT EXISTS(SELECT FROM pg_proc p WHERE p.oid IN ("
                      + ','.join(map(str, ids)) + ") AND has_function_privilege('kg_chart_fasttrack_guest',p.oid,'EXECUTE'));")
             == 't', 'Guest still has synthetic routine execute')
-    local.pg(inverse)
+    run_draft(inverse)
     require(get(ids) == after, 'Inverse review did not roll back')
-    local.pg(inverse[:-len('ROLLBACK;\n')] + 'COMMIT;\n')
+    run_draft(inverse[:-len('ROLLBACK;\n')] + 'COMMIT;\n')
     require(get() == before, 'Exact original routine ACL not restored')
     # Negative check: a changed definition must fail before any ACL change.
     local.pg('CREATE OR REPLACE FUNCTION public.' + PREFIX
              + '0() RETURNS integer LANGUAGE sql SECURITY DEFINER SET search_path=pg_catalog AS $$ SELECT 2 $$;')
     changed = get()
     try:
-        local.pg(forward)
-    except RuntimeError:
+        run_draft(forward)
+    except RuntimeError as exc:
+        require('Fast-track before routine or role metadata drift' in str(exc),
+                'Expected explicit precondition denial, not a SQL/transport error')
         require(get() == changed, 'Rejected drift changed ACL state')
     else:
         raise ValueError('Changed routine definition was not rejected')
