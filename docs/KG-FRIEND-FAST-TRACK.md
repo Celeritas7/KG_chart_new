@@ -194,3 +194,18 @@ Review exact private candidate and obtain explicit installation approval
 before any production DDL, hook enablement, source activation or merge.
 Keep real guest accounts out until the role/hook and gateway behavior have
 been checked. No paid resources, no companion changes, no new phases.
+
+## Restore required Cloudflare preview reporting
+
+The previously CI-qualified candidate `7a583efcf9b86b1ae5f12344f914c531018b3dd3`
+passed 26 GitHub Actions workflows. The owner-provided Cloudflare deployment
+list shows the preview for that exact head was skipped because of the
+commit-message skip instruction. Cloudflare's required status is consequently
+missing, not a failed application build. This documentation-only commit
+requests normal preview reporting on the existing fast-track branch.
+No change to application source, database SQL, feature flags, build settings,
+or branch protection; no new project, paid resource, or production deployment.
+The reviewed installation evidence is retained. Require actual preview
+success and the normal current-head checks; do not manufacture or bypass a
+required status. Keep the inactive friend-access boundary and draft release
+hold until the separate hosted guest/activation requirements are satisfied.
