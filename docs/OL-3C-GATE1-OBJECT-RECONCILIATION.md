@@ -53,3 +53,54 @@ source-delta files are referenced, not automatically reverified against
 private source checkouts. The existing workflow tests the grouping against
 its real fictional catalog and exercises the GOI multiset/mark preservation
 with fictional data. No new hosted action, app release or expenditure.
+
+
+## Targeted ownership and marking preservation continuation
+
+The second Japanese Study and Combined Japanese Goi draft PRs are pinned in
+`tools/ol3c-gate1-marking-preservation-delta.json`. The previous source
+manifests and historical operation IDs are immutable. This delta binds the
+updated entrypoint blobs and rebased evidence spans, the unchanged transport
+and route helper blobs, and the new fictional marking-preservation tests.
+It is referenced by the grouped object report; it is not an installer or a
+new approved grant. No remaining companion PR is approved for independent merge.
+
+The shortest candidate compatibility treatment for the two Burmese
+learning-state relations (`burmese_app_progress_events` and
+`burmese_app_user_state`) is to preserve original UUID values, defaults,
+constraints, grants and original permissive policy semantics, and qualify
+the existing additional restrictive trusted-account gate. Do not substitute
+auth.uid() equality for the generated legacy identifier. The private exact
+catalog and caller evidence must support this treatment and fixture checks
+must compare original and resulting trusted-owner behavior and nontrusted
+denial. An identifier that resembles a UID is not evidence of membership.
+
+For `japanese_daily_test_log` and `japanese_user_reviews`, retain the
+original owner values and rows. A configured Writing Test identifier is not
+proof of current identity. Keep any historical principal mapping private and
+explicitly approved against retained Auth evidence. Do not add historical
+IDs to the trusted-account allowlist merely to recover their rows; do not
+rewrite any user_id or broaden an original owner policy. If a mapping cannot
+be established, the affected compatibility remains held pending a reviewed
+table-specific recovery/read contract.
+
+The original GOI CSV and the retained prefixed database are distinct
+datasets until an explicit source-of-truth and field/zero-marking contract
+is privately approved and verified. Do not activate the proposed prefixed
+route, discard unmatched markings, or repair an unsupported value. The
+candidate may retain a structurally valid unsupported scalar as held for
+that word, but a malformed or wrong-owner marking still holds the load.
+A client-side held category is not an authorization boundary or evidence
+that a historical route exists.
+
+Chinese Simple's device-only rating and Writing Test's optional log hold
+remain explicit compatibility limitations, not proven replacements for
+hosted persistence. Do not dispatch the incompatible write or log; do not
+equate unrelated vocabulary IDs or manufacture the absent direction field.
+Password-based existing users still require exact retained identity and
+source-path verification; no friend or historical identifier is trusted by
+default.
+
+Retain the current authorization HOLD for the combined forward/inverse,
+owner decisions, historical deployed clients, service paths and hosted
+qualification. No private row or owner value is part of this source delta.

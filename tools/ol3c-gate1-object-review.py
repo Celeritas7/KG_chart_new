@@ -40,7 +40,9 @@ DISPOSITIONS = {
     "op_005": "ORIGINAL_ROW_METADATA_REVIEW_REMAINS",
     "op_111": "ACTUAL_ANIME_CALLER_FIELDS_BOUNDED_POLICY_REVIEW_REMAINS",
     "op_142": "COUNTED_COLLECTION_CANDIDATE_READ",
-    "op_143": "COUNTED_OWNER_MARKING_CANDIDATE_READ",
+    "op_143": "COUNTED_OWNER_MARKING_CANDIDATE_READ_PRESERVE_LEGACY_SCALAR",
+    "op_147": "STANDARD_MARKING_UPSERT_HELD_LEGACY_VALUE_EXCLUDED",
+    "op_148": "STANDARD_ZERO_DELETE_HELD_LEGACY_VALUE_EXCLUDED",
 }
 NO_ACTIVE_GRANT_INFERENCE = {"op_053", "alias_04", "op_073", "alias_01", "alias_02", "alias_03"}
 
@@ -357,7 +359,8 @@ def main():
         evidence=read(ROOT/"ol3c-reviewed-operation-evidence.json")
         result=object_review(bundle,binding,evidence,read(ROOT/"ol3c-reviewed-app-dependencies.json"))
         result["source_delta_references"]={name:digest(read(ROOT/name)) for name in
-            ("ol3c-gate1-exception-delta.json","ol3c-gate1-japanese-collection-delta.json")}
+            ("ol3c-gate1-exception-delta.json","ol3c-gate1-japanese-collection-delta.json",
+             "ol3c-gate1-marking-preservation-delta.json")}
         require(bool(args.goi_csv)==bool(args.goi_evidence),"GOI_INPUT_PAIR_REQUIRED")
         result["goi"]=(bound_goi(bundle,args.goi_csv.read_bytes(),read(args.goi_evidence))
                        if args.goi_csv else {"status":"HOLD_RETAINED_ROW_INPUT_REQUIRED"})
