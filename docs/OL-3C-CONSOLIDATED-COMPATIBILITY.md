@@ -127,3 +127,14 @@ does not establish shared dataset identity, shared marking semantics or legacy
 ownership and must not become active before the separate private mapping review.
 No actual private catalog, classification decision, or owner identity is
 recorded here.
+
+## Retained-catalog compatibility exception continuation (6 Dec 2026)
+
+The earlier source table and operation counts above describe the retained historical evidence. Two companion heads now supersede their earlier pins for the bounded source safeguards only:
+
+| Repository | New candidate | Exact CI |
+|---|---|---|
+| Chinese Study Simple [#2](https://github.com/Celeritas7/Chinese_study_app_simple/pull/2) | [`b889ad560e18f`](https://github.com/Celeritas7/Chinese_study_app_simple/commit/b889ad560e18fc3b93ab1b7886baf952185cfe51) | [31/31](https://github.com/Celeritas7/Chinese_study_app_simple/actions/runs/47602640458) |
+| Writing Test [#16](https://github.com/Celeritas7/writing_test/pull/16) | [`1bca105390ed`](https://github.com/Celeritas7/writing_test/commit/1bca105390ed1e3ef95fe1275b56b4b26b5bfeb4) | [130/130](https://github.com/Celeritas7/writing_test/actions/runs/47602694572) |
+
+The [retained binding continuation](OL-3C-GATE1-SOURCE-OPERATIONS.md#continuation--retained-actual-binding-and-candidate-delta) and [exact source delta](../tools/ol3c-gate1-exception-delta.json) preserve the prior source evidence and distinguish the fifteen unchanged direct spans from the two held historical operations. The source changes avoid a known-incompatible rating destination and a known-incompatible optional log dispatch. They do **not** establish final online persistence or complete hosted compatibility. Existing deployed applications and records have not been changed. Both companions and this coordination branch remain unmerged, with publishing guards unchanged. Overall Gate 1 remains HOLD.
