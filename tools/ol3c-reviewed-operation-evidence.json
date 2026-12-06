@@ -3,7 +3,7 @@
   "purpose": "reviewed-source-operation-evidence-only",
   "status": "HOLD",
   "installation_authorized": false,
-  "coverage": "Selected actual source operations, not exhaustive. No production catalog bound; do not use as a completed dependency-review manifest.",
+  "coverage": "Selected exact source operation shapes across all eleven coordinated applications, including dormant/read-fallback paths. Not exhaustive; multi-file aliases and held editors remain separately recorded, not accepted manifest operations. No production catalog binding or installation authorization.",
   "source_blobs": [
     {
       "source": "mechanisms",
@@ -54,6 +54,86 @@
       "source": "burmese_consonant",
       "path": "src/services/technical-study.mjs",
       "git_blob": "36177c97888b6a588e582916362e9d7c5d8be7cb"
+    },
+    {
+      "source": "japanese_advanced",
+      "path": "js/data/activity.js",
+      "git_blob": "d5060ba95011f0d964789698a869da980728f399"
+    },
+    {
+      "source": "japanese_advanced",
+      "path": "js/data/markings.js",
+      "git_blob": "9367e9d555089fb03cfedbedf1b8e5b846a9ace2"
+    },
+    {
+      "source": "japanese_advanced",
+      "path": "js/data/relations.js",
+      "git_blob": "5f86137072fc85ef82c302b3b4e9163597ec2cb1"
+    },
+    {
+      "source": "japanese_advanced",
+      "path": "js/app.js",
+      "git_blob": "81b97c5ce36da3ef3f8c53d112d056a640c7db62"
+    },
+    {
+      "source": "japanese_advanced",
+      "path": "js/linked-study-writes.mjs",
+      "git_blob": "19ec01a6c4003a711b76c928f9bcd5eeaad85498"
+    },
+    {
+      "source": "japanese_advanced",
+      "path": "anime-reader.html",
+      "git_blob": "2d6f6f2bc703be5e55fa4dca9300306fade9ec01"
+    },
+    {
+      "source": "japanese_advanced",
+      "path": "script-reader.html",
+      "git_blob": "d664f8f51ea45b2c322eb6994a88ace0324de790"
+    },
+    {
+      "source": "japanese_advanced",
+      "path": "data-manager.html",
+      "git_blob": "a44bc6744964e4c34775e581c2a1f8d1ed6b24d6"
+    },
+    {
+      "source": "japanese_advanced",
+      "path": "js/kanji-stories.js",
+      "git_blob": "72bb3989a47c0d4786b0eab670fb2d7a9b1d234d"
+    },
+    {
+      "source": "japanese_study",
+      "path": "index.html",
+      "git_blob": "c30d613b2593e32da68e4807e7ac6bae1439024b"
+    },
+    {
+      "source": "japanese_study",
+      "path": "ol3c/technical-client.mjs",
+      "git_blob": "b5371ef6f072bc80656f28152ce5c44a19f8cf41"
+    },
+    {
+      "source": "goi",
+      "path": "index.html",
+      "git_blob": "250960adf246022a9ef93f6ff59228161aaef82d"
+    },
+    {
+      "source": "goi",
+      "path": "ol3c/goi-routes.mjs",
+      "git_blob": "4b4b6175c4f50c04686cdc7b0874339ec4fd7230"
+    },
+    {
+      "source": "writing",
+      "path": "js/technical-access.mjs",
+      "git_blob": "2790408cfbcaa6e57c31356009b1fac5581c7580"
+    },
+    {
+      "source": "burmese",
+      "path": "js/speak.js",
+      "git_blob": "b213de0c5c181a831ade62a94c5049a09bf3a002"
+    },
+    {
+      "source": "burmese",
+      "path": "js/stats.js",
+      "git_blob": "de2eaba4f437045766fdd6fdae3dd90d02cc8d9a"
     }
   ],
   "sources": [
@@ -91,6 +171,10 @@
         {
           "path": "js/ghost_test.js",
           "sha256": "f466417bc95e75de518ca54934aea3b860a75a74a6a0ea75035758876d4c31c7"
+        },
+        {
+          "path": "js/technical-access.mjs",
+          "sha256": "1c782f26d9600b7b6736a9cd147ce44987916f64d93eb9ab9993c39b6db8245a"
         }
       ]
     },
@@ -117,6 +201,14 @@
         {
           "path": "js/song-review-sync.js",
           "sha256": "2a13e2dddf7d01111ef78409fed1f37142da29367e9c2ffe26abeee2ea099d47"
+        },
+        {
+          "path": "js/speak.js",
+          "sha256": "4edcad76cf4c82575a67719c2f52b967a4151dd3bce0cda8cc5639c168fbb338"
+        },
+        {
+          "path": "js/stats.js",
+          "sha256": "0ca0cdab08c1b266e6d7fd61908284f2542245fd6bde835c478c0f64184da095"
         }
       ]
     },
@@ -150,6 +242,79 @@
         {
           "path": "src/services/technical-study.mjs",
           "sha256": "b03f555b224d534966f2966164ce253098886abfa75d4182e37bf209501b5d17"
+        }
+      ]
+    },
+    {
+      "id": "japanese_advanced",
+      "repository": "Celeritas7/Japanese_study_app_advanced",
+      "commit": "fb092ba23454800c52d22fbe4e9d020f6162347a",
+      "files": [
+        {
+          "path": "js/data/activity.js",
+          "sha256": "c612ca91e6354ce44c8fde733af4d4e4b9ad1f2100fa7614e166426a5e2913a6"
+        },
+        {
+          "path": "js/data/markings.js",
+          "sha256": "b3edb7555f79e4a9454e78d376b334418e04e61915c598524b02217ff32aa81a"
+        },
+        {
+          "path": "js/data/relations.js",
+          "sha256": "f0f5b6d5ab450c8497e42a4eef5143b5918d046e59256debda656ad852fb768e"
+        },
+        {
+          "path": "js/app.js",
+          "sha256": "95f41c8ff7431cb14a992dfdfaa8fcf80856b53e7f68b8ffd37447eaa853aeb2"
+        },
+        {
+          "path": "js/linked-study-writes.mjs",
+          "sha256": "73e762e60084381a267d2c57eaf5eed4bc82252c29224864064743da20b57c03"
+        },
+        {
+          "path": "anime-reader.html",
+          "sha256": "8ea03a299add818e0ad77b7e8f0912567d8537e8f36437db9bf430b1634452f4"
+        },
+        {
+          "path": "script-reader.html",
+          "sha256": "6fa8cbd062ff842be59c93e17f230dc77a461400f767994c79a7e544bb188f37"
+        },
+        {
+          "path": "data-manager.html",
+          "sha256": "8250347a0f772aad9b2c3e8f021573e97e8e718170d81343bc40a249d1145259"
+        },
+        {
+          "path": "js/kanji-stories.js",
+          "sha256": "fea443253c0eb5a4f38a4b8d2230b064781194976aa84ceb4e391762c05bc88e"
+        }
+      ]
+    },
+    {
+      "id": "japanese_study",
+      "repository": "Celeritas7/Japanese_study_app",
+      "commit": "f736ab5f5ae2de5b7e5d767d91c5cbb29b50d258",
+      "files": [
+        {
+          "path": "index.html",
+          "sha256": "138553b7bae5984493053e97188f7a47498771f7ed2dfeb19aaa8aa4572f9950"
+        },
+        {
+          "path": "ol3c/technical-client.mjs",
+          "sha256": "914c7773e43f0ccd94f4e98f71fb7a97ef92895d2b1f7b21d11bfb9baf78b275"
+        }
+      ]
+    },
+    {
+      "id": "goi",
+      "repository": "Celeritas7/Combined_japanese_goi",
+      "commit": "000d15928336a1bd52dabc776da8b77d3ef819af",
+      "files": [
+        {
+          "path": "index.html",
+          "sha256": "1dde66573df56d35dab3b5588ae70eab4e7b025795112283bb5e8fdf7652a7f6"
+        },
+        {
+          "path": "ol3c/goi-routes.mjs",
+          "sha256": "881cf93e2e5137d2d9204c7a92f4b63709166c7ca1a7cb6b664b8c85b97846a9"
         }
       ]
     }
@@ -1623,6 +1788,1686 @@
         "is_filler"
       ],
       "embeds": []
+    },
+    {
+      "id": "op_072",
+      "source": "japanese_advanced",
+      "path": "js/data/activity.js",
+      "span": {
+        "first_line": 24,
+        "last_line": 30,
+        "sha256": "a774c05c9005102adc63950035e54a16c43a6f41014fbb4543c2bde38fe1f3a6"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_daily_activity"
+      },
+      "action": "select",
+      "representation": false,
+      "write_columns": [],
+      "embeds": []
+    },
+    {
+      "id": "op_073",
+      "source": "japanese_advanced",
+      "path": "js/data/markings.js",
+      "span": {
+        "first_line": 37,
+        "last_line": 46,
+        "sha256": "928b949d2b872482960f3fd94cc48fa6c5754b5f1963b54c4b42d5a7e3e6ff0a"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_marking_categories"
+      },
+      "action": "select",
+      "representation": false,
+      "write_columns": [],
+      "embeds": []
+    },
+    {
+      "id": "op_074",
+      "source": "japanese_advanced",
+      "path": "js/data/markings.js",
+      "span": {
+        "first_line": 129,
+        "last_line": 134,
+        "sha256": "32ad55607fb1fa1d0bd25e5f61f2d436196e033a1dd8926bacbd67a078ade108"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_user_markings"
+      },
+      "action": "select",
+      "representation": false,
+      "write_columns": [],
+      "embeds": []
+    },
+    {
+      "id": "op_075",
+      "source": "japanese_advanced",
+      "path": "js/data/relations.js",
+      "span": {
+        "first_line": 8,
+        "last_line": 12,
+        "sha256": "532b50378060c9598aa089013f12894051bad10cd083b02243eb7e724f8bd715"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_word_groups"
+      },
+      "action": "select",
+      "representation": false,
+      "write_columns": [],
+      "embeds": []
+    },
+    {
+      "id": "op_076",
+      "source": "japanese_advanced",
+      "path": "js/data/relations.js",
+      "span": {
+        "first_line": 35,
+        "last_line": 40,
+        "sha256": "ea454cb1fbfad795f7c8d3558949a6f1f101f0204ad6c8cf52a2180287d7408f"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_word_group_members"
+      },
+      "action": "select",
+      "representation": false,
+      "write_columns": [],
+      "embeds": []
+    },
+    {
+      "id": "op_077",
+      "source": "japanese_advanced",
+      "path": "js/data/relations.js",
+      "span": {
+        "first_line": 70,
+        "last_line": 73,
+        "sha256": "2f9d6a0bf7254cfea5cf7c89938bc12a087584b2c7d879b8ffbf2e8e53c44856"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_group_study_log"
+      },
+      "action": "select",
+      "representation": false,
+      "write_columns": [],
+      "embeds": []
+    },
+    {
+      "id": "op_078",
+      "source": "japanese_advanced",
+      "path": "js/app.js",
+      "span": {
+        "first_line": 725,
+        "last_line": 738,
+        "sha256": "de2b840ef2ef6179e2588df3091e0f7738cc9a0dce6d65508de088286ad930d7"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_word_group_members"
+      },
+      "action": "insert",
+      "representation": true,
+      "write_columns": [
+        "group_id",
+        "sort_order",
+        "word_id"
+      ],
+      "embeds": []
+    },
+    {
+      "id": "op_079",
+      "source": "japanese_advanced",
+      "path": "js/app.js",
+      "span": {
+        "first_line": 743,
+        "last_line": 749,
+        "sha256": "37452f4740b4a35f400c3cbcfa196f20d2b9a6460455753df42358bce459c993"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_unified_words"
+      },
+      "action": "select",
+      "representation": false,
+      "write_columns": [],
+      "embeds": []
+    },
+    {
+      "id": "op_080",
+      "source": "japanese_advanced",
+      "path": "js/app.js",
+      "span": {
+        "first_line": 743,
+        "last_line": 755,
+        "sha256": "4ebc6c98a92db52e0e9da48162af227068075986eb01ff4bdd7452b09ca3a0af"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_unified_words"
+      },
+      "action": "insert",
+      "representation": true,
+      "write_columns": [
+        "kanji",
+        "hiragana",
+        "meaning_en",
+        "hint",
+        "jlpt_level"
+      ],
+      "embeds": []
+    },
+    {
+      "id": "op_081",
+      "source": "japanese_advanced",
+      "path": "js/app.js",
+      "span": {
+        "first_line": 767,
+        "last_line": 771,
+        "sha256": "59b953b2377dd0606b773433e8bbcfadd1d09f7c792ae741f9763e1c91a58e79"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_word_group_members"
+      },
+      "action": "select",
+      "representation": false,
+      "write_columns": [],
+      "embeds": []
+    },
+    {
+      "id": "op_082",
+      "source": "japanese_advanced",
+      "path": "js/app.js",
+      "span": {
+        "first_line": 725,
+        "last_line": 778,
+        "sha256": "599f7fdc1894aeb2e31b51240c5a14c45976a56deb4187ccb6ba7cfa47ea1f83"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_word_group_members"
+      },
+      "action": "insert",
+      "representation": true,
+      "write_columns": [
+        "group_id",
+        "sort_order",
+        "word_id"
+      ],
+      "embeds": []
+    },
+    {
+      "id": "op_083",
+      "source": "japanese_advanced",
+      "path": "js/app.js",
+      "span": {
+        "first_line": 1041,
+        "last_line": 1048,
+        "sha256": "635faa3d0764d93e73134426e9f0c37441e8804f5ac8074f1ba23cf9f2f4212a"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_unified_word_sentences"
+      },
+      "action": "update",
+      "representation": true,
+      "write_columns": [
+        "rating"
+      ],
+      "embeds": []
+    },
+    {
+      "id": "op_084",
+      "source": "japanese_advanced",
+      "path": "js/app.js",
+      "span": {
+        "first_line": 1065,
+        "last_line": 1068,
+        "sha256": "589645e44eb13db518e9e1a17d5d315e4466e2231c3505c2e11123ce60c4f9e8"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_unified_word_sentences"
+      },
+      "action": "insert",
+      "representation": true,
+      "write_columns": [
+        "word_id",
+        "sentence_id",
+        "rating",
+        "user_id",
+        "created_at"
+      ],
+      "embeds": []
+    },
+    {
+      "id": "op_085",
+      "source": "japanese_advanced",
+      "path": "js/app.js",
+      "span": {
+        "first_line": 1205,
+        "last_line": 1212,
+        "sha256": "f1b7ed4207122fd02433cc5d1a22e78c834bbf8c2a5c75306890949c617d0ba5"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_unified_words"
+      },
+      "action": "select",
+      "representation": false,
+      "write_columns": [],
+      "embeds": []
+    },
+    {
+      "id": "op_086",
+      "source": "japanese_advanced",
+      "path": "js/app.js",
+      "span": {
+        "first_line": 1205,
+        "last_line": 1214,
+        "sha256": "291de4f1658ae06ee3c7cd2300f1ffe045d36dc95ade36d10b5c6dbcf7f2a948"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_unified_words"
+      },
+      "action": "insert",
+      "representation": true,
+      "write_columns": [
+        "kanji",
+        "hiragana",
+        "meaning_en",
+        "hint",
+        "jlpt_level",
+        "source"
+      ],
+      "embeds": []
+    },
+    {
+      "id": "op_087",
+      "source": "japanese_advanced",
+      "path": "js/app.js",
+      "span": {
+        "first_line": 1235,
+        "last_line": 1247,
+        "sha256": "091e22e73daee38619a46d570dc59e680e259b7197b0031f28adfe2d1762d328"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_unified_sentences"
+      },
+      "action": "insert",
+      "representation": true,
+      "write_columns": [
+        "sentence",
+        "meaning_en",
+        "source",
+        "jlpt_level",
+        "difficulty"
+      ],
+      "embeds": []
+    },
+    {
+      "id": "op_088",
+      "source": "japanese_advanced",
+      "path": "js/app.js",
+      "span": {
+        "first_line": 1251,
+        "last_line": 1255,
+        "sha256": "cef08ebbd03b63aa0522aa31075048df265a8a9f966fbdba1ec030e86851620c"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_unified_word_sentences"
+      },
+      "action": "insert",
+      "representation": true,
+      "write_columns": [
+        "word_id",
+        "sentence_id",
+        "rating",
+        "user_id",
+        "created_at"
+      ],
+      "embeds": []
+    },
+    {
+      "id": "op_089",
+      "source": "japanese_advanced",
+      "path": "js/app.js",
+      "span": {
+        "first_line": 1292,
+        "last_line": 1296,
+        "sha256": "47f8fe94480ead1dd5bf15b8febba45a1a2a0a5948be16f336e57b0a3ec888ac"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_unified_sentences"
+      },
+      "action": "update",
+      "representation": true,
+      "write_columns": [
+        "verified"
+      ],
+      "embeds": []
+    },
+    {
+      "id": "op_090",
+      "source": "japanese_advanced",
+      "path": "js/app.js",
+      "span": {
+        "first_line": 1319,
+        "last_line": 1323,
+        "sha256": "88f48f2979d82eacb9676a212c84fa6049e36ad1cf1d9bb841182474316171b9"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_unified_words"
+      },
+      "action": "update",
+      "representation": true,
+      "write_columns": [
+        "hint"
+      ],
+      "embeds": []
+    },
+    {
+      "id": "op_091",
+      "source": "japanese_advanced",
+      "path": "js/app.js",
+      "span": {
+        "first_line": 1349,
+        "last_line": 1360,
+        "sha256": "3430e3369104e18111fcfda64efdf3ad453f87fd893971a8f5f664494ca102aa"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_user_markings"
+      },
+      "action": "delete",
+      "representation": true,
+      "write_columns": [],
+      "embeds": []
+    },
+    {
+      "id": "op_092",
+      "source": "japanese_advanced",
+      "path": "js/app.js",
+      "span": {
+        "first_line": 1349,
+        "last_line": 1360,
+        "sha256": "3430e3369104e18111fcfda64efdf3ad453f87fd893971a8f5f664494ca102aa"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_user_markings"
+      },
+      "action": "upsert",
+      "representation": true,
+      "write_columns": [
+        "user_id",
+        "kanji",
+        "marking",
+        "marked_at",
+        "updated_at"
+      ],
+      "embeds": []
+    },
+    {
+      "id": "op_093",
+      "source": "japanese_advanced",
+      "path": "js/app.js",
+      "span": {
+        "first_line": 1366,
+        "last_line": 1374,
+        "sha256": "9393c3f8203119a7aae1abf73db8947bfc58d8742c3fa51be5f5e48c4ed4a541"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_group_study_log"
+      },
+      "action": "upsert",
+      "representation": true,
+      "write_columns": [
+        "user_id",
+        "group_id",
+        "studied_at"
+      ],
+      "embeds": []
+    },
+    {
+      "id": "op_094",
+      "source": "japanese_advanced",
+      "path": "js/app.js",
+      "span": {
+        "first_line": 1366,
+        "last_line": 1374,
+        "sha256": "9393c3f8203119a7aae1abf73db8947bfc58d8742c3fa51be5f5e48c4ed4a541"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_group_study_log"
+      },
+      "action": "delete",
+      "representation": true,
+      "write_columns": [],
+      "embeds": []
+    },
+    {
+      "id": "op_095",
+      "source": "japanese_advanced",
+      "path": "js/app.js",
+      "span": {
+        "first_line": 2030,
+        "last_line": 2036,
+        "sha256": "8d77b7788f887713db19ac89d0f0a1b14f9d5f3a3e5c5b87758c15004f232554"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_daily_activity"
+      },
+      "action": "upsert",
+      "representation": true,
+      "write_columns": [
+        "user_id",
+        "activity_date",
+        "words_practiced",
+        "sessions",
+        "updated_at"
+      ],
+      "embeds": []
+    },
+    {
+      "id": "op_096",
+      "source": "japanese_advanced",
+      "path": "js/app.js",
+      "span": {
+        "first_line": 2155,
+        "last_line": 2158,
+        "sha256": "10a0ccfaeabec26a14efd687848940cee14ff4fa04ca6abf7f6c3f50ccf4f4f5"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_self_study_topics"
+      },
+      "action": "insert",
+      "representation": true,
+      "write_columns": [
+        "user_id",
+        "topic_name",
+        "topic_icon",
+        "topic_color",
+        "description"
+      ],
+      "embeds": []
+    },
+    {
+      "id": "op_097",
+      "source": "japanese_advanced",
+      "path": "js/app.js",
+      "span": {
+        "first_line": 2173,
+        "last_line": 2178,
+        "sha256": "d9e391be556b9ffc50f13402a7896526c6e43e25d9b8087b421b4bfcf26b3f74"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_self_study_words"
+      },
+      "action": "insert",
+      "representation": true,
+      "write_columns": [
+        "user_id",
+        "topic_id",
+        "kanji",
+        "hiragana",
+        "meaning_en",
+        "hint",
+        "source",
+        "notes"
+      ],
+      "embeds": []
+    },
+    {
+      "id": "op_098",
+      "source": "japanese_advanced",
+      "path": "js/app.js",
+      "span": {
+        "first_line": 2206,
+        "last_line": 2211,
+        "sha256": "1a67ed1ae1b86036b4792081af6c142d00b3ea2ea8dfe8b3b727255437413a91"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_story_alerts"
+      },
+      "action": "insert",
+      "representation": true,
+      "write_columns": [
+        "user_id",
+        "kanji",
+        "group_kanji",
+        "alert_type",
+        "comment",
+        "source",
+        "created_at"
+      ],
+      "embeds": []
+    },
+    {
+      "id": "op_099",
+      "source": "japanese_advanced",
+      "path": "js/app.js",
+      "span": {
+        "first_line": 2225,
+        "last_line": 2231,
+        "sha256": "0d337ae401852eaf5d1e9d9529d64c2a1c7e585a14fecf10a4987425c23bf189"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_story_alerts"
+      },
+      "action": "insert",
+      "representation": true,
+      "write_columns": [
+        "user_id",
+        "kanji",
+        "group_kanji",
+        "alert_type",
+        "comment",
+        "source",
+        "created_at"
+      ],
+      "embeds": []
+    },
+    {
+      "id": "op_100",
+      "source": "japanese_advanced",
+      "path": "js/app.js",
+      "span": {
+        "first_line": 2306,
+        "last_line": 2311,
+        "sha256": "facef99eff8dda140da07006d2c9f01aada12f6a0f8cefc0c92749c435bca7a5"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_word_alerts"
+      },
+      "action": "insert",
+      "representation": true,
+      "write_columns": [
+        "user_id",
+        "kanji",
+        "hiragana",
+        "meaning",
+        "alert_type",
+        "comment",
+        "source",
+        "created_at"
+      ],
+      "embeds": []
+    },
+    {
+      "id": "op_101",
+      "source": "japanese_advanced",
+      "path": "js/linked-study-writes.mjs",
+      "span": {
+        "first_line": 55,
+        "last_line": 59,
+        "sha256": "a868d0f5f36dabb70147d830be0a6058bf4bf00d11a499db3bebb611ad3364ee"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_scripts"
+      },
+      "action": "select",
+      "representation": false,
+      "write_columns": [],
+      "embeds": []
+    },
+    {
+      "id": "op_102",
+      "source": "japanese_advanced",
+      "path": "js/linked-study-writes.mjs",
+      "span": {
+        "first_line": 7,
+        "last_line": 86,
+        "sha256": "14e36f86fc4f9fa51418e4b758d6826065d407099b86b4862cb84e6f4308b07b"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_scripts"
+      },
+      "action": "insert",
+      "representation": true,
+      "write_columns": null,
+      "embeds": []
+    },
+    {
+      "id": "op_103",
+      "source": "japanese_advanced",
+      "path": "js/linked-study-writes.mjs",
+      "span": {
+        "first_line": 7,
+        "last_line": 93,
+        "sha256": "d403a0124e199919555a3f4e2e7c576f3ee8060564d0ffe50a95d70011e4d50e"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_scripts"
+      },
+      "action": "insert",
+      "representation": true,
+      "write_columns": null,
+      "embeds": []
+    },
+    {
+      "id": "op_104",
+      "source": "japanese_advanced",
+      "path": "js/linked-study-writes.mjs",
+      "span": {
+        "first_line": 7,
+        "last_line": 101,
+        "sha256": "afb81e030c2e1f219b089649757b1960486bf163fb233b7822f513aa5977d987"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_scripts"
+      },
+      "action": "update",
+      "representation": true,
+      "write_columns": null,
+      "embeds": []
+    },
+    {
+      "id": "op_105",
+      "source": "japanese_advanced",
+      "path": "js/linked-study-writes.mjs",
+      "span": {
+        "first_line": 103,
+        "last_line": 109,
+        "sha256": "9e463342c973a9a77f850f9899ce1f0fce34bd7e0e0fc610f3e393d1f49b0ab7"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_scripts"
+      },
+      "action": "delete",
+      "representation": true,
+      "write_columns": [],
+      "embeds": []
+    },
+    {
+      "id": "op_106",
+      "source": "japanese_advanced",
+      "path": "js/linked-study-writes.mjs",
+      "span": {
+        "first_line": 112,
+        "last_line": 125,
+        "sha256": "d92510a69c148118ddf7bedd264ecb4722f3b3630bc2775ca4e6b1862b0fea4f"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_unified_words"
+      },
+      "action": "select",
+      "representation": false,
+      "write_columns": [],
+      "embeds": []
+    },
+    {
+      "id": "op_107",
+      "source": "japanese_advanced",
+      "path": "js/linked-study-writes.mjs",
+      "span": {
+        "first_line": 112,
+        "last_line": 134,
+        "sha256": "691ad985615a8297b8a1128310b54efcc52ef06421ef29b1051e2288534e6f8c"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_unified_words"
+      },
+      "action": "insert",
+      "representation": true,
+      "write_columns": [
+        "kanji",
+        "hiragana",
+        "meaning_en",
+        "jlpt_level",
+        "source"
+      ],
+      "embeds": []
+    },
+    {
+      "id": "op_108",
+      "source": "japanese_advanced",
+      "path": "js/linked-study-writes.mjs",
+      "span": {
+        "first_line": 142,
+        "last_line": 146,
+        "sha256": "2980c6161d3d71a9848819c7d194ee69ec55f3e2e8432ab11c6d8b6f5b845000"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_script_words"
+      },
+      "action": "upsert",
+      "representation": true,
+      "write_columns": [
+        "script_id",
+        "word_id",
+        "surface_form"
+      ],
+      "embeds": []
+    },
+    {
+      "id": "op_109",
+      "source": "japanese_advanced",
+      "path": "js/linked-study-writes.mjs",
+      "span": {
+        "first_line": 155,
+        "last_line": 161,
+        "sha256": "208df45e6c3b346f14ab10253c8beb1d543c6fa9ea61099cdc5e5e1567f81fe3"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_script_words"
+      },
+      "action": "upsert",
+      "representation": true,
+      "write_columns": [
+        "script_id",
+        "word_id",
+        "surface_form"
+      ],
+      "embeds": []
+    },
+    {
+      "id": "op_110",
+      "source": "japanese_advanced",
+      "path": "js/linked-study-writes.mjs",
+      "span": {
+        "first_line": 166,
+        "last_line": 172,
+        "sha256": "4ca170d7c094d941614b8d41385e05fb5501d64154f8158b6e884a617cc2a11d"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_script_words"
+      },
+      "action": "delete",
+      "representation": true,
+      "write_columns": [],
+      "embeds": []
+    },
+    {
+      "id": "op_111",
+      "source": "japanese_advanced",
+      "path": "js/linked-study-writes.mjs",
+      "span": {
+        "first_line": 175,
+        "last_line": 182,
+        "sha256": "4311e95b84acced9539538cb62e2b103fbabb8d34af392abd38c35d45e061ff4"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_anime_words"
+      },
+      "action": "upsert",
+      "representation": true,
+      "write_columns": null,
+      "embeds": []
+    },
+    {
+      "id": "op_112",
+      "source": "japanese_advanced",
+      "path": "js/linked-study-writes.mjs",
+      "span": {
+        "first_line": 184,
+        "last_line": 191,
+        "sha256": "ae0a94538535c3bdcec1971be9473447e8e89367aaeb24dd00ad5bed159628f7"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_anime_words"
+      },
+      "action": "delete",
+      "representation": true,
+      "write_columns": [],
+      "embeds": []
+    },
+    {
+      "id": "op_113",
+      "source": "japanese_advanced",
+      "path": "anime-reader.html",
+      "span": {
+        "first_line": 252,
+        "last_line": 252,
+        "sha256": "5dde51212bf36d287b0fc94ae191f672d411104e2654754cbf1a64c8712d09fe"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_vocabulary"
+      },
+      "action": "select",
+      "representation": false,
+      "write_columns": [],
+      "embeds": []
+    },
+    {
+      "id": "op_114",
+      "source": "japanese_advanced",
+      "path": "anime-reader.html",
+      "span": {
+        "first_line": 257,
+        "last_line": 257,
+        "sha256": "79a7ff7e6c2ea0496124e2b374399dadaff38dbf62a48127b73401f971d0bac3"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_anime_words"
+      },
+      "action": "select",
+      "representation": false,
+      "write_columns": [],
+      "embeds": []
+    },
+    {
+      "id": "op_115",
+      "source": "japanese_advanced",
+      "path": "anime-reader.html",
+      "span": {
+        "first_line": 264,
+        "last_line": 264,
+        "sha256": "fff2ecef3b8f038afce7e766904047a46604e632001f6252bbc328b8847f054c"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_anime_subtitles"
+      },
+      "action": "select",
+      "representation": false,
+      "write_columns": [],
+      "embeds": []
+    },
+    {
+      "id": "op_116",
+      "source": "japanese_advanced",
+      "path": "anime-reader.html",
+      "span": {
+        "first_line": 269,
+        "last_line": 269,
+        "sha256": "5f1e9fa0fd72988f9725864194c25eaacc412feefb0e008bff107773a622aee4"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_anime_subtitles"
+      },
+      "action": "select",
+      "representation": false,
+      "write_columns": [],
+      "embeds": []
+    },
+    {
+      "id": "op_117",
+      "source": "japanese_advanced",
+      "path": "anime-reader.html",
+      "span": {
+        "first_line": 275,
+        "last_line": 275,
+        "sha256": "37ff4b1078457f81470a62001c26ad28bff657ca616fcd042e9626ba0767916d"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_anime_subtitles"
+      },
+      "action": "select",
+      "representation": false,
+      "write_columns": [],
+      "embeds": []
+    },
+    {
+      "id": "op_118",
+      "source": "japanese_advanced",
+      "path": "anime-reader.html",
+      "span": {
+        "first_line": 276,
+        "last_line": 276,
+        "sha256": "ce3265dbf24957b71b6240d3c409b88d503a3bbdec2f47939d4f052775d762d2"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_anime_scenes"
+      },
+      "action": "select",
+      "representation": false,
+      "write_columns": [],
+      "embeds": []
+    },
+    {
+      "id": "op_119",
+      "source": "japanese_advanced",
+      "path": "anime-reader.html",
+      "span": {
+        "first_line": 288,
+        "last_line": 288,
+        "sha256": "6cb41c89947b20358555ba7cfdd1c7ce21471f5ed502d2dafb3c52236b92b2ad"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_anime_scenes"
+      },
+      "action": "select",
+      "representation": false,
+      "write_columns": [],
+      "embeds": []
+    },
+    {
+      "id": "op_120",
+      "source": "japanese_advanced",
+      "path": "script-reader.html",
+      "span": {
+        "first_line": 176,
+        "last_line": 176,
+        "sha256": "160bc24d1f8a2b43e840e0352531d32bc3c47299f4702b91e332bfc60d424003"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_scripts"
+      },
+      "action": "select",
+      "representation": false,
+      "write_columns": [],
+      "embeds": []
+    },
+    {
+      "id": "op_121",
+      "source": "japanese_advanced",
+      "path": "script-reader.html",
+      "span": {
+        "first_line": 181,
+        "last_line": 181,
+        "sha256": "26a80097871a49d05afd9ebac559b3f7413945dc273044b8966709ed091c516d"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_script_words"
+      },
+      "action": "select",
+      "representation": false,
+      "write_columns": [],
+      "embeds": []
+    },
+    {
+      "id": "op_122",
+      "source": "japanese_advanced",
+      "path": "script-reader.html",
+      "span": {
+        "first_line": 197,
+        "last_line": 207,
+        "sha256": "5f3b5f1eb08055af59dbdf7e497561ff1ef449cc03595aa5906914442d0e8845"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_unified_words"
+      },
+      "action": "select",
+      "representation": false,
+      "write_columns": [],
+      "embeds": []
+    },
+    {
+      "id": "op_123",
+      "source": "japanese_advanced",
+      "path": "script-reader.html",
+      "span": {
+        "first_line": 198,
+        "last_line": 207,
+        "sha256": "3c198e99532f35c7d03afa45e86afbd2b5ebfa6bb3361442f4b271b0eedfa702"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_user_markings"
+      },
+      "action": "select",
+      "representation": false,
+      "write_columns": [],
+      "embeds": []
+    },
+    {
+      "id": "op_124",
+      "source": "japanese_advanced",
+      "path": "data-manager.html",
+      "span": {
+        "first_line": 703,
+        "last_line": 735,
+        "sha256": "4f7a8bbe6659221ae1f0bee4f0f4b777d623108a429c9a0e8276fe0c5581d258"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_unified_sentences"
+      },
+      "action": "select",
+      "representation": false,
+      "write_columns": [],
+      "embeds": []
+    },
+    {
+      "id": "op_125",
+      "source": "japanese_advanced",
+      "path": "data-manager.html",
+      "span": {
+        "first_line": 703,
+        "last_line": 735,
+        "sha256": "4f7a8bbe6659221ae1f0bee4f0f4b777d623108a429c9a0e8276fe0c5581d258"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_unified_words"
+      },
+      "action": "select",
+      "representation": false,
+      "write_columns": [],
+      "embeds": []
+    },
+    {
+      "id": "op_126",
+      "source": "japanese_advanced",
+      "path": "data-manager.html",
+      "span": {
+        "first_line": 703,
+        "last_line": 735,
+        "sha256": "4f7a8bbe6659221ae1f0bee4f0f4b777d623108a429c9a0e8276fe0c5581d258"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_unified_word_books"
+      },
+      "action": "select",
+      "representation": false,
+      "write_columns": [],
+      "embeds": []
+    },
+    {
+      "id": "op_127",
+      "source": "japanese_advanced",
+      "path": "data-manager.html",
+      "span": {
+        "first_line": 703,
+        "last_line": 735,
+        "sha256": "4f7a8bbe6659221ae1f0bee4f0f4b777d623108a429c9a0e8276fe0c5581d258"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_word_groups"
+      },
+      "action": "select",
+      "representation": false,
+      "write_columns": [],
+      "embeds": []
+    },
+    {
+      "id": "op_128",
+      "source": "japanese_advanced",
+      "path": "data-manager.html",
+      "span": {
+        "first_line": 703,
+        "last_line": 735,
+        "sha256": "4f7a8bbe6659221ae1f0bee4f0f4b777d623108a429c9a0e8276fe0c5581d258"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_word_group_members"
+      },
+      "action": "select",
+      "representation": false,
+      "write_columns": [],
+      "embeds": []
+    },
+    {
+      "id": "op_129",
+      "source": "japanese_advanced",
+      "path": "data-manager.html",
+      "span": {
+        "first_line": 703,
+        "last_line": 735,
+        "sha256": "4f7a8bbe6659221ae1f0bee4f0f4b777d623108a429c9a0e8276fe0c5581d258"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_story_alerts"
+      },
+      "action": "select",
+      "representation": false,
+      "write_columns": [],
+      "embeds": []
+    },
+    {
+      "id": "op_130",
+      "source": "japanese_advanced",
+      "path": "data-manager.html",
+      "span": {
+        "first_line": 703,
+        "last_line": 735,
+        "sha256": "4f7a8bbe6659221ae1f0bee4f0f4b777d623108a429c9a0e8276fe0c5581d258"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_word_alerts"
+      },
+      "action": "select",
+      "representation": false,
+      "write_columns": [],
+      "embeds": []
+    },
+    {
+      "id": "op_131",
+      "source": "japanese_advanced",
+      "path": "data-manager.html",
+      "span": {
+        "first_line": 703,
+        "last_line": 735,
+        "sha256": "4f7a8bbe6659221ae1f0bee4f0f4b777d623108a429c9a0e8276fe0c5581d258"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_kanji_stories"
+      },
+      "action": "select",
+      "representation": false,
+      "write_columns": [],
+      "embeds": []
+    },
+    {
+      "id": "op_132",
+      "source": "japanese_advanced",
+      "path": "data-manager.html",
+      "span": {
+        "first_line": 703,
+        "last_line": 735,
+        "sha256": "4f7a8bbe6659221ae1f0bee4f0f4b777d623108a429c9a0e8276fe0c5581d258"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_kanji_story_groups"
+      },
+      "action": "select",
+      "representation": false,
+      "write_columns": [],
+      "embeds": []
+    },
+    {
+      "id": "op_133",
+      "source": "japanese_advanced",
+      "path": "data-manager.html",
+      "span": {
+        "first_line": 703,
+        "last_line": 735,
+        "sha256": "4f7a8bbe6659221ae1f0bee4f0f4b777d623108a429c9a0e8276fe0c5581d258"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_unified_word_sentences"
+      },
+      "action": "select",
+      "representation": false,
+      "write_columns": [],
+      "embeds": []
+    },
+    {
+      "id": "op_134",
+      "source": "japanese_advanced",
+      "path": "data-manager.html",
+      "span": {
+        "first_line": 703,
+        "last_line": 735,
+        "sha256": "4f7a8bbe6659221ae1f0bee4f0f4b777d623108a429c9a0e8276fe0c5581d258"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_anime_words"
+      },
+      "action": "select",
+      "representation": false,
+      "write_columns": [],
+      "embeds": []
+    },
+    {
+      "id": "op_135",
+      "source": "japanese_advanced",
+      "path": "data-manager.html",
+      "span": {
+        "first_line": 703,
+        "last_line": 735,
+        "sha256": "4f7a8bbe6659221ae1f0bee4f0f4b777d623108a429c9a0e8276fe0c5581d258"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_sentence_attempts"
+      },
+      "action": "select",
+      "representation": false,
+      "write_columns": [],
+      "embeds": []
+    },
+    {
+      "id": "op_136",
+      "source": "japanese_advanced",
+      "path": "js/kanji-stories.js",
+      "span": {
+        "first_line": 120,
+        "last_line": 124,
+        "sha256": "7bab89ed1be5ce5c5b510b6f02ab2605df53092001bf99e201bdf3a4b9f24482"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_kanji_story_groups"
+      },
+      "action": "select",
+      "representation": false,
+      "write_columns": [],
+      "embeds": []
+    },
+    {
+      "id": "op_137",
+      "source": "japanese_advanced",
+      "path": "js/kanji-stories.js",
+      "span": {
+        "first_line": 120,
+        "last_line": 124,
+        "sha256": "7bab89ed1be5ce5c5b510b6f02ab2605df53092001bf99e201bdf3a4b9f24482"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_kanji_stories"
+      },
+      "action": "select",
+      "representation": false,
+      "write_columns": [],
+      "embeds": []
+    },
+    {
+      "id": "op_138",
+      "source": "japanese_advanced",
+      "path": "js/kanji-stories.js",
+      "span": {
+        "first_line": 123,
+        "last_line": 123,
+        "sha256": "cbd89408810a722d02c786eab19cf4c36834b0394eb7dee271b999bfcd0bbed2"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_story_alerts"
+      },
+      "action": "select",
+      "representation": false,
+      "write_columns": [],
+      "embeds": []
+    },
+    {
+      "id": "op_139",
+      "source": "japanese_advanced",
+      "path": "js/kanji-stories.js",
+      "span": {
+        "first_line": 127,
+        "last_line": 127,
+        "sha256": "456553bcdcb3e41cba3554db929a3e4e54e9e175a518dfe8da34ef644cd71ea1"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_kanji_story_drafts"
+      },
+      "action": "select",
+      "representation": false,
+      "write_columns": [],
+      "embeds": []
+    },
+    {
+      "id": "op_140",
+      "source": "japanese_advanced",
+      "path": "js/kanji-stories.js",
+      "span": {
+        "first_line": 131,
+        "last_line": 131,
+        "sha256": "c0ee6af30d7e3c06c65e105040e31d89cd92f7e1fb32fc461a014207c7764aa0"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_kanji_group_proposals"
+      },
+      "action": "select",
+      "representation": false,
+      "write_columns": [],
+      "embeds": []
+    },
+    {
+      "id": "op_141",
+      "source": "japanese_advanced",
+      "path": "js/kanji-stories.js",
+      "span": {
+        "first_line": 134,
+        "last_line": 134,
+        "sha256": "b7f271a195d2942e641fc5ecc08ec9b4201d3f4d19c504932650e76bc7ae2fcb"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_kanji_components"
+      },
+      "action": "select",
+      "representation": false,
+      "write_columns": [],
+      "embeds": []
+    },
+    {
+      "id": "op_142",
+      "source": "japanese_study",
+      "path": "index.html",
+      "span": {
+        "first_line": 300,
+        "last_line": 310,
+        "sha256": "b8d6039b583cd21d9d8fe6e6c39456f87e1380e32a8f897fad787f7a9fee2dcc"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_vocabulary"
+      },
+      "action": "select",
+      "representation": false,
+      "write_columns": [],
+      "embeds": []
+    },
+    {
+      "id": "op_143",
+      "source": "japanese_study",
+      "path": "index.html",
+      "span": {
+        "first_line": 307,
+        "last_line": 307,
+        "sha256": "618b06ebaec64709135d7c8021042c8880fd4db83b83905b6c2f2fb47e3c932a"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_user_markings"
+      },
+      "action": "select",
+      "representation": false,
+      "write_columns": [],
+      "embeds": []
+    },
+    {
+      "id": "op_144",
+      "source": "japanese_study",
+      "path": "index.html",
+      "span": {
+        "first_line": 308,
+        "last_line": 308,
+        "sha256": "861ce3592a75dac0ddeca26511b8c53cc22ca136c113ef8429fbbeec17ba6646"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_kanji_story_groups"
+      },
+      "action": "select",
+      "representation": false,
+      "write_columns": [],
+      "embeds": []
+    },
+    {
+      "id": "op_145",
+      "source": "japanese_study",
+      "path": "index.html",
+      "span": {
+        "first_line": 300,
+        "last_line": 310,
+        "sha256": "b8d6039b583cd21d9d8fe6e6c39456f87e1380e32a8f897fad787f7a9fee2dcc"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_kanji_stories"
+      },
+      "action": "select",
+      "representation": false,
+      "write_columns": [],
+      "embeds": []
+    },
+    {
+      "id": "op_146",
+      "source": "japanese_study",
+      "path": "index.html",
+      "span": {
+        "first_line": 310,
+        "last_line": 310,
+        "sha256": "ade7cee22eb1633e6f5b12485fb182af88c599bc3fa30f8330672b33b53b0268"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_kanji_similar_groups"
+      },
+      "action": "select",
+      "representation": false,
+      "write_columns": [],
+      "embeds": []
+    },
+    {
+      "id": "op_147",
+      "source": "japanese_study",
+      "path": "index.html",
+      "span": {
+        "first_line": 405,
+        "last_line": 416,
+        "sha256": "f0e04b41dd2695098645ad703a9b2eda7113fe6712997e454852d9e4ebdde930"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_user_markings"
+      },
+      "action": "upsert",
+      "representation": true,
+      "write_columns": [
+        "user_id",
+        "kanji",
+        "marking",
+        "updated_at"
+      ],
+      "embeds": []
+    },
+    {
+      "id": "op_148",
+      "source": "japanese_study",
+      "path": "index.html",
+      "span": {
+        "first_line": 405,
+        "last_line": 416,
+        "sha256": "f0e04b41dd2695098645ad703a9b2eda7113fe6712997e454852d9e4ebdde930"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_user_markings"
+      },
+      "action": "delete",
+      "representation": true,
+      "write_columns": [],
+      "embeds": []
+    },
+    {
+      "id": "op_149",
+      "source": "japanese_study",
+      "path": "index.html",
+      "span": {
+        "first_line": 2068,
+        "last_line": 2074,
+        "sha256": "b2e7d8e06e261c4bc7ba7c5b501716ed9f6ec4f225758c11c23626179a6fe9ac"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_story_alerts"
+      },
+      "action": "insert",
+      "representation": true,
+      "write_columns": [
+        "user_id",
+        "kanji",
+        "group_kanji",
+        "alert_type",
+        "comment",
+        "source",
+        "created_at"
+      ],
+      "embeds": []
+    },
+    {
+      "id": "op_150",
+      "source": "japanese_study",
+      "path": "index.html",
+      "span": {
+        "first_line": 2475,
+        "last_line": 2480,
+        "sha256": "782b85c96d384840ba0bf17cb09544ea607a663c4aa4794c05bb4df229b4d430"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_daily_test_log"
+      },
+      "action": "insert",
+      "representation": true,
+      "write_columns": [
+        "user_id",
+        "kanji",
+        "test_type",
+        "test_date",
+        "is_correct",
+        "rating",
+        "created_at"
+      ],
+      "embeds": []
+    },
+    {
+      "id": "op_151",
+      "source": "burmese",
+      "path": "js/speak.js",
+      "span": {
+        "first_line": 49,
+        "last_line": 327,
+        "sha256": "1ef1db13554b6194d725acd8352a90da6d742c7ae00c9d8c620d06314f91d92c"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "speak_log"
+      },
+      "action": "insert",
+      "representation": true,
+      "write_columns": [
+        "pack",
+        "item",
+        "step",
+        "ok"
+      ],
+      "embeds": []
+    },
+    {
+      "id": "op_152",
+      "source": "burmese",
+      "path": "js/stats.js",
+      "span": {
+        "first_line": 267,
+        "last_line": 267,
+        "sha256": "5f887ca4b31ca344af6b96ea3b1c31a9c1e2b43a7d1e8a811b65769ed8679394"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "speak_log"
+      },
+      "action": "select",
+      "representation": false,
+      "write_columns": [],
+      "embeds": []
     }
   ],
   "direct_targets": [
@@ -1827,13 +3672,334 @@
       "kind": "relation",
       "schema": "public",
       "name": "burmese_app_writing_marks"
+    },
+    {
+      "kind": "relation",
+      "schema": "public",
+      "name": "japanese_daily_activity"
+    },
+    {
+      "kind": "relation",
+      "schema": "public",
+      "name": "japanese_marking_categories"
+    },
+    {
+      "kind": "relation",
+      "schema": "public",
+      "name": "japanese_word_groups"
+    },
+    {
+      "kind": "relation",
+      "schema": "public",
+      "name": "japanese_word_group_members"
+    },
+    {
+      "kind": "relation",
+      "schema": "public",
+      "name": "japanese_group_study_log"
+    },
+    {
+      "kind": "relation",
+      "schema": "public",
+      "name": "japanese_unified_word_sentences"
+    },
+    {
+      "kind": "relation",
+      "schema": "public",
+      "name": "japanese_unified_sentences"
+    },
+    {
+      "kind": "relation",
+      "schema": "public",
+      "name": "japanese_story_alerts"
+    },
+    {
+      "kind": "relation",
+      "schema": "public",
+      "name": "japanese_word_alerts"
+    },
+    {
+      "kind": "relation",
+      "schema": "public",
+      "name": "japanese_scripts"
+    },
+    {
+      "kind": "relation",
+      "schema": "public",
+      "name": "japanese_script_words"
+    },
+    {
+      "kind": "relation",
+      "schema": "public",
+      "name": "japanese_anime_words"
+    },
+    {
+      "kind": "relation",
+      "schema": "public",
+      "name": "japanese_anime_subtitles"
+    },
+    {
+      "kind": "relation",
+      "schema": "public",
+      "name": "japanese_anime_scenes"
+    },
+    {
+      "kind": "relation",
+      "schema": "public",
+      "name": "japanese_kanji_stories"
+    },
+    {
+      "kind": "relation",
+      "schema": "public",
+      "name": "japanese_kanji_story_groups"
+    },
+    {
+      "kind": "relation",
+      "schema": "public",
+      "name": "japanese_sentence_attempts"
+    },
+    {
+      "kind": "relation",
+      "schema": "public",
+      "name": "japanese_kanji_story_drafts"
+    },
+    {
+      "kind": "relation",
+      "schema": "public",
+      "name": "japanese_kanji_group_proposals"
+    },
+    {
+      "kind": "relation",
+      "schema": "public",
+      "name": "japanese_kanji_components"
+    },
+    {
+      "kind": "relation",
+      "schema": "public",
+      "name": "japanese_kanji_similar_groups"
+    },
+    {
+      "kind": "relation",
+      "schema": "public",
+      "name": "japanese_daily_test_log"
+    },
+    {
+      "kind": "relation",
+      "schema": "public",
+      "name": "speak_log"
     }
   ],
   "holds": [
-    "Incomplete source operation coverage including Japanese Advanced, Japanese Study, Combined Goi, optional Ghost log, Burmese Speak and indirect/dynamic callers",
-    "Routine overload signatures, sequence generation, exact original policies, historical client coverage, service/gateway and original owner mapping require private review",
+    "Remaining indirect and dynamic callers, actual historical deployments and exact owner row compatibility; no claim of exhaustive operation coverage",
+    "Four multi-file alias operations require explicit private binding; Goi legacy tables absent and alternative profile remains inactive",
+    "Existing held Japanese editor/manager/provider mutations must not become grants; missing marking category read fallback stays unchanged",
+    "Routine overload signatures, generated columns and sequences, exact original policies, service/gateway paths, password identities and original-owner mapping require private review",
     "Weekly retained module remains unmounted; do not activate it",
-    "Public Burmese downloads are outside the authenticated operation contract; independent exact field and row scope remains subject to drift and final approval",
+    "Public Burmese downloads are outside authenticated contracts; exact field and row scope remains subject to drift and final approval",
     "Do not automatically add direct or indirect targets to a correction scope"
+  ],
+  "held_operation_examples": [
+    {
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_kana_exceptions"
+      },
+      "action": "upsert",
+      "status": "HELD_EDITOR_NOT_AUTHORIZED",
+      "evidence": [
+        {
+          "source": "japanese_advanced",
+          "path": "anime-reader.html",
+          "first_line": 514,
+          "last_line": 519,
+          "sha256": "4a6f208c14bff59fb11832738fc363054fb3135267cf870f52f1f94be6834dc5"
+        }
+      ]
+    },
+    {
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_sentence_attempts"
+      },
+      "action": "insert",
+      "status": "HELD_MANAGER_NOT_AUTHORIZED",
+      "evidence": [
+        {
+          "source": "japanese_advanced",
+          "path": "data-manager.html",
+          "first_line": 1123,
+          "last_line": 1133,
+          "sha256": "a679a396817664e77bd1af10374a05d4f20d1d389a6559a3119f8823b18b9e89"
+        }
+      ]
+    }
+  ],
+  "supporting_source_spans": [
+    {
+      "description": "Dynamic story master fallback needs exact caller binding",
+      "evidence": {
+        "source": "japanese_advanced",
+        "path": "js/kanji-stories.js",
+        "first_line": 165,
+        "last_line": 175,
+        "sha256": "e8162712ad4aaa650aa61194dfdc97f4d40b0a9b2921562c3911c84ed1699615"
+      }
+    },
+    {
+      "description": "Japanese Study mutation wrapper defaults to return=representation and checks acknowledgement.",
+      "evidence": {
+        "source": "japanese_study",
+        "path": "ol3c/technical-client.mjs",
+        "first_line": 56,
+        "last_line": 76,
+        "sha256": "4307197aebfe5d2187bcabfa01f0325a47d4ff44f06a1560092319cf3f51bfeb"
+      }
+    }
+  ],
+  "alias_operations": [
+    {
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "vocabulary"
+      },
+      "action": "select",
+      "representation": false,
+      "write_columns": [],
+      "status": "HOLD_MISSING_LEGACY_ROUTE",
+      "evidence": [
+        {
+          "source": "goi",
+          "path": "index.html",
+          "first_line": 50,
+          "last_line": 56,
+          "sha256": "1254d493f589bd2025fdfaf99f60ef698035684173745531c7c55d1b426d0e0d"
+        },
+        {
+          "source": "goi",
+          "path": "index.html",
+          "first_line": 150,
+          "last_line": 164,
+          "sha256": "373e8d1af45161eabd48c5794be254d8298a762d8431dafce649fda2c8dbbf91"
+        },
+        {
+          "source": "goi",
+          "path": "ol3c/goi-routes.mjs",
+          "first_line": 5,
+          "last_line": 8,
+          "sha256": "fc17806ea185496269afd6b89454f6a8857e05219482b5e3b06024b4d9380b45"
+        }
+      ]
+    },
+    {
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "user_markings"
+      },
+      "action": "select",
+      "representation": false,
+      "write_columns": [],
+      "status": "HOLD_MISSING_LEGACY_ROUTE",
+      "evidence": [
+        {
+          "source": "goi",
+          "path": "index.html",
+          "first_line": 50,
+          "last_line": 56,
+          "sha256": "1254d493f589bd2025fdfaf99f60ef698035684173745531c7c55d1b426d0e0d"
+        },
+        {
+          "source": "goi",
+          "path": "index.html",
+          "first_line": 150,
+          "last_line": 164,
+          "sha256": "373e8d1af45161eabd48c5794be254d8298a762d8431dafce649fda2c8dbbf91"
+        },
+        {
+          "source": "goi",
+          "path": "ol3c/goi-routes.mjs",
+          "first_line": 5,
+          "last_line": 8,
+          "sha256": "fc17806ea185496269afd6b89454f6a8857e05219482b5e3b06024b4d9380b45"
+        }
+      ]
+    },
+    {
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "user_markings"
+      },
+      "action": "upsert",
+      "representation": true,
+      "write_columns": [
+        "user_id",
+        "kanji",
+        "marking",
+        "updated_at"
+      ],
+      "status": "HOLD_MISSING_LEGACY_ROUTE",
+      "evidence": [
+        {
+          "source": "goi",
+          "path": "index.html",
+          "first_line": 50,
+          "last_line": 56,
+          "sha256": "1254d493f589bd2025fdfaf99f60ef698035684173745531c7c55d1b426d0e0d"
+        },
+        {
+          "source": "goi",
+          "path": "index.html",
+          "first_line": 183,
+          "last_line": 191,
+          "sha256": "9175fadb1881f88fa82106fabb600ee7b2d374b8851db45356ffa01bd6136800"
+        },
+        {
+          "source": "goi",
+          "path": "ol3c/goi-routes.mjs",
+          "first_line": 5,
+          "last_line": 8,
+          "sha256": "fc17806ea185496269afd6b89454f6a8857e05219482b5e3b06024b4d9380b45"
+        }
+      ]
+    },
+    {
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_daily_test_log"
+      },
+      "action": "insert",
+      "representation": false,
+      "write_columns": [
+        "user_id",
+        "kanji",
+        "direction",
+        "test_type",
+        "test_date",
+        "is_correct",
+        "rating"
+      ],
+      "status": "HOLD_ALIAS_REQUIRES_MULTIFILE_BINDING",
+      "evidence": [
+        {
+          "source": "writing",
+          "path": "js/ghost_test.js",
+          "first_line": 1006,
+          "last_line": 1039,
+          "sha256": "930c73e76a5ff44c477eabd89375a128b1d84adab6f47a01843fc583ab685067"
+        },
+        {
+          "source": "writing",
+          "path": "js/technical-access.mjs",
+          "first_line": 26,
+          "last_line": 32,
+          "sha256": "684d9c966cac462490ce3e2e77f4ad001ec3c443e97cdd3f043ac37118dd1158"
+        }
+      ]
+    }
   ]
 }
