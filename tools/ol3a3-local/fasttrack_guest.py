@@ -110,6 +110,8 @@ def allowed_chart(local, token, uid, language):
 
 
 def metadata_counts(local):
+    # CASE protects kind-specific privilege functions from planner reordering:
+    # a plain AND can evaluate has_sequence_privilege on a non-sequence.
     # Effective PUBLIC and inherited privileges matter even without an
     # explicit grant to the guest. Only counts, not object names or row data.
     return json.loads(local.pg("""
@@ -127,11 +129,14 @@ def metadata_counts(local):
       )
       SELECT jsonb_build_object(
         'direct_relations',(SELECT count(*) FROM pg_class c JOIN reachable n ON n.oid=c.relnamespace
-          WHERE c.relkind IN ('r','p','v','m','f') AND
+          WHERE CASE WHEN c.relkind IN ('r','p','v','m','f') THEN
           (has_table_privilege('kg_chart_fasttrack_guest',c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')
-           OR has_any_column_privilege('kg_chart_fasttrack_guest',c.oid,'SELECT,INSERT,UPDATE,REFERENCES'))),
+           OR has_any_column_privilege('kg_chart_fasttrack_guest',c.oid,'SELECT,INSERT,UPDATE,REFERENCES'))
+          ELSE false END),
         'direct_sequences',(SELECT count(*) FROM pg_class c JOIN reachable n ON n.oid=c.relnamespace
-          WHERE c.relkind='S' AND has_sequence_privilege('kg_chart_fasttrack_guest',c.oid,'USAGE,SELECT,UPDATE')),
+          WHERE CASE WHEN c.relkind='S' THEN
+            has_sequence_privilege('kg_chart_fasttrack_guest',c.oid,'USAGE,SELECT,UPDATE')
+            ELSE false END),
         'other_routines',(SELECT count(*) FROM pg_proc p JOIN reachable n ON n.oid=p.pronamespace
           WHERE p.oid NOT IN (SELECT oid FROM allowed)
             AND has_function_privilege('kg_chart_fasttrack_guest',p.oid,'EXECUTE')),
