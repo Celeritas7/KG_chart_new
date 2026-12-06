@@ -7,7 +7,14 @@ import {chromium} from 'playwright';
 
 const admin='11000000-0000-4000-8000-000000000001',other='11000000-0000-4000-8000-000000000099';
 const alice='alice@example.invalid',bob='bob@example.invalid',uid='22000000-0000-4000-8000-000000000001',bobUid='22000000-0000-4000-8000-000000000002';
-const source=await readFile('kg-chart-admin.html','utf8');
+const releasedSource=await readFile('kg-chart-admin.html','utf8');
+// Construct the original isolated gate matrix without changing the released source.
+let source=releasedSource;
+for(const flag of ['REVIEW','PUBLISH','REPLACE','LIFECYCLE']){
+  const enabled='const KG_OL2_ONLINE_'+flag+'_ENABLED = true;';
+  assert.equal(source.split(enabled).length,2);
+  source=source.replace(enabled,enabled.replace('true','false'));
+}
 const gate='const KG_OL2_ONLINE_REVIEW_ENABLED = false;';
 const publishGate='const KG_OL2_ONLINE_PUBLISH_ENABLED = false;';
 const realId="const ADMIN_USER_ID='d469efb7-f9e1-4b49-8b14-75a42b4d22e0';";

@@ -22,10 +22,10 @@ if git('merge-base','origin/main','HEAD').strip()==BASE:
  assert admin==expected,'Unexpected administrator HTML change'
  subprocess.run(['git','diff','--check',BASE,'HEAD'],check=True)
 admin=Path('kg-chart-admin.html').read_text()
-assert 'const KG_OL2_ONLINE_REVIEW_ENABLED = false;' in admin
-assert 'const KG_OL2_ONLINE_PUBLISH_ENABLED = false;' in admin
+assert 'const KG_OL2_ONLINE_REVIEW_ENABLED = true;' in admin
+assert 'const KG_OL2_ONLINE_PUBLISH_ENABLED = true;' in admin
 assert 'const KG_ADMIN_PATH_CONTROLS_ENABLED = false;' in admin
-assert 'const KG_OL2_ONLINE_CHART_ENABLED = false;' in Path('index.html').read_text()
+assert 'const KG_OL2_ONLINE_CHART_ENABLED = true;' in Path('index.html').read_text()
 assert 'const U3C1_SCOPED_UI_ENABLED = false;' in Path('index.html').read_text()
 assert 'const U3D1_OFFLINE_ACCESS_ENABLED = false;' in Path('offline/runtime.js').read_text()
 review=Path('js/kg-ol2-publication-review.js').read_text()

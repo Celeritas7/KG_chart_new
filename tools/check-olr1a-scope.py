@@ -9,9 +9,9 @@ def git(*args):
 src=Path('index.html').read_text()
 admin=Path('kg-chart-admin.html').read_text()
 for flag in ('CHART','MEDIA','PATH','RATING','AUDIO_PREFS','FLAGS','QUIZ','PICTURE_QUIZ'):
- assert f'const KG_OL2_ONLINE_{flag}_ENABLED = false;' in src
+ assert f'const KG_OL2_ONLINE_{flag}_ENABLED = {str(flag == "CHART").lower()};' in src
 for flag in ('REVIEW','PUBLISH','REPLACE','LIFECYCLE'):
- assert f'const KG_OL2_ONLINE_{flag}_ENABLED = false;' in admin
+ assert f'const KG_OL2_ONLINE_{flag}_ENABLED = true;' in admin
 assert 'const U3C1_SCOPED_UI_ENABLED = false;' in src
 assert 'const U3D1_OFFLINE_ACCESS_ENABLED = false;' in Path('offline/runtime.js').read_text()
 assert "deps.env('KG_OL2_MEDIA_ENABLED')!=='true'" in Path('supabase/functions/kg-ol2-chart-media/core.ts').read_text()

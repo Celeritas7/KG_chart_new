@@ -13,8 +13,8 @@ if git('merge-base','origin/main','HEAD').strip()==BASE:
  subprocess.run(['git','diff','--check',BASE,'HEAD'],check=True)
 admin=Path('kg-chart-admin.html').read_text()
 for flag in ['KG_OL2_ONLINE_REVIEW_ENABLED','KG_OL2_ONLINE_PUBLISH_ENABLED','KG_OL2_ONLINE_REPLACE_ENABLED','KG_ADMIN_PATH_CONTROLS_ENABLED']:
- assert 'const '+flag+' = false;' in admin
-assert 'const KG_OL2_ONLINE_CHART_ENABLED = false;' in Path('index.html').read_text()
+ assert 'const '+flag+' = '+str(flag in ('KG_OL2_ONLINE_REVIEW_ENABLED','KG_OL2_ONLINE_PUBLISH_ENABLED','KG_OL2_ONLINE_REPLACE_ENABLED','KG_OL2_ONLINE_LIFECYCLE_ENABLED')).lower()+';' in admin
+assert 'const KG_OL2_ONLINE_CHART_ENABLED = true;' in Path('index.html').read_text()
 assert 'const U3C1_SCOPED_UI_ENABLED = false;' in Path('index.html').read_text()
 assert 'const U3D1_OFFLINE_ACCESS_ENABLED = false;' in Path('offline/runtime.js').read_text()
 source=Path('js/kg-ol2-managed-replacement.js').read_text()

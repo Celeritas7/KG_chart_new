@@ -30,6 +30,6 @@ if git('merge-base','origin/main','HEAD').strip()==BASE:
  assert Path('js/install.js').read_text()==expected
  subprocess.run(['git','diff','--check',BASE,'HEAD'],check=True)
  print('OL2_CHART_INTERFACE_SCOPE_PASS: exact reviewed route and install-prompt guard; prior source, SQL, offline and tests preserved')
-assert 'const KG_OL2_ONLINE_CHART_ENABLED = false;' in Path('index.html').read_text()
+assert 'const KG_OL2_ONLINE_CHART_ENABLED = true;' in Path('index.html').read_text()
 assert 'const U3C1_SCOPED_UI_ENABLED = false;' in Path('index.html').read_text()
 assert 'const U3D1_OFFLINE_ACCESS_ENABLED = false;' in Path('offline/runtime.js').read_text()

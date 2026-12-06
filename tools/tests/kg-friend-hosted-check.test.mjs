@@ -55,11 +55,15 @@ for(const [name,options,stage] of [
 ]){
   test(name,async()=>{const r=await fixture(options).run();assert.equal(r.pass,false);assert.equal(r.stage,stage);});
 }
-test('all activation flags remain disabled and the check is online-only',()=>{
+test('only Chart and existing-operator administration are released; inactive verification remains online-only',()=>{
   assert.match(html,/!window\.KGOffline && !KG_OL2_ONLINE_CHART_ENABLED &&\s*\(a\.guestJob/);
   for(const flag of ['CHART','MEDIA','PATH','RATING','AUDIO_PREFS','FLAGS','QUIZ','PICTURE_QUIZ'])
-    assert.ok(html.includes('const KG_OL2_ONLINE_'+flag+'_ENABLED = false;'));
+    assert.ok(html.includes('const KG_OL2_ONLINE_'+flag+'_ENABLED = '+(flag==='CHART'?'true':'false')+';'));
   const admin=readFileSync('kg-chart-admin.html','utf8');
-  for(const flag of ['KG_OLR1B_ENROLLMENT_ENABLED','KG_OL2_ONLINE_REPLACE_ENABLED','KG_OL2_ONLINE_LIFECYCLE_ENABLED'])
+  for(const flag of ['KG_OL2_ONLINE_REVIEW_ENABLED','KG_OL2_ONLINE_PUBLISH_ENABLED','KG_OL2_ONLINE_REPLACE_ENABLED','KG_OL2_ONLINE_LIFECYCLE_ENABLED'])
+    assert.ok(admin.includes('const '+flag+' = true;'));
+  for(const flag of ['KG_OLR1B_ENROLLMENT_ENABLED','KG_ADMIN_PATH_CONTROLS_ENABLED'])
     assert.ok(admin.includes('const '+flag+' = false;'));
+  assert.ok(html.includes('const U3C1_SCOPED_UI_ENABLED = false;'));
+  assert.ok(readFileSync('offline/runtime.js','utf8').includes('const U3D1_OFFLINE_ACCESS_ENABLED = false;'));
 });

@@ -8,7 +8,11 @@ import {chromium} from 'playwright';
 import postcss from 'postcss';
 import tailwindcss from 'tailwindcss';
 
-const source=await readFile('index.html','utf8');
+const releasedSource=await readFile('index.html','utf8');
+const releaseGate='const KG_OL2_ONLINE_CHART_ENABLED = true;';
+assert.equal(releasedSource.split(releaseGate).length,2);
+// Retain explicit gate-off and gate-on fixtures; the gate-on case reconstructs the released flag.
+const source=releasedSource.replace(releaseGate,releaseGate.replace('true','false'));
 const script=source.match(/<script type="text\/babel">([\s\S]*?)<\/script>/)?.[1];
 const gate='const KG_OL2_ONLINE_CHART_ENABLED = false;';
 const client='const supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);';
