@@ -460,6 +460,7 @@ if(pathTests){
 }
 for(const name of ['kg-shared.js','kg-learner-access.js','kg-sentence-access.js','kg-quiz-save.js','kg-pronunciation.js'])
   assets.set('/'+name,await readFile('js/'+name));
+assets.set('/icons/kg-brand.svg',await readFile('icons/kg-brand.svg'));
 const server=createServer((req,res)=>{
   const url=new URL(req.url,'http://localhost');
   const html='<!doctype html><html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="/app.css"></head><body><div id="root"></div>'+
@@ -467,7 +468,7 @@ const server=createServer((req,res)=>{
       .map(path=>'<script src="'+path+'"></script>').join('')+'</body></html>';
   const body=url.pathname==='/'?html:assets.get(url.pathname);
   if(body===undefined){res.writeHead(404);res.end();return;}
-  res.writeHead(200,{'content-type':url.pathname==='/'?'text/html; charset=utf-8':url.pathname.endsWith('.css')?'text/css; charset=utf-8':'text/javascript; charset=utf-8','cache-control':'no-store'});res.end(body);
+  res.writeHead(200,{'content-type':url.pathname==='/'?'text/html; charset=utf-8':url.pathname.endsWith('.css')?'text/css; charset=utf-8':url.pathname.endsWith('.svg')?'image/svg+xml':'text/javascript; charset=utf-8','cache-control':'no-store'});res.end(body);
 });
 if(process.env.CI)assert.deepEqual((await readdir('/sys/class/net')).sort(),['lo']);
 await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
@@ -518,7 +519,7 @@ async function scenario(name,run,{enabled=true,media=true,path=false,rating=fals
 const picture=p=>route(p).getByRole('button',{name:'Show picture',exact:true});
 const male=p=>route(p).getByRole('button',{name:'Male audio',exact:true});
 const female=p=>route(p).getByRole('button',{name:'Female audio',exact:true});
-const img=p=>route(p).locator('img');
+const img=p=>lesson(p).locator('[data-ol2-word-media] img');
 const audio=p=>route(p).locator('audio');
 const urls=p=>p.evaluate(()=>window.__ol2Media.urls());
 const fetches=p=>p.evaluate(()=>window.__ol2Media.fetches());
@@ -527,7 +528,8 @@ const fault=(p,boundary,type)=>p.evaluate(([b,t])=>window.__ol2Media.fault(b,t),
 const unavailable=p=>route(p).locator('[data-ol2-media-state="unavailable"]');
 async function show(p) {
   await picture(p).click();await img(p).waitFor();
-  await p.waitForFunction(()=>{const i=document.querySelector('[data-ol2-online-chart] img');return i?.complete&&i.naturalWidth===1;});
+  // Decode the authorized word picture; the shared header also contains a logo.
+  await p.waitForFunction(()=>{const i=document.querySelector('[data-ol2-chart-lesson] [data-ol2-word-media] img');return i?.complete&&i.naturalWidth===1;});
 }
 async function loadAudio(p,button=male) {
   await button(p).click();await audio(p).waitFor();
