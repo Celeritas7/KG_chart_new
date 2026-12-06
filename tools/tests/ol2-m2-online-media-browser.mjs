@@ -528,7 +528,8 @@ const fault=(p,boundary,type)=>p.evaluate(([b,t])=>window.__ol2Media.fault(b,t),
 const unavailable=p=>route(p).locator('[data-ol2-media-state="unavailable"]');
 async function show(p) {
   await picture(p).click();await img(p).waitFor();
-  await p.waitForFunction(()=>{const i=document.querySelector('[data-ol2-online-chart] img');return i?.complete&&i.naturalWidth===1;});
+  // Decode the authorized word picture; the shared header also contains a logo.
+  await p.waitForFunction(()=>{const i=document.querySelector('[data-ol2-chart-lesson] [data-ol2-word-media] img');return i?.complete&&i.naturalWidth===1;});
 }
 async function loadAudio(p,button=male) {
   await button(p).click();await audio(p).waitFor();
