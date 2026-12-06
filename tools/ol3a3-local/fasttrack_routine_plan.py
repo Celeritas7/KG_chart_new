@@ -52,6 +52,13 @@ def literal(value):
     return "'" + value.replace("'", "''") + "'"
 
 
+def valid_oid(value, *, allow_public=False):
+    # PostgreSQL oid is an opaque unsigned identifier. Its JSON serialization
+    # is a string unless explicitly cast. Require the capture's numeric format
+    # rather than loosely converting untrusted values or losing precision.
+    return type(value) is int and (0 if allow_public else 1) <= value <= 4294967295
+
+
 def capture_query(*, fixture=False, ids=None):
     # The fixture restricts its synthetic target names; hosted mode selects
     # the complete projected PUBLIC-EXECUTE routine scope, not a name guess.
@@ -60,7 +67,7 @@ def capture_query(*, fixture=False, ids=None):
     if ids is None:
         selected = 'SELECT oid FROM scope'
     else:
-        require(isinstance(ids, list) and ids and all(type(i) is int and i > 0 for i in ids)
+        require(isinstance(ids, list) and ids and all(valid_oid(i) for i in ids)
                 and len(set(ids)) == len(ids), 'Invalid exact OID scope')
         selected = 'SELECT unnest(ARRAY[' + ','.join(map(str, ids)) + ']::oid[])'
     return """
@@ -100,12 +107,12 @@ roles AS (
  AS nonpublic_execute
  FROM objs o CROSS JOIN roles r
 ), snapshots AS (
- SELECT o.oid,o.signature,o.prokind AS kind,o.proowner AS owner_oid,
+ SELECT o.oid::bigint AS oid,o.signature,o.prokind AS kind,o.proowner::bigint AS owner_oid,
  pg_get_userbyid(o.proowner) AS owner,o.prosecdef AS definer,o.definition_sha,
  o.proacl IS NOT NULL AS explicit_acl,
- (SELECT coalesce(jsonb_agg(jsonb_build_array(a.grantor,a.grantee,a.privilege_type,a.is_grantable)
+ (SELECT coalesce(jsonb_agg(jsonb_build_array(a.grantor::bigint,a.grantee::bigint,a.privilege_type,a.is_grantable)
  ORDER BY a.grantor,a.grantee,a.privilege_type,a.is_grantable),'[]') FROM acl a WHERE a.oid=o.oid) AS acl,
- (SELECT coalesce(jsonb_agg(jsonb_build_array(v.role_oid,v.execute,v.grantable,v.nonpublic_execute)
+ (SELECT coalesce(jsonb_agg(jsonb_build_array(v.role_oid::bigint,v.execute,v.grantable,v.nonpublic_execute)
  ORDER BY v.role_oid),'[]') FROM rights v WHERE v.oid=o.oid) AS rights
  FROM objs o
 )
@@ -113,8 +120,8 @@ SELECT jsonb_build_object(
  'database',current_database(),'executor',current_user,
  'server_major',current_setting('server_version_num')::int/10000,
  'guest_exists',to_regrole('kg_chart_fasttrack_guest') IS NOT NULL,
- 'scope',(SELECT coalesce(jsonb_agg(oid ORDER BY oid),'[]') FROM scope),
- 'roles',(SELECT jsonb_agg(jsonb_build_array(oid,rolname) ORDER BY oid) FROM roles),
+ 'scope',(SELECT coalesce(jsonb_agg(oid::bigint ORDER BY oid),'[]') FROM scope),
+ 'roles',(SELECT jsonb_agg(jsonb_build_array(oid::bigint,rolname) ORDER BY oid) FROM roles),
  'role_graph_sha',encode(sha256(convert_to(jsonb_build_array(
     (SELECT jsonb_agg(jsonb_build_array(oid,rolname,rolsuper,rolinherit,rolcreaterole,
           rolcreatedb,rolcanlogin,rolreplication,rolbypassrls) ORDER BY oid) FROM pg_roles),
@@ -133,29 +140,32 @@ def validate(packet, *, fixture=False):
     require(packet['guest_exists'] is fixture, 'Unexpected existing guest role')
     roles = dict(packet['roles'])
     require(len(roles) == len(packet['roles']) and roles and GUEST not in roles.values()
-            and len(set(roles.values())) == len(roles), 'Role set mismatch')
+            and len(set(roles.values())) == len(roles)
+            and all(valid_oid(oid) for oid in roles), 'Role set or numeric OID format mismatch')
     rows = packet['routines']
     ids = [r['oid'] for r in rows]
     require(len(rows) == TARGET_COUNT and ids == packet['scope']
-            and len(set(ids)) == TARGET_COUNT, 'Exact 22-routine scope mismatch')
+            and len(set(ids)) == TARGET_COUNT and all(valid_oid(i) for i in ids),
+            'Exact 22-routine scope or numeric OID format mismatch')
     require(len({r['signature'] for r in rows}) == TARGET_COUNT, 'Duplicate routine signature')
     for r in rows:
         owner = r['owner_oid']
-        require(r['owner'] == 'postgres' and roles.get(owner) == 'postgres'
+        require(valid_oid(owner) and r['owner'] == 'postgres' and roles.get(owner) == 'postgres'
                 and r['kind'] == 'f' and r['explicit_acl'] is True
                 and r['signature'].startswith('public.')
                 and isinstance(r['definition_sha'], str) and len(r['definition_sha']) == 64,
                 'Unsupported routine shape')
         if fixture:
             require(r['signature'].startswith('public.' + PREFIX), 'Not a synthetic routine')
-        require(all(len(a) == 4 and a[0] == owner and (a[1] == 0 or a[1] in roles)
+        require(all(len(a) == 4 and valid_oid(a[0]) and valid_oid(a[1], allow_public=True)
+                    and a[0] == owner and (a[1] == 0 or a[1] in roles)
                     and a[2] == 'EXECUTE' and type(a[3]) is bool for a in r['acl'])
                 and len({tuple(a) for a in r['acl']}) == len(r['acl'])
                 and sum(a[1] == 0 for a in r['acl']) == 1
                 and [owner, 0, 'EXECUTE', False] in r['acl'],
                 'Unexpected ACL grantor or PUBLIC privilege')
         require([v[0] for v in r['rights']] == list(roles)
-                and all(len(v) == 4 and v[1] is True and type(v[2]) is bool
+                and all(len(v) == 4 and valid_oid(v[0]) and v[1] is True and type(v[2]) is bool
                         and type(v[3]) is bool for v in r['rights']),
                 'Incumbent effective rights mismatch')
         direct = {a[1] for a in r['acl']}
@@ -309,6 +319,26 @@ def rehearse(local):
     def get(ids=None):
         return json.loads(local.pg('SET search_path=pg_catalog;\n' + capture_query(fixture=True, ids=ids) + ';'))
     before = get()
+    # Regress the actual PG17 JSON transport, not just a hand-made packet.
+    # Every OID crossing the SQL/JSON/Python boundary must be numeric,
+    # including the special PUBLIC grantee (zero).
+    require(all(type(i) is int for i in before['scope'])
+            and all(type(r[0]) is int for r in before['roles'])
+            and all(type(r['oid']) is int and type(r['owner_oid']) is int
+                    and all(type(a[0]) is int and type(a[1]) is int for a in r['acl'])
+                    and all(type(v[0]) is int for v in r['rights'])
+                    and any(a[1] == 0 for a in r['acl']) for r in before['routines']),
+            'PostgreSQL JSON OID representation regression')
+    invalid = copy.deepcopy(before)
+    public_acl = next(a for a in invalid['routines'][0]['acl'] if a[1] == 0)
+    public_acl[1] = '0'
+    try:
+        render(invalid, fixture=True)
+    except ValueError:
+        pass
+    else:
+        raise ValueError('String PUBLIC identifier was accepted')
+    print('FASTTRACK_ROUTINE_NUMERIC_OID_CONTRACT_PASS')
     forward, inverse, after, additions = render(before, fixture=True)
     ids = [r['oid'] for r in before['routines']]
     # Production review files roll back. Prove both exact postconditions, then
