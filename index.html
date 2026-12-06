@@ -2300,6 +2300,72 @@
       );
     }
 
+    // Presentation only. Every action and object URL belongs to the current
+    // verified Chart controller; this component never loads legacy media.
+    function OL2ChartWordMedia({ word, colourCode, media, showAudioPrefs, prefPlayback, preferredVoice,
+      onOpen, onClose, onError, onBindAudio, onPreferredPlay, children }) {
+      const pictureAction = React.useRef(null);
+      const picture = media?.image?.word === word ? media.image : null;
+      const audio = media?.audio?.word === word ? media.audio : null;
+      const voiceLabel = voice => voice === 'm' ? 'Male' : 'Female';
+      const voiceButtonClass = 'min-h-11 min-w-0 rounded-lg px-2 py-2 text-xs font-medium flex items-center justify-center gap-1 bg-jade-50 text-jade-700 hover:bg-jade-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-jade-600 disabled:opacity-50';
+      return (
+        <div data-ol2-word-media={word.id} role="group" aria-label={'Picture and pronunciation for ' + word.native_text}>
+          <ChartWordVisual>
+            {colourCode ? <div data-ol2-colour-swatch aria-hidden="true" className="w-full h-full border border-gray-200" style={{backgroundColor:colourCode}} /> :
+              <div className="relative w-full h-full min-w-0 flex items-center justify-center" data-ol2-media-kind="image" data-ol2-media-state={picture?.state || 'idle'}>
+                {!picture ? <button ref={pictureAction} type="button" aria-label="Show picture" onClick={()=>onOpen('image',null)}
+                  className="w-full h-full min-h-11 rounded-lg border border-dashed border-gray-300 text-gray-500 hover:bg-jade-50 hover:text-jade-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-jade-600 flex flex-col items-center justify-center gap-2">
+                  <span aria-hidden="true" className="text-4xl opacity-60">📷</span><span className="text-xs font-medium">Show picture</span>
+                </button> : <>
+                  <button ref={pictureAction} type="button" aria-label="Close picture" title="Close picture" onClick={()=>onClose('image')}
+                    className="absolute top-0 right-0 z-10 min-w-11 min-h-11 rounded-full bg-white/95 shadow-sm text-gray-600 hover:bg-gray-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-jade-600">✕</button>
+                  {picture.state === 'loading' && <p role="status" className="text-sm text-center text-gray-500 px-2">Loading picture…</p>}
+                  {picture.state === 'unavailable' && <div className="w-full pt-9 space-y-1 text-center">
+                    <p role="status" className="text-xs text-gray-500">Picture unavailable.</p>
+                    <button type="button" aria-label="Retry picture" onClick={()=>{onOpen('image',null);pictureAction.current?.focus();}}
+                      className="min-h-11 rounded-lg px-2 text-xs font-medium text-jade-700 hover:bg-jade-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-jade-600">Retry picture</button>
+                  </div>}
+                  {picture.state === 'ready' && <img key={picture.url} src={picture.url} alt={word.english_text}
+                    className="max-w-full max-h-full object-contain" onError={()=>onError(picture)} />}
+                </>}
+              </div>}
+          </ChartWordVisual>
+          {children}
+          <div data-ol2-audio-controls className="border-t border-gray-100 p-3 space-y-2 min-w-0">
+            <div className="grid grid-cols-2 gap-2">
+              {showAudioPrefs ? <>
+                <button type="button" data-ol2-preferred-play className={voiceButtonClass} disabled={!prefPlayback}
+                  onClick={()=>onPreferredPlay(false)}>
+                  <span aria-hidden="true">🔊</span><span>Play pronunciation{preferredVoice?' · '+voiceLabel(preferredVoice):''}</span>
+                </button>
+                <button type="button" data-ol2-other-play className={voiceButtonClass} disabled={!prefPlayback}
+                  onClick={()=>onPreferredPlay(true)}>
+                  <span aria-hidden="true">🔊</span><span>Other voice{preferredVoice?' · '+voiceLabel(preferredVoice==='m'?'f':'m'):''}</span>
+                </button>
+              </> : ['m','f'].map(voice=><button key={voice} type="button" className={voiceButtonClass}
+                aria-label={voiceLabel(voice)+' audio'} aria-pressed={audio?.voice===voice && audio.state==='ready'}
+                onClick={()=>onOpen('audio',voice)}>
+                <span aria-hidden="true">🔊</span><span>{voiceLabel(voice)}</span>
+              </button>)}
+            </div>
+            {audio && <div className="space-y-2 min-w-0" data-ol2-media-kind="audio" data-ol2-media-state={audio.state}>
+              <div className="flex flex-wrap items-center justify-between gap-1">
+                <p className="text-xs text-gray-600">{voiceLabel(audio.voice)} pronunciation</p>
+                <button type="button" aria-label="Stop audio" onClick={()=>onClose('audio')}
+                  className="min-w-11 min-h-11 rounded-lg px-2 text-xs font-medium text-jade-700 hover:bg-jade-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-jade-600">Stop</button>
+              </div>
+              {audio.state === 'loading' && <p role="status" className="text-xs text-gray-500">Loading audio…</p>}
+              {audio.state === 'unavailable' && <p role="status" className="text-xs text-gray-500">Audio unavailable. Tap a voice to retry.</p>}
+              {audio.state === 'ready' && <audio key={audio.url} src={audio.url} controls autoPlay className="max-w-full w-full min-w-0"
+                aria-label={voiceLabel(audio.voice)+' pronunciation for '+word.native_text}
+                ref={element=>onBindAudio(audio,element)} onError={()=>onError(audio)} />}
+            </div>}
+          </div>
+        </div>
+      );
+    }
+
     function VocabCard({ item, topicId, rating, onRate, onClick, showEnglish, fontClass, flagMode, flagSelected, languageCode }) {
       const [imageError, setImageError] = useState(false);
       const currentRating = getRatingById(rating);
@@ -9549,72 +9615,6 @@
       if (!ol2ChartKeys(v,['contract','session_id','permission_revision','answer_count','saved','progression_evidence']) ||
           v.contract!==1 || v.saved!==true || v.progression_evidence!==false || v.session_id!==s.id ||
           v.permission_revision!==request.p_expected_revision || v.answer_count!==s.total_questions) ol2RatingReject();
-    }
-
-    // Presentation only. Every action and object URL belongs to the current
-    // verified Chart controller; this component never loads legacy media.
-    function OL2ChartWordMedia({ word, colourCode, media, showAudioPrefs, prefPlayback, preferredVoice,
-      onOpen, onClose, onError, onBindAudio, onPreferredPlay, children }) {
-      const pictureAction = React.useRef(null);
-      const picture = media?.image?.word === word ? media.image : null;
-      const audio = media?.audio?.word === word ? media.audio : null;
-      const voiceLabel = voice => voice === 'm' ? 'Male' : 'Female';
-      const voiceButtonClass = 'min-h-11 min-w-0 rounded-lg px-2 py-2 text-xs font-medium flex items-center justify-center gap-1 bg-jade-50 text-jade-700 hover:bg-jade-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-jade-600 disabled:opacity-50';
-      return (
-        <div data-ol2-word-media={word.id} role="group" aria-label={'Picture and pronunciation for ' + word.native_text}>
-          <ChartWordVisual>
-            {colourCode ? <div data-ol2-colour-swatch aria-hidden="true" className="w-full h-full border border-gray-200" style={{backgroundColor:colourCode}} /> :
-              <div className="relative w-full h-full min-w-0 flex items-center justify-center" data-ol2-media-kind="image" data-ol2-media-state={picture?.state || 'idle'}>
-                {!picture ? <button ref={pictureAction} type="button" aria-label="Show picture" onClick={()=>onOpen('image',null)}
-                  className="w-full h-full min-h-11 rounded-lg border border-dashed border-gray-300 text-gray-500 hover:bg-jade-50 hover:text-jade-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-jade-600 flex flex-col items-center justify-center gap-2">
-                  <span aria-hidden="true" className="text-4xl opacity-60">📷</span><span className="text-xs font-medium">Show picture</span>
-                </button> : <>
-                  <button ref={pictureAction} type="button" aria-label="Close picture" title="Close picture" onClick={()=>onClose('image')}
-                    className="absolute top-0 right-0 z-10 min-w-11 min-h-11 rounded-full bg-white/95 shadow-sm text-gray-600 hover:bg-gray-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-jade-600">✕</button>
-                  {picture.state === 'loading' && <p role="status" className="text-sm text-center text-gray-500 px-2">Loading picture…</p>}
-                  {picture.state === 'unavailable' && <div className="w-full pt-9 space-y-1 text-center">
-                    <p role="status" className="text-xs text-gray-500">Picture unavailable.</p>
-                    <button type="button" aria-label="Retry picture" onClick={()=>{onOpen('image',null);pictureAction.current?.focus();}}
-                      className="min-h-11 rounded-lg px-2 text-xs font-medium text-jade-700 hover:bg-jade-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-jade-600">Retry picture</button>
-                  </div>}
-                  {picture.state === 'ready' && <img key={picture.url} src={picture.url} alt={word.english_text}
-                    className="max-w-full max-h-full object-contain" onError={()=>onError(picture)} />}
-                </>}
-              </div>}
-          </ChartWordVisual>
-          {children}
-          <div data-ol2-audio-controls className="border-t border-gray-100 p-3 space-y-2 min-w-0">
-            <div className="grid grid-cols-2 gap-2">
-              {showAudioPrefs ? <>
-                <button type="button" data-ol2-preferred-play className={voiceButtonClass} disabled={!prefPlayback}
-                  onClick={()=>onPreferredPlay(false)}>
-                  <span aria-hidden="true">🔊</span><span>Play pronunciation{preferredVoice?' · '+voiceLabel(preferredVoice):''}</span>
-                </button>
-                <button type="button" data-ol2-other-play className={voiceButtonClass} disabled={!prefPlayback}
-                  onClick={()=>onPreferredPlay(true)}>
-                  <span aria-hidden="true">🔊</span><span>Other voice{preferredVoice?' · '+voiceLabel(preferredVoice==='m'?'f':'m'):''}</span>
-                </button>
-              </> : ['m','f'].map(voice=><button key={voice} type="button" className={voiceButtonClass}
-                aria-label={voiceLabel(voice)+' audio'} aria-pressed={audio?.voice===voice && audio.state==='ready'}
-                onClick={()=>onOpen('audio',voice)}>
-                <span aria-hidden="true">🔊</span><span>{voiceLabel(voice)}</span>
-              </button>)}
-            </div>
-            {audio && <div className="space-y-2 min-w-0" data-ol2-media-kind="audio" data-ol2-media-state={audio.state}>
-              <div className="flex flex-wrap items-center justify-between gap-1">
-                <p className="text-xs text-gray-600">{voiceLabel(audio.voice)} pronunciation</p>
-                <button type="button" aria-label="Stop audio" onClick={()=>onClose('audio')}
-                  className="min-w-11 min-h-11 rounded-lg px-2 text-xs font-medium text-jade-700 hover:bg-jade-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-jade-600">Stop</button>
-              </div>
-              {audio.state === 'loading' && <p role="status" className="text-xs text-gray-500">Loading audio…</p>}
-              {audio.state === 'unavailable' && <p role="status" className="text-xs text-gray-500">Audio unavailable. Tap a voice to retry.</p>}
-              {audio.state === 'ready' && <audio key={audio.url} src={audio.url} controls autoPlay className="max-w-full w-full min-w-0"
-                aria-label={voiceLabel(audio.voice)+' pronunciation for '+word.native_text}
-                ref={element=>onBindAudio(audio,element)} onError={()=>onError(audio)} />}
-            </div>}
-          </div>
-        </div>
-      );
     }
 
     // One owner/generation-bound controller. A request can only publish into its
