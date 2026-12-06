@@ -142,3 +142,16 @@ The [retained binding continuation](OL-3C-GATE1-SOURCE-OPERATIONS.md#continuatio
 ## Reviewed Burmese public download exception
 
 The [exact public vocabulary component](OL-3C-PUBLIC-VOCABULARY.md) composes with the existing view/sequence rollback renderer rather than creating an incompatible second policy for Burmese words. It preserves the legacy anonymous download URL and explicit reviewed field/row scope, withholds an entire reviewed source after row-content drift, and fails closed on a new column. The owner can still edit the original records. A future content release must be reviewed; private actual binding, combined recovery qualification and hosted acceptance remain HOLD. No live data or policies are included or changed.
+
+## Complete Japanese vocabulary and marking reads
+
+Two further companion source heads now supersede their historical pins for counted read preparation:
+
+| Repository | Candidate | Exact fixture CI |
+|---|---|---|
+| Combined Japanese Goi [#1](https://github.com/Celeritas7/Combined_japanese_goi/pull/1) | [`fe686f8f4d87`](https://github.com/Celeritas7/Combined_japanese_goi/commit/fe686f8f4d874b9579a813e8e71a9e35668382ca) | [21/21](https://github.com/Celeritas7/Combined_japanese_goi/actions/runs/47604819840) |
+| Japanese Study [#1](https://github.com/Celeritas7/Japanese_study_app/pull/1) | [`18086f41f233`](https://github.com/Celeritas7/Japanese_study_app/commit/18086f41f2330128917346d1d953216a68d531d4) | [25/25](https://github.com/Celeritas7/Japanese_study_app/actions/runs/47604806098) |
+
+The single marking request could truncate the historical 3,753 markings; the revised readers require exact counts and preserve all returned owner-bound keys, including unmatched and explicit zero. The actual-source tests use 4,159 fictional vocabulary rows, 3,753 fictional marks, a lower page cap, malformed/partial pages and a late account change. The Japanese Study fixture initially supplied A's ID after switching to B and was corrected to model the requested owner; final exact-head tests passed. The [new source delta](../tools/ol3c-gate1-japanese-collection-delta.json) rebinds nine Japanese Study operations and three held GOI aliases to exact source evidence, including the multi-file/read helper contract. It retains the historical binding and the earlier exception delta. No current hosted count behavior or consistent database snapshot is proven.
+
+The two pages' marking category labels are broadly corresponding, but their zero mutations differ: GOI retains an explicit zero by upsert while Japanese Study deletes the owner/key record for zero. That difference is not permission to combine records, drop zero values or activate the alternative profile. No actual semantic equivalence or owner mapping is declared. Gate 1 and coordinated publication remain HOLD.
