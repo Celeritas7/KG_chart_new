@@ -834,12 +834,110 @@
     const AuthContext = createContext({});
     const useAuth = () => useContext(AuthContext);
 
+    // BEGIN KG FRIEND HOSTED CHECK (inactive online release only)
+    const KG_FRIEND_GUEST_ROLE = 'kg_chart_fasttrack_guest';
+    const kgFriendClaims = session => {
+      try {
+        const parts = session?.access_token?.split('.');
+        if (parts?.length !== 3) return null;
+        const encoded = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+        return JSON.parse(atob(encoded.padEnd(Math.ceil(encoded.length / 4) * 4, '=')));
+      } catch (_) { return null; }
+    };
+    const kgFriendSessionKey = session => {
+      const c = kgFriendClaims(session);
+      return typeof c?.session_id === 'string' && c.sub === session?.user?.id ? c.session_id : null;
+    };
+    async function kgFriendHostedCheck(sb, first, live, request, base, key) {
+      let stage = 'identity';
+      const must = condition => { if (!condition || !live()) throw Error('hold'); };
+      const uid = first?.user?.id, sid = kgFriendSessionKey(first);
+      const valid = session => {
+        const c = kgFriendClaims(session);
+        return !!uid && !!sid && kgFriendSessionKey(session) === sid &&
+          session?.user?.id === uid && c?.role === KG_FRIEND_GUEST_ROLE &&
+          c.iss === base + '/auth/v1' && Number.isFinite(c.exp) &&
+          c.exp > Date.now() / 1000 && typeof session.refresh_token === 'string' &&
+          session.refresh_token.length > 0;
+      };
+      const getUser = async session => {
+        must(valid(session));
+        const result = await sb.auth.getUser(session.access_token);
+        const u = result?.data?.user;
+        must(!result?.error && u?.id === uid && !!u.email_confirmed_at &&
+          u.app_metadata?.provider === 'google' && typeof u.email === 'string');
+        return u;
+      };
+      const api = async (session, path, body) => {
+        must(valid(session));
+        const ac = new AbortController();
+        const timer = setTimeout(() => ac.abort(), 10000);
+        try {
+          const res = await request(base + '/rest/v1/' + path, {
+            method: body === undefined ? 'GET' : 'POST', redirect: 'error',
+            credentials: 'omit', cache: 'no-store', signal: ac.signal,
+            headers: { apikey: key, Authorization: 'Bearer ' + session.access_token,
+              'Content-Type': 'application/json' },
+            ...(body === undefined ? {} : { body: JSON.stringify(body) })
+          });
+          // Do not consume a successful unexpected table response.
+          const value = res.ok && body === undefined ? null : await res.json();
+          must(true);
+          return { status: res.status, value };
+        } finally { clearTimeout(timer); }
+      };
+      const denied = async (session, path, body) => {
+        const result = await api(session, path, body);
+        must((result.status === 401 || result.status === 403) &&
+          result.value?.code === '42501');
+      };
+      const preapproval = async (session, u) => {
+        stage = 'admission';
+        const result = await api(session, 'rpc/kg_chart_is_allowed', {});
+        must(result.status === 200 && result.value === false);
+        stage = 'chart-denial';
+        await denied(session, 'rpc/kg_chart_u3_my_access_snapshot', {});
+        await denied(session, 'rpc/kg_chart_ol2_my_chart_catalog', {});
+        await denied(session, 'rpc/kg_chart_ol2_my_chart_topic',
+          { p_expected_revision: 0, p_language: 'my', p_topic: 'food' });
+        stage = 'direct-api-denial';
+        await denied(session, 'kg_chart_vocabulary?select=id&limit=0');
+        await denied(session, 'kg_chart_users?select=id&limit=0');
+        await denied(session, 'rpc/kg_chart_ol2_admin_lifecycle_state',
+          { p_uid: uid, p_email: u.email.toLowerCase() });
+      };
+      try {
+        const before = await getUser(first);
+        await preapproval(first, before);
+        stage = 'refresh';
+        const currentSession = await sb.auth.getSession();
+        must(!currentSession?.error && valid(currentSession?.data?.session) &&
+          currentSession.data.session.refresh_token === first.refresh_token);
+        // Only refresh the original, identity-bound session, outside auth callbacks.
+        const rotated = await sb.auth.refreshSession({ refresh_token: first.refresh_token });
+        const next = rotated?.data?.session;
+        must(!rotated?.error && valid(next) && next.refresh_token !== first.refresh_token);
+        stage = 'refreshed-identity';
+        const after = await getUser(next);
+        must(after.email === before.email);
+        await preapproval(next, after);
+        stage = 'continuity';
+        const last = await sb.auth.getSession();
+        must(!last?.error && valid(last?.data?.session) &&
+          last.data.session.refresh_token === next.refresh_token);
+        return { pass: true, stage: 'complete' };
+      } catch (_) {
+        return { pass: false, stage };
+      }
+    }
+    // END KG FRIEND HOSTED CHECK
+
     function AuthProvider({ children }) {
       const [state, setState] = useState({ user: null, loading: true, generation: 0, epoch: 0 });
       const [authError, setAuthError] = useState('');
       // Invalidate synchronously on arrival, not when a deferred callback runs.
       // Owner equality alone cannot distinguish A -> B -> A.
-      const auth = React.useRef({ active: false, generation: 0, epoch: 0, owner: null, approved: null, timer: null });
+      const auth = React.useRef({ active: false, generation: 0, epoch: 0, owner: null, approved: null, timer: null, guestJob: null, guestSessionKey: null });
       const isCurrentAuth = useCallback((owner, generation) => {
         const a = auth.current;
         return a.active && a.generation === generation && a.owner === owner && a.approved === owner;
@@ -902,6 +1000,39 @@
         }
       };
 
+      // Keep the normal sign-in card; an inactive designated guest never mounts lessons.
+      const verifyHostedGuest = async (job, first) => {
+        const a = auth.current;
+        const live = () => a.active && a.guestJob === job && a.owner === job.owner &&
+          a.epoch === job.epoch && a.guestSessionKey === job.sid;
+        const result = await kgFriendHostedCheck(supabase, first, live,
+          window.fetch.bind(window), SUPABASE_URL, SUPABASE_ANON_KEY);
+        if (!live()) return;
+        let signedOut = false;
+        try {
+          const current = await supabase.auth.getSession();
+          if (!live()) return;
+          if (!current?.error && current?.data?.session?.user?.id === job.owner &&
+              kgFriendSessionKey(current.data.session) === job.sid) {
+            const logout = await supabase.auth.signOut({ scope: 'local' });
+            const check = await supabase.auth.getSession();
+            signedOut = !logout?.error && !check?.error && check?.data?.session === null;
+          }
+        } catch (_) { /* Fixed summary only; never expose tokens or raw errors. */ }
+        if (!a.active || (a.owner !== null && !live())) return;
+        if (a.owner === null && a.epoch !== job.epoch + 1) return;
+        if (signedOut && live()) begin(null);
+        job.done = true;
+        if (live()) publish(null);
+        if (signedOut && result.pass) {
+          setAuthError('KG HOSTED GUEST PASS — Google identity, restricted role, admission denial, direct API denial, refresh and signed-out session verified. Learning access is still awaiting administrator approval.');
+        } else {
+          setAuthError('KG HOSTED GUEST HOLD — ' + (result.pass ? 'sign-out' : result.stage) +
+            (signedOut ? '; signed out.' : '; sign-out unconfirmed. Close this private browser window.') +
+            ' Learning access remains closed. Contact the administrator.');
+        }
+      };
+
       const begin = (session) => {
         const a = auth.current;
         if (!a.active) return;
@@ -912,11 +1043,41 @@
         if (a.owner !== owner) {
           ++a.epoch;
           a.approved = null;
+          a.guestJob = null;
         }
         a.owner = owner;
+        a.guestSessionKey = kgFriendSessionKey(session);
         if (!u) {
           a.approved = null;
           publish(null);
+          return;
+        }
+        // During inactive hosted qualification, same-session refresh events must
+        // not cancel the check or start the normal allowlist/lesson flow.
+        if (!window.KGOffline && !KG_OL2_ONLINE_CHART_ENABLED &&
+            (a.guestJob || kgFriendClaims(session)?.role === KG_FRIEND_GUEST_ROLE)) {
+          a.approved = null;
+          if (a.guestJob && a.guestJob.sid !== a.guestSessionKey) {
+            a.guestJob.done = true;
+            setAuthError('KG HOSTED GUEST HOLD — session changed. Close this private browser window.');
+            publish(null);
+            return;
+          }
+          if (!a.guestJob) {
+            a.guestJob = { owner, sid: a.guestSessionKey, epoch: a.epoch, started: false, done: false };
+          }
+          const job = a.guestJob;
+          if (job.done) { publish(null); return; }
+          publish(null, true);
+          if (!job.started) {
+            a.timer = setTimeout(() => {
+              a.timer = null;
+              if (a.active && a.guestJob === job && !job.started && !job.done) {
+                job.started = true;
+                void verifyHostedGuest(job, session);
+              }
+            }, 0);
+          }
           return;
         }
         // Same-owner token events invalidate older work. Already approved
@@ -960,6 +1121,8 @@
           ++a.epoch;
           a.owner = null;
           a.approved = null;
+          a.guestJob = null;
+          a.guestSessionKey = null;
           cancelDeferred();
           subscription.unsubscribe();
         };
@@ -1920,7 +2083,7 @@
             </div>
 
             {(error || authError) && (
-              <div className="bg-red-50 text-red-600 px-4 py-3 rounded-lg mb-4 text-sm">{error || authError}</div>
+              <div role="status" className={!error && authError.startsWith('KG HOSTED GUEST PASS') ? "bg-green-50 text-green-700 px-4 py-3 rounded-lg mb-4 text-sm" : "bg-red-50 text-red-600 px-4 py-3 rounded-lg mb-4 text-sm"}>{error || authError}</div>
             )}
 
             <button onClick={handleGoogle} disabled={loading}
