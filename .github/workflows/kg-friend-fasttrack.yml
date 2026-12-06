@@ -1,0 +1,39 @@
+name: KG Chart friend fast-track (isolated guest-role proof)
+on:
+  pull_request:
+    paths:
+      - 'tools/ol3a3-local/fasttrack_guest.py'
+      - 'tools/tests/kg-friend-fasttrack-fixture.sql'
+      - '.github/workflows/kg-friend-fasttrack.yml'
+      - 'docs/KG-FRIEND-FAST-TRACK.md'
+permissions:
+  contents: read
+jobs:
+  isolated-guest-role:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha }}
+      - name: Check exact source and syntax
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "${{ github.event.pull_request.head.sha }}"
+          python3 -m py_compile tools/ol3a3-local/fasttrack_guest.py
+          python3 tools/ol3a3-local/fasttrack_guest.py --check-source
+      - name: Install previously pinned local CLI
+        run: |
+          set -euo pipefail
+          dir="$(mktemp -d "$RUNNER_TEMP/kg-fasttrack-cli.XXXXXX")"
+          curl --fail --silent --show-error --location --retry 2 \
+            https://github.com/supabase/cli/releases/download/v2.76.8/supabase_linux_amd64.tar.gz \
+            --output "$dir/supabase.tar.gz"
+          echo "931bf9dea3b08fd8504fbdc3e44d24b2b7e19fe59d9fd5cc3323c76f45b26a9a  $dir/supabase.tar.gz" | sha256sum -c -
+          tar -xzf "$dir/supabase.tar.gz" -C "$dir" supabase
+          test "$("$dir/supabase" --version)" = '2.76.8'
+          echo "$dir" >> "$GITHUB_PATH"
+      - name: Fictional native Auth, Chart reads, cross-role access and lifecycle
+        run: python3 tools/ol3a3-local/fasttrack_guest.py
