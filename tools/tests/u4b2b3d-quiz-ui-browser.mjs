@@ -984,9 +984,18 @@ const harness = `
 `;
 const {code} = await transform(script.replace(clientSource, 'const supabase = window.__fakeClient;')
   .replace(mountSource, harness), {loader: 'jsx', target: 'es2022', format: 'iife'});
-// Compile the complete canonical App without injecting AuthContext. The
-// restricted flag is altered only in this disposable test string.
-const authSource = script.replace(clientSource, 'const supabase = window.__fakeClient;')
+// Compile the complete canonical App without injecting AuthContext. This
+// historical F1/R1 suite exercises the legacy and historical U3C1 routes,
+// not the separate OL2 Chart controller (covered by its own browser suites).
+// Restore only the Chart source gate in this disposable fixture; retain the
+// original auth, recovery, quiz and restricted-route assertions unchanged.
+const releasedChartGate = 'const KG_OL2_ONLINE_CHART_ENABLED = true;';
+const inactiveChartGate = 'const KG_OL2_ONLINE_CHART_ENABLED = false;';
+if (!process.env.KG_UI_SOURCE) {
+  assert.equal(script.split(releasedChartGate).length, 2, 'Current source has the reviewed Chart release gate enabled');
+}
+const authSource = script.replace(releasedChartGate, inactiveChartGate)
+  .replace(clientSource, 'const supabase = window.__fakeClient;')
   .replace('const U3C1_SCOPED_UI_ENABLED = false;', "const U3C1_SCOPED_UI_ENABLED = new URLSearchParams(location.search).get('restricted') === 'yes';")
   .replace(mountSource, "const authRoot = ReactDOM.createRoot(document.getElementById('root')); authRoot.render(<App />); window.__kgUnmount = () => authRoot.unmount();");
 assert.notEqual(authSource,script);
