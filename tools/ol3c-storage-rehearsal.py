@@ -38,7 +38,7 @@ def render(bundle, manifest):
     expected = evidence(bundle)
     buckets = catalog.index_rows(expected["storage_buckets"], {"bucket", "public"}, ("bucket",))
     require(buckets and isinstance(manifest["buckets"], list) and manifest["buckets"], "STORAGE_BUCKET_SCOPE_REQUIRED")
-    seen, public = set(), set()
+    seen = set()
     for row in manifest["buckets"]:
         exact(row, {"bucket", "classification"})
         name = row["bucket"]
@@ -52,8 +52,6 @@ def render(bundle, manifest):
         # rehearsal pass. Public bytes require a separately reviewed transition.
         require(buckets[(name,)]["public"] is (classification == "public-reference-read-only"),
                 "STORAGE_BYTE_DELIVERY_TRANSITION_REQUIRED")
-        if classification == "public-reference-read-only":
-            public.add(name)
     require(seen == {key[0] for key in buckets}, "STORAGE_BUCKET_SCOPE_INCOMPLETE")
 
     relations = {r["name"]: r for r in expected["relations"]}
@@ -70,10 +68,10 @@ def render(bundle, manifest):
     def sql_array(values):
         return "ARRAY[" + ",".join(catalog.bound.scoped.literal(v) for v in sorted(values)) + "]::text[]"
     known = "bucket_id = ANY(" + sql_array(seen) + ")"
-    publicly_classified = "bucket_id = ANY(" + sql_array(public) + ")"
     trust = "(SELECT kg_chart_shared_trust_private.is_trusted())"
     write = "(" + known + ") AND " + trust
-    read = "(" + known + ") AND ((" + publicly_classified + ") OR " + trust + ")"
+    # Public byte delivery is not a grant to list storage metadata.
+    read = write
     return """-- PRIVATE STORAGE METADATA LOCAL REHEARSAL ONLY; authorization=HOLD.
 -- No byte delivery, bucket visibility change, deletion, upload or installer.
 BEGIN;
@@ -88,6 +86,7 @@ DO $$ BEGIN
  IF to_regprocedure('kg_chart_shared_trust_private.is_trusted()') IS NULL
  OR EXISTS(SELECT FROM pg_roles WHERE rolname IN('anon','authenticated') AND (rolsuper OR rolbypassrls))
  OR pg_has_role('anon','service_role','MEMBER') OR pg_has_role('authenticated','service_role','MEMBER')
+ OR pg_has_role('anon','authenticated','MEMBER') OR pg_has_role('authenticated','anon','MEMBER')
  THEN RAISE EXCEPTION 'Reviewed trust fixture or role boundary missing'; END IF;
 END $$;
 LOCK TABLE storage.buckets,storage.objects IN ACCESS EXCLUSIVE MODE;
@@ -123,7 +122,7 @@ SELECT 'OL3C_STORAGE_PREFLIGHT_PASS';
 -- Keep every original grant and policy. Restrictive predicates can only narrow
 -- existing access; they do not grant a missing trusted read or write.
 CREATE POLICY ol3c_storage_anon_read ON storage.objects AS RESTRICTIVE FOR SELECT TO anon
- USING(""" + publicly_classified + """);
+ USING(false);
 CREATE POLICY ol3c_storage_anon_insert ON storage.objects AS RESTRICTIVE FOR INSERT TO anon WITH CHECK(false);
 CREATE POLICY ol3c_storage_anon_update ON storage.objects AS RESTRICTIVE FOR UPDATE TO anon USING(false) WITH CHECK(false);
 CREATE POLICY ol3c_storage_anon_delete ON storage.objects AS RESTRICTIVE FOR DELETE TO anon USING(false);

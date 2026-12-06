@@ -220,3 +220,7 @@ reconcile unselected objects and unsupported dependencies, actual service,
 gateway, historical-client and Storage byte-delivery paths, and preserve the
 existing KG inactive baseline. The current publication conflict still holds
 all coordinated merges. No additional release gates are introduced.
+
+### Public byte delivery does not authorize object listings
+
+The revised metadata renderer denies all anonymous and untrusted authenticated object reads, including metadata in the approved public buckets. Trusted reads and mutations remain limited to the explicitly classified existing buckets and preserve the original policy conditions. The fixture verifies denial of public-bucket metadata, trusted access, unchanged public/private flags and retained service-visible records. The previous public-metadata rehearsal draft is superseded for candidate preparation; never combine both sets of policies. Public bytes, signed/download routes and Storage service compatibility still require hosted qualification. No bucket visibility flag or object content is modified by the candidate.

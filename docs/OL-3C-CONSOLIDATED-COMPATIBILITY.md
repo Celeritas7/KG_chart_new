@@ -157,3 +157,7 @@ The single marking request could truncate the historical 3,753 markings; the rev
 The two pages' marking category labels are broadly corresponding, but their zero mutations differ: GOI retains an explicit zero by upsert while Japanese Study deletes the owner/key record for zero. That difference is not permission to combine records, drop zero values or activate the alternative profile. No actual semantic equivalence or owner mapping is declared. Gate 1 and coordinated publication remain HOLD.
 
 The [retained object and GOI reconciliation preparation](OL-3C-GATE1-OBJECT-RECONCILIATION.md) consolidates historical operation-level findings by exact captured object, preserves all unreached catalog objects, and prepares private per-key multiset comparison without an automatic route or owner mapping. Actual retained-row execution and installation qualification remain HOLD.
+
+## Separate public-media bytes from metadata listing
+
+The Storage rehearsal now denies direct object metadata reads to both anonymous and nontrusted authenticated clients even in approved public-reference buckets. The old private Storage draft must be treated as historical, not an installable component. Public bucket flags, trusted owner access, original predicates and reviewed service-visible records remain unchanged in the fixture. Actual byte delivery and service/gateway compatibility remain held. No hosted change is made.

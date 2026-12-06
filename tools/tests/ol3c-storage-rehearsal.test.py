@@ -30,7 +30,7 @@ ASSERTIONS = """
 SELECT set_config('fixture.trusted','no',true);
 SET LOCAL ROLE anon;
 DO $$ BEGIN
- IF (SELECT count(*) FROM storage.objects)<>1 OR EXISTS(SELECT FROM storage.objects WHERE id=2)
+ IF EXISTS(SELECT FROM storage.objects) OR EXISTS(SELECT FROM storage.objects WHERE id=1)
  THEN RAISE EXCEPTION 'Anonymous metadata read scope differs'; END IF;
  BEGIN INSERT INTO storage.objects VALUES(3,'fictional-public','forbidden');
  RAISE EXCEPTION 'Anonymous insert admitted'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
@@ -44,7 +44,7 @@ END $$;
 RESET ROLE;
 SET LOCAL ROLE authenticated;
 DO $$ BEGIN
- IF (SELECT count(*) FROM storage.objects)<>1 OR EXISTS(SELECT FROM storage.objects WHERE id=2)
+ IF EXISTS(SELECT FROM storage.objects) OR EXISTS(SELECT FROM storage.objects WHERE id=1)
  THEN RAISE EXCEPTION 'Nontrusted metadata read scope differs'; END IF;
  BEGIN INSERT INTO storage.objects VALUES(3,'fictional-public','forbidden');
  RAISE EXCEPTION 'Nontrusted insert admitted'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
@@ -86,6 +86,9 @@ SET LOCAL ROLE service_role;
 DO $$ BEGIN
  IF (SELECT count(*) FROM storage.objects)<>3
  OR (SELECT count(*) FROM storage.buckets)<>3
+ OR (SELECT public FROM storage.buckets WHERE id='fictional-public') IS DISTINCT FROM true
+ OR (SELECT public FROM storage.buckets WHERE id='fictional-private') IS DISTINCT FROM false
+ OR NOT EXISTS(SELECT FROM storage.objects WHERE id=1 AND name='fictional reference')
  THEN RAISE EXCEPTION 'Fictional service metadata read changed'; END IF;
 END $$;
 RESET ROLE;
