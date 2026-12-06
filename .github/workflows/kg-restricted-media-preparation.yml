@@ -1,0 +1,39 @@
+name: KG Chart restricted media preparation
+on:
+  pull_request:
+    paths:
+      - 'tools/kg-prepare-restricted-media.mjs'
+      - 'tools/kg-restricted-media-sql.mjs'
+      - 'tools/kg-copy-restricted-media.mjs'
+      - 'tools/kg-media-decode.py'
+      - 'tools/tests/kg-restricted-media-preparation.test.mjs'
+      - 'tools/tests/kg-copy-restricted-media.test.mjs'
+      - 'tools/tests/kg-media-decode.test.py'
+      - '.github/workflows/kg-restricted-media-preparation.yml'
+permissions:
+  contents: read
+jobs:
+  media-preparation:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install local media decoders
+        run: |
+          python -m pip install 'Pillow==11.3.0'
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends ffmpeg
+      - name: Verify bounded preparation and independent private-copy evidence
+        run: |
+          node --test tools/tests/kg-restricted-media-preparation.test.mjs tools/tests/kg-copy-restricted-media.test.mjs
+          python3 tools/tests/kg-media-decode.test.py
+          git diff --check

@@ -8,6 +8,13 @@ on:
       - 'tools/tests/kg-friend-fasttrack-fixture.sql'
       - 'tools/tests/kg-friend-fasttrack-acl.sql'
       - 'tools/kg-friend-fasttrack-public-projection.sql'
+      - 'sql/kg-chart-restricted-media-access.sql'
+      - 'sql/kg-chart-restricted-media-access-rollback.sql'
+      - 'tools/tests/kg-restricted-media-access.sql'
+      - 'tools/tests/kg-restricted-media-sql-integration.mjs'
+      - 'tools/kg-restricted-media-sql.mjs'
+      - 'tools/kg-prepare-restricted-media.mjs'
+      - 'sql/kg-chart-ol3a3-z2a-gateway-conflicts.sql'
       - '.github/workflows/kg-friend-fasttrack.yml'
       - 'docs/KG-FRIEND-FAST-TRACK.md'
 permissions:
@@ -43,3 +50,82 @@ jobs:
           echo "$dir" >> "$GITHUB_PATH"
       - name: Fictional native Auth, Chart reads, cross-role access and lifecycle
         run: python3 tools/ol3a3-local/fasttrack_guest.py
+  restricted-media-access:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Prepare unchanged installed contract fixture
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "${{ github.event.pull_request.head.sha }}"
+          python3 tools/build-ol3a2c-review.py --bundle > "$RUNNER_TEMP/kg-media-access-bundle.sql"
+          echo "d185d63b1970ebcd223241faab34544db95f355f61d9bd6b54e9b1b7571b850c  $RUNNER_TEMP/kg-media-access-bundle.sql" | sha256sum -c -
+          docker run -d --name kg-media-access-db --network none \
+            -e POSTGRES_PASSWORD=synthetic-ci-only -e POSTGRES_DB=kg_ol1a_fixture \
+            --mount "type=bind,source=$GITHUB_WORKSPACE,target=/repo,readonly" postgres:17-alpine
+          for i in {1..50}; do
+            if docker exec kg-media-access-db psql -X -At -v ON_ERROR_STOP=1 -U postgres -d kg_ol1a_fixture -c 'SELECT 1' >/dev/null 2>&1; then exit 0; fi
+            sleep 1
+          done
+          exit 1
+      - name: Exact media grant, scoped projection, refusal and rollback
+        run: |
+          set -euo pipefail
+          pgdb() { docker exec -i kg-media-access-db psql -X -qAt -v ON_ERROR_STOP=1 -U postgres -d "$1"; }
+          pgdb kg_ol1a_fixture < tools/tests/ol1a-production-shape.sql
+          pgdb kg_ol1a_fixture < tools/tests/ol1b-production-shape.sql
+          pgdb kg_ol1a_fixture < "$RUNNER_TEMP/kg-media-access-bundle.sql"
+          pgdb kg_ol1a_fixture < sql/kg-chart-ol3a3-z2a-gateway-conflicts.sql
+          pgdb kg_ol1a_fixture <<'SQL'
+          -- Local-only Auth column/role stand-ins needed by the original
+          -- fasttrack fixture. No hosted URL, credential or network is used.
+          CREATE ROLE authenticator NOLOGIN NOINHERIT;
+          CREATE ROLE supabase_auth_admin NOLOGIN;
+          ALTER TABLE auth.users ADD COLUMN is_anonymous boolean NOT NULL DEFAULT false;
+          ALTER TABLE auth.users ADD COLUMN deleted_at timestamptz;
+          DROP DATABASE postgres;
+          CREATE DATABASE postgres TEMPLATE kg_ol1a_fixture;
+          SQL
+          docker exec -i kg-media-access-db psql -X -qAt -v ON_ERROR_STOP=1 \
+            -U postgres -d postgres -f /repo/tools/tests/kg-restricted-media-access.sql
+      - name: Execute generated media staging, publication and withdrawal SQL
+        run: |
+          set -euo pipefail
+          node tools/tests/kg-restricted-media-sql-integration.mjs "$RUNNER_TEMP/kg-media-sql"
+          pgfixture() { docker exec -i kg-media-access-db psql -X -qAt -v ON_ERROR_STOP=1 -U postgres -d kg_ol1a_fixture; }
+          pgfixture < "$RUNNER_TEMP/kg-media-sql/fixture.sql"
+          pgfixture < "$RUNNER_TEMP/kg-media-sql/stage.sql"
+          pgfixture < "$RUNNER_TEMP/kg-media-sql/assert-staged.sql"
+          pgfixture < "$RUNNER_TEMP/kg-media-sql/change-source.sql"
+          if pgfixture < "$RUNNER_TEMP/kg-media-sql/publish.sql" > "$RUNNER_TEMP/kg-media-stale-source.log" 2>&1; then
+            echo 'Stale-source media publication unexpectedly succeeded'; exit 1
+          fi
+          grep -Fq 'Prepared Marathi source changed' "$RUNNER_TEMP/kg-media-stale-source.log"
+          if pgfixture < "$RUNNER_TEMP/kg-media-sql/publish-identity-mismatch.sql" > "$RUNNER_TEMP/kg-media-identity.log" 2>&1; then
+            echo 'Immutable media identity was repointed'; exit 1
+          fi
+          grep -Fq 'Release identity or staging state changed' "$RUNNER_TEMP/kg-media-identity.log"
+          pgfixture < "$RUNNER_TEMP/kg-media-sql/assert-staged.sql"
+          pgfixture < "$RUNNER_TEMP/kg-media-sql/restore-source.sql"
+          pgfixture < "$RUNNER_TEMP/kg-media-sql/publish.sql"
+          pgfixture < "$RUNNER_TEMP/kg-media-sql/assert-verified.sql"
+          pgfixture < "$RUNNER_TEMP/kg-media-sql/disable.sql"
+          pgfixture < "$RUNNER_TEMP/kg-media-sql/disable.sql"
+          pgfixture < "$RUNNER_TEMP/kg-media-sql/assert-disabled.sql"
+          if pgfixture < "$RUNNER_TEMP/kg-media-sql/publish.sql" > "$RUNNER_TEMP/kg-media-disabled.log" 2>&1; then
+            echo 'Disabled media identity was resurrected'; exit 1
+          fi
+          grep -Fq 'Release identity or staging state changed' "$RUNNER_TEMP/kg-media-disabled.log"
+          pgfixture < "$RUNNER_TEMP/kg-media-sql/assert-disabled.sql"
+          echo 'RESTRICTED_MEDIA_GENERATED_SQL_PASS'
+      - name: Dispose fictional database
+        if: always()
+        run: docker rm -f kg-media-access-db || true
