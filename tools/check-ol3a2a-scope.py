@@ -13,9 +13,9 @@ if git('merge-base','origin/main','HEAD').strip()==BASE:
 src=Path('index.html').read_text()
 admin=Path('kg-chart-admin.html').read_text()
 for flag in ('CHART','MEDIA','PATH','RATING','AUDIO_PREFS','FLAGS','QUIZ','PICTURE_QUIZ'):
- assert f'const KG_OL2_ONLINE_{flag}_ENABLED = false;' in src
+ assert f'const KG_OL2_ONLINE_{flag}_ENABLED = {str(flag == "CHART").lower()};' in src
 for flag in ('REVIEW','PUBLISH','REPLACE','LIFECYCLE'):
- assert f'const KG_OL2_ONLINE_{flag}_ENABLED = false;' in admin
+ assert f'const KG_OL2_ONLINE_{flag}_ENABLED = true;' in admin
 assert 'const KG_OLR1B_ENROLLMENT_ENABLED = false;' in admin
 assert 'KG_PRONUNCIATION_SCOPED_ROUTING_ENABLED = false;' in Path('supabase/functions/kg-pronounce/router.ts').read_text()
 e=Path('supabase/functions/kg-pronounce/ol3-entry.ts').read_text()

@@ -7,7 +7,7 @@ def git(*args):
  return subprocess.check_output(['git',*args],text=True)
 admin=Path('kg-chart-admin.html').read_text()
 for flag in ('KG_OLR1B_ENROLLMENT_ENABLED','KG_OL2_ONLINE_REVIEW_ENABLED','KG_OL2_ONLINE_PUBLISH_ENABLED','KG_OL2_ONLINE_REPLACE_ENABLED','KG_OL2_ONLINE_LIFECYCLE_ENABLED','KG_ADMIN_PATH_CONTROLS_ENABLED'):
- assert f'const {flag} = false;' in admin
+ assert f'const {flag} = {str(flag in ("KG_OL2_ONLINE_REVIEW_ENABLED","KG_OL2_ONLINE_PUBLISH_ENABLED","KG_OL2_ONLINE_REPLACE_ENABLED","KG_OL2_ONLINE_LIFECYCLE_ENABLED")).lower()};' in admin
 if git('merge-base','origin/main','HEAD').strip()==BASE:
  changes=git('diff','--name-status',BASE,'HEAD').splitlines()
  assert {x.split('\t')[-1] for x in changes}==EXPECTED,changes

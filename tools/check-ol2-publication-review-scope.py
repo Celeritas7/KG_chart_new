@@ -22,7 +22,7 @@ if git('merge-base','origin/main','HEAD').strip()==BASE:
   original=original.replace(before,after)
  assert Path('kg-chart-admin.html').read_text()==original,'Unexpected admin HTML change'
  subprocess.run(['git','diff','--check',BASE,'HEAD'],check=True)
-assert 'const KG_OL2_ONLINE_REVIEW_ENABLED = false;' in Path('kg-chart-admin.html').read_text()
+assert 'const KG_OL2_ONLINE_REVIEW_ENABLED = true;' in Path('kg-chart-admin.html').read_text()
 s=Path('js/kg-ol2-publication-review.js').read_text()
 assert s.count("sb.rpc('kg_chart_ol1b_review_learner'")==1
 assert s.count('sb.rpc(')==1

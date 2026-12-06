@@ -22,6 +22,6 @@ if git('merge-base','origin/main','HEAD')==BASE:
 for path,flag in [
  ('index.html','const U3C1_SCOPED_UI_ENABLED = false;'),
  ('offline/runtime.js','const U3D1_OFFLINE_ACCESS_ENABLED = false;'),
- ('kg-chart-admin.html','const KG_OL2_ONLINE_REVIEW_ENABLED = false;'),
+ ('kg-chart-admin.html','const KG_OL2_ONLINE_REVIEW_ENABLED = true;'),
  ('kg-chart-admin.html','const KG_ADMIN_PATH_CONTROLS_ENABLED = false;')]:
  assert flag in Path(path).read_text(),path
