@@ -1,0 +1,1839 @@
+{
+  "version": 1,
+  "purpose": "reviewed-source-operation-evidence-only",
+  "status": "HOLD",
+  "installation_authorized": false,
+  "coverage": "Selected actual source operations, not exhaustive. No production catalog bound; do not use as a completed dependency-review manifest.",
+  "source_blobs": [
+    {
+      "source": "mechanisms",
+      "path": "Mechanical/Brown_507_Movements/technical-state.mjs",
+      "git_blob": "bed3cbe23e3c6ac64bda02ece702ef5e8f44820c"
+    },
+    {
+      "source": "weekly",
+      "path": "js/japanese_source.js",
+      "git_blob": "2fdcf92e266db618490e89e9b0cd31edd8aa91c4"
+    },
+    {
+      "source": "writing",
+      "path": "js/japanese_source.js",
+      "git_blob": "c76735323c8302f300861222016f673f027adabb"
+    },
+    {
+      "source": "writing",
+      "path": "js/ghost_test.js",
+      "git_blob": "203ccd8cfddd2e753684bf82cbdc3008adf4c67b"
+    },
+    {
+      "source": "chinese",
+      "path": "src/App.jsx",
+      "git_blob": "ab04831c07532791b7941ef4a5747ae0b87d6aae"
+    },
+    {
+      "source": "burmese",
+      "path": "js/supabase.js",
+      "git_blob": "95aec4ad20e5f08b47891e9c8324d82438d79fe2"
+    },
+    {
+      "source": "burmese",
+      "path": "js/song-review-sync.js",
+      "git_blob": "01e17a813d603b632a3e04db082eebce75a32c5f"
+    },
+    {
+      "source": "chinese_simple",
+      "path": "index.html",
+      "git_blob": "0cf461b1ecc6b388709cc01de233b29707e730b4"
+    },
+    {
+      "source": "grammar",
+      "path": "index.html",
+      "git_blob": "91ceeed5dea85909888894faef150beb28045b6c"
+    },
+    {
+      "source": "burmese_consonant",
+      "path": "src/services/technical-study.mjs",
+      "git_blob": "36177c97888b6a588e582916362e9d7c5d8be7cb"
+    }
+  ],
+  "sources": [
+    {
+      "id": "mechanisms",
+      "repository": "Celeritas7/Commonplace",
+      "commit": "480ec579d973039f7bf1a0eda0fd7fcfe3ca5505",
+      "files": [
+        {
+          "path": "Mechanical/Brown_507_Movements/technical-state.mjs",
+          "sha256": "7f88c4e2dfb0657d06aa912e555aaee9203562efe2abc979c0b4f966644774c6"
+        }
+      ]
+    },
+    {
+      "id": "weekly",
+      "repository": "Celeritas7/Weekly_focus",
+      "commit": "80a55156cf51f6c753a2fe74cdda5d717b2685d5",
+      "files": [
+        {
+          "path": "js/japanese_source.js",
+          "sha256": "8b347301e1881275a0eb5f4fdae7a40e267e1b4370be64ad21cbf06ba974466c"
+        }
+      ]
+    },
+    {
+      "id": "writing",
+      "repository": "Celeritas7/writing_test",
+      "commit": "e8b8585278665b033a11805a388b22c6a9e6d0fc",
+      "files": [
+        {
+          "path": "js/japanese_source.js",
+          "sha256": "0debdc5dfe7250fb6525f1b5b9bf636d916bc819f5e30e872dd776cd9212e887"
+        },
+        {
+          "path": "js/ghost_test.js",
+          "sha256": "f466417bc95e75de518ca54934aea3b860a75a74a6a0ea75035758876d4c31c7"
+        }
+      ]
+    },
+    {
+      "id": "chinese",
+      "repository": "Celeritas7/Chinese_study_app",
+      "commit": "dc69cffa259109455e62037fb07be0023414ba6a",
+      "files": [
+        {
+          "path": "src/App.jsx",
+          "sha256": "adf144fb3adbc345783445c8b030728a2ad826226c54e5be3880eaa3907781d2"
+        }
+      ]
+    },
+    {
+      "id": "burmese",
+      "repository": "Celeritas7/Burmese_study_app_advanced",
+      "commit": "33e53c08bc63c679a86b0423671e71ee3729a67e",
+      "files": [
+        {
+          "path": "js/supabase.js",
+          "sha256": "864995081a20bbcad6a7b46a023d0d93c48041266f6f635a6b8bcff298e9269b"
+        },
+        {
+          "path": "js/song-review-sync.js",
+          "sha256": "2a13e2dddf7d01111ef78409fed1f37142da29367e9c2ffe26abeee2ea099d47"
+        }
+      ]
+    },
+    {
+      "id": "chinese_simple",
+      "repository": "Celeritas7/Chinese_study_app_simple",
+      "commit": "7c02564bedca02b91f69977c0a70482b4b1d4877",
+      "files": [
+        {
+          "path": "index.html",
+          "sha256": "e800669f08ba469260e2a8c045d4b3817859b0a8df2a4f5d3a07af305fc33fbc"
+        }
+      ]
+    },
+    {
+      "id": "grammar",
+      "repository": "Celeritas7/Japanese_grammer_app",
+      "commit": "707eca89dab7cf177cb19170615e2a5cf2200b1c",
+      "files": [
+        {
+          "path": "index.html",
+          "sha256": "5d5e947a99ae7b216a191b41369c2235a46dd95ada0a78d407d99f78ef613f81"
+        }
+      ]
+    },
+    {
+      "id": "burmese_consonant",
+      "repository": "Celeritas7/Burmese_consonent_study_app_advanced",
+      "commit": "fb112dc57acb63445a0363cc272f5651bdb7aa1c",
+      "files": [
+        {
+          "path": "src/services/technical-study.mjs",
+          "sha256": "b03f555b224d534966f2966164ce253098886abfa75d4182e37bf209501b5d17"
+        }
+      ]
+    }
+  ],
+  "operations": [
+    {
+      "id": "op_001",
+      "source": "mechanisms",
+      "path": "Mechanical/Brown_507_Movements/technical-state.mjs",
+      "span": {
+        "first_line": 69,
+        "last_line": 75,
+        "sha256": "e132d882c9a20bf4eec92e68582bb47ec303996968a38bed1f8302992cf0bbc1"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "mechanisms_book_movements"
+      },
+      "action": "select",
+      "representation": false,
+      "write_columns": [],
+      "embeds": []
+    },
+    {
+      "id": "op_002",
+      "source": "mechanisms",
+      "path": "Mechanical/Brown_507_Movements/technical-state.mjs",
+      "span": {
+        "first_line": 69,
+        "last_line": 75,
+        "sha256": "e132d882c9a20bf4eec92e68582bb47ec303996968a38bed1f8302992cf0bbc1"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "mechanisms_book_categories"
+      },
+      "action": "select",
+      "representation": false,
+      "write_columns": [],
+      "embeds": []
+    },
+    {
+      "id": "op_003",
+      "source": "mechanisms",
+      "path": "Mechanical/Brown_507_Movements/technical-state.mjs",
+      "span": {
+        "first_line": 69,
+        "last_line": 75,
+        "sha256": "e132d882c9a20bf4eec92e68582bb47ec303996968a38bed1f8302992cf0bbc1"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "mechanisms_book_movement_categories"
+      },
+      "action": "select",
+      "representation": false,
+      "write_columns": [],
+      "embeds": []
+    },
+    {
+      "id": "op_004",
+      "source": "mechanisms",
+      "path": "Mechanical/Brown_507_Movements/technical-state.mjs",
+      "span": {
+        "first_line": 5,
+        "last_line": 75,
+        "sha256": "cce6b7359cf5ea82c9e8b2c510e27930fa465c1dc8c5dc1646ef7b51d4c346d2"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "mechanisms_book_user_state"
+      },
+      "action": "select",
+      "representation": false,
+      "write_columns": [],
+      "embeds": []
+    },
+    {
+      "id": "op_005",
+      "source": "mechanisms",
+      "path": "Mechanical/Brown_507_Movements/technical-state.mjs",
+      "span": {
+        "first_line": 5,
+        "last_line": 145,
+        "sha256": "c791012c77dae24a0e063a70c5843294b9045924d39d462f99ea11e9d372bdea"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "mechanisms_book_user_state"
+      },
+      "action": "upsert",
+      "representation": true,
+      "write_columns": null,
+      "embeds": []
+    },
+    {
+      "id": "op_006",
+      "source": "weekly",
+      "path": "js/japanese_source.js",
+      "span": {
+        "first_line": 28,
+        "last_line": 28,
+        "sha256": "38455b3bd41f1e7b9f11fb3ab4ba2af69685d075e0c1de585442e8cdd3a5224c"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_user_reviews"
+      },
+      "action": "select",
+      "representation": false,
+      "write_columns": [],
+      "embeds": []
+    },
+    {
+      "id": "op_007",
+      "source": "weekly",
+      "path": "js/japanese_source.js",
+      "span": {
+        "first_line": 114,
+        "last_line": 114,
+        "sha256": "2ef3bb210077165b6a53a069b71422dd252aff497a82e7cfbdc10bbefa4cd35e"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_unified_words"
+      },
+      "action": "select",
+      "representation": false,
+      "write_columns": [],
+      "embeds": []
+    },
+    {
+      "id": "op_008",
+      "source": "weekly",
+      "path": "js/japanese_source.js",
+      "span": {
+        "first_line": 120,
+        "last_line": 120,
+        "sha256": "208104aca5bd1dcb457da7e6e9fb9caa2371368486627e53b87db2e78f1f7521"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_unified_word_books"
+      },
+      "action": "select",
+      "representation": false,
+      "write_columns": [],
+      "embeds": []
+    },
+    {
+      "id": "op_009",
+      "source": "weekly",
+      "path": "js/japanese_source.js",
+      "span": {
+        "first_line": 126,
+        "last_line": 126,
+        "sha256": "b2664df1e991048447170184ace2f70e57217bf4ca4e7b4d005467d9e7e3f7d3"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_self_study_topics"
+      },
+      "action": "select",
+      "representation": false,
+      "write_columns": [],
+      "embeds": []
+    },
+    {
+      "id": "op_010",
+      "source": "weekly",
+      "path": "js/japanese_source.js",
+      "span": {
+        "first_line": 274,
+        "last_line": 274,
+        "sha256": "a63a723a2be42a83a86b6e501067be692f2fd582d8f3fb817be3034cb9449b26"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_unified_user_progress"
+      },
+      "action": "select",
+      "representation": false,
+      "write_columns": [],
+      "embeds": []
+    },
+    {
+      "id": "op_011",
+      "source": "weekly",
+      "path": "js/japanese_source.js",
+      "span": {
+        "first_line": 342,
+        "last_line": 342,
+        "sha256": "0183f5794b9f80a88f9f7e18c53bbe247465f50788ef71685439c5607560bafc"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_v_words_per_day"
+      },
+      "action": "select",
+      "representation": false,
+      "write_columns": [],
+      "embeds": []
+    },
+    {
+      "id": "op_012",
+      "source": "weekly",
+      "path": "js/japanese_source.js",
+      "span": {
+        "first_line": 346,
+        "last_line": 346,
+        "sha256": "fc61e93d6b5f9ed51fbc116ba459decf24a523bf9575c0299536d66c12cb6012"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_vocabulary"
+      },
+      "action": "select",
+      "representation": false,
+      "write_columns": [],
+      "embeds": []
+    },
+    {
+      "id": "op_013",
+      "source": "weekly",
+      "path": "js/japanese_source.js",
+      "span": {
+        "first_line": 360,
+        "last_line": 360,
+        "sha256": "29196147051700d37f0289d3759c5927e375ba2699e8553fba08bc54eb1f565e"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_v_vocabulary_full"
+      },
+      "action": "select",
+      "representation": false,
+      "write_columns": [],
+      "embeds": []
+    },
+    {
+      "id": "op_014",
+      "source": "weekly",
+      "path": "js/japanese_source.js",
+      "span": {
+        "first_line": 434,
+        "last_line": 434,
+        "sha256": "23040801c3a5b88d7fd3b7059410f5f6281ab25744c3c13fc1b5e90d1d9a0eca"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_self_study_words"
+      },
+      "action": "select",
+      "representation": false,
+      "write_columns": [],
+      "embeds": []
+    },
+    {
+      "id": "op_015",
+      "source": "writing",
+      "path": "js/japanese_source.js",
+      "span": {
+        "first_line": 32,
+        "last_line": 32,
+        "sha256": "3bdbc9ce985b8627e95661c480dc2a0a80311d77dd5494a586d5c53afaffef16"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_user_reviews"
+      },
+      "action": "select",
+      "representation": false,
+      "write_columns": [],
+      "embeds": []
+    },
+    {
+      "id": "op_016",
+      "source": "writing",
+      "path": "js/japanese_source.js",
+      "span": {
+        "first_line": 176,
+        "last_line": 176,
+        "sha256": "a14ed0270cfcc46f8a160c25ab72c98819d82abf31cfec90f13ddab24f2deda5"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_unified_words"
+      },
+      "action": "select",
+      "representation": false,
+      "write_columns": [],
+      "embeds": []
+    },
+    {
+      "id": "op_017",
+      "source": "writing",
+      "path": "js/japanese_source.js",
+      "span": {
+        "first_line": 182,
+        "last_line": 182,
+        "sha256": "5997e3fc6a9be3a378d8463fa050dfad58d38b98aec838224acce3019bd23ff0"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_unified_word_books"
+      },
+      "action": "select",
+      "representation": false,
+      "write_columns": [],
+      "embeds": []
+    },
+    {
+      "id": "op_018",
+      "source": "writing",
+      "path": "js/japanese_source.js",
+      "span": {
+        "first_line": 188,
+        "last_line": 188,
+        "sha256": "8c5120c6f52d19bd1a8e81a3bfaf6768856465e760613488ace0eb0b897c79de"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_self_study_topics"
+      },
+      "action": "select",
+      "representation": false,
+      "write_columns": [],
+      "embeds": []
+    },
+    {
+      "id": "op_019",
+      "source": "writing",
+      "path": "js/japanese_source.js",
+      "span": {
+        "first_line": 339,
+        "last_line": 339,
+        "sha256": "8d68ab833140b5c8226a47f53950831c4ccca0b02ceb4933f791a3db0d793d2e"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_unified_user_progress"
+      },
+      "action": "select",
+      "representation": false,
+      "write_columns": [],
+      "embeds": []
+    },
+    {
+      "id": "op_020",
+      "source": "writing",
+      "path": "js/japanese_source.js",
+      "span": {
+        "first_line": 406,
+        "last_line": 406,
+        "sha256": "6d195656da8afdb2d7c06e0e3450faba75cc49c033afade2d219b9cf5378ec57"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_v_words_per_day"
+      },
+      "action": "select",
+      "representation": false,
+      "write_columns": [],
+      "embeds": []
+    },
+    {
+      "id": "op_021",
+      "source": "writing",
+      "path": "js/japanese_source.js",
+      "span": {
+        "first_line": 411,
+        "last_line": 411,
+        "sha256": "450682ae5de161eb7bac8b201a52784bb8ea24d72afd1cb0eb35613468db13f4"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_vocabulary"
+      },
+      "action": "select",
+      "representation": false,
+      "write_columns": [],
+      "embeds": []
+    },
+    {
+      "id": "op_022",
+      "source": "writing",
+      "path": "js/japanese_source.js",
+      "span": {
+        "first_line": 425,
+        "last_line": 425,
+        "sha256": "91fa390a260a0e9a3877fd7ed0d2bd8b93534557f7e4295cbcbb224bfc13a9a9"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_v_vocabulary_full"
+      },
+      "action": "select",
+      "representation": false,
+      "write_columns": [],
+      "embeds": []
+    },
+    {
+      "id": "op_023",
+      "source": "writing",
+      "path": "js/japanese_source.js",
+      "span": {
+        "first_line": 497,
+        "last_line": 497,
+        "sha256": "19cf8ecec376ede2e30631b78a06ba7cc034a9ea0ce19e3cf45b9942333ac0f2"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_self_study_words"
+      },
+      "action": "select",
+      "representation": false,
+      "write_columns": [],
+      "embeds": []
+    },
+    {
+      "id": "op_024",
+      "source": "writing",
+      "path": "js/ghost_test.js",
+      "span": {
+        "first_line": 798,
+        "last_line": 864,
+        "sha256": "909f64dcca1e0f6070ad513ec712969d1118628a2cfe74678816378c5f4d544c"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_user_reviews"
+      },
+      "action": "insert",
+      "representation": false,
+      "write_columns": [
+        "kanji",
+        "direction",
+        "last_review",
+        "next_review",
+        "last_rating",
+        "updated_at",
+        "step",
+        "lapses",
+        "seconds",
+        "correct_count",
+        "wrong_count",
+        "history",
+        "user_id"
+      ],
+      "embeds": []
+    },
+    {
+      "id": "op_025",
+      "source": "writing",
+      "path": "js/ghost_test.js",
+      "span": {
+        "first_line": 798,
+        "last_line": 864,
+        "sha256": "909f64dcca1e0f6070ad513ec712969d1118628a2cfe74678816378c5f4d544c"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_user_reviews"
+      },
+      "action": "upsert",
+      "representation": false,
+      "write_columns": [
+        "id",
+        "kanji",
+        "direction",
+        "last_review",
+        "next_review",
+        "last_rating",
+        "updated_at",
+        "step",
+        "lapses",
+        "seconds",
+        "correct_count",
+        "wrong_count",
+        "history",
+        "user_id"
+      ],
+      "embeds": []
+    },
+    {
+      "id": "op_026",
+      "source": "writing",
+      "path": "js/ghost_test.js",
+      "span": {
+        "first_line": 828,
+        "last_line": 828,
+        "sha256": "00adcc9cb63aa6beb15d31fcf0bc8d57750cbf14c36e95805a48bbe901ee97d3"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_user_markings"
+      },
+      "action": "select",
+      "representation": false,
+      "write_columns": [],
+      "embeds": []
+    },
+    {
+      "id": "op_027",
+      "source": "writing",
+      "path": "js/ghost_test.js",
+      "span": {
+        "first_line": 828,
+        "last_line": 864,
+        "sha256": "937b9aa62bbd5327d167a4396cad416ccefe6377cca4c593a314ecffb6ea3611"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_user_markings"
+      },
+      "action": "insert",
+      "representation": false,
+      "write_columns": [
+        "kanji",
+        "marking",
+        "updated_at",
+        "marked_at",
+        "user_id"
+      ],
+      "embeds": []
+    },
+    {
+      "id": "op_028",
+      "source": "writing",
+      "path": "js/ghost_test.js",
+      "span": {
+        "first_line": 828,
+        "last_line": 864,
+        "sha256": "937b9aa62bbd5327d167a4396cad416ccefe6377cca4c593a314ecffb6ea3611"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_user_markings"
+      },
+      "action": "upsert",
+      "representation": false,
+      "write_columns": [
+        "id",
+        "kanji",
+        "marking",
+        "updated_at",
+        "marked_at",
+        "user_id"
+      ],
+      "embeds": []
+    },
+    {
+      "id": "op_029",
+      "source": "chinese",
+      "path": "src/App.jsx",
+      "span": {
+        "first_line": 69,
+        "last_line": 69,
+        "sha256": "6973ff3b1f3228226fca66710f5efdada5680a2351f3a49c96a29e785ef5f2a7"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "chinese_study_app_sources"
+      },
+      "action": "select",
+      "representation": false,
+      "write_columns": [],
+      "embeds": []
+    },
+    {
+      "id": "op_030",
+      "source": "chinese",
+      "path": "src/App.jsx",
+      "span": {
+        "first_line": 70,
+        "last_line": 70,
+        "sha256": "5db9e3cc99758fd3342e5c31be86f0675c48bcf83907fb2388641f66b1f52f7d"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "chinese_study_app_words"
+      },
+      "action": "select",
+      "representation": false,
+      "write_columns": [],
+      "embeds": []
+    },
+    {
+      "id": "op_031",
+      "source": "chinese",
+      "path": "src/App.jsx",
+      "span": {
+        "first_line": 109,
+        "last_line": 112,
+        "sha256": "032ca466c06ead5642e6b9ee3b5c921144796b645c0d1676803ae4d779310d06"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "chinese_study_app_words"
+      },
+      "action": "select",
+      "representation": false,
+      "write_columns": [],
+      "embeds": []
+    },
+    {
+      "id": "op_032",
+      "source": "chinese",
+      "path": "src/App.jsx",
+      "span": {
+        "first_line": 71,
+        "last_line": 71,
+        "sha256": "30531a2c6dd66247ea30ce778dd9f1cfb9cc3b64b8fbed600e1592e1c59df379"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "chinese_study_app_tone_rules"
+      },
+      "action": "select",
+      "representation": false,
+      "write_columns": [],
+      "embeds": []
+    },
+    {
+      "id": "op_033",
+      "source": "chinese",
+      "path": "src/App.jsx",
+      "span": {
+        "first_line": 72,
+        "last_line": 72,
+        "sha256": "cc30d610ea9f5920d682fd2f63cd0a41d46b5f33d040043f684d29cc5e8e438f"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "chinese_study_app_tone_rule_words"
+      },
+      "action": "select",
+      "representation": false,
+      "write_columns": [],
+      "embeds": []
+    },
+    {
+      "id": "op_034",
+      "source": "chinese",
+      "path": "src/App.jsx",
+      "span": {
+        "first_line": 85,
+        "last_line": 87,
+        "sha256": "eb690feff57c918576f5c6794dead75db0b2d7c1d3af9af833f4e56740550834"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "chinese_study_app_user_word_ratings"
+      },
+      "action": "select",
+      "representation": false,
+      "write_columns": [],
+      "embeds": []
+    },
+    {
+      "id": "op_035",
+      "source": "chinese",
+      "path": "src/App.jsx",
+      "span": {
+        "first_line": 126,
+        "last_line": 128,
+        "sha256": "911faa0b15c11e96c58ade165024d69b720880565ba25c90dea836fe50c96888"
+      },
+      "target": {
+        "kind": "routine",
+        "schema": "public",
+        "name": "chinese_study_app_upsert_rating",
+        "args": null
+      },
+      "action": "call",
+      "representation": false,
+      "write_columns": [],
+      "embeds": []
+    },
+    {
+      "id": "op_036",
+      "source": "burmese",
+      "path": "js/supabase.js",
+      "span": {
+        "first_line": 174,
+        "last_line": 185,
+        "sha256": "4dc06e32350a798db0a12a94a188c0bed90bc8fff66230bb9638ab6d44d3f821"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "burmese_app_words"
+      },
+      "action": "select",
+      "representation": false,
+      "write_columns": [],
+      "embeds": []
+    },
+    {
+      "id": "op_037",
+      "source": "burmese",
+      "path": "js/supabase.js",
+      "span": {
+        "first_line": 187,
+        "last_line": 189,
+        "sha256": "1eace3386dcec36df087a492096b4b9b3a5f7239dc76d40174a07360e8ee967c"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "burmese_app_categories"
+      },
+      "action": "select",
+      "representation": false,
+      "write_columns": [],
+      "embeds": []
+    },
+    {
+      "id": "op_038",
+      "source": "burmese",
+      "path": "js/supabase.js",
+      "span": {
+        "first_line": 191,
+        "last_line": 193,
+        "sha256": "8ebe578c83e476b4a7500fa2b1d84df4797456ad81f61be068ba267334e0d9ec"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "burmese_app_consonants"
+      },
+      "action": "select",
+      "representation": false,
+      "write_columns": [],
+      "embeds": []
+    },
+    {
+      "id": "op_039",
+      "source": "burmese",
+      "path": "js/supabase.js",
+      "span": {
+        "first_line": 195,
+        "last_line": 197,
+        "sha256": "bf2652d521624ac667c82d908304cf7e28a347b650f8c573b6eb61acfaf1eeee"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "burmese_app_anchor_words"
+      },
+      "action": "select",
+      "representation": false,
+      "write_columns": [],
+      "embeds": []
+    },
+    {
+      "id": "op_040",
+      "source": "burmese",
+      "path": "js/supabase.js",
+      "span": {
+        "first_line": 209,
+        "last_line": 211,
+        "sha256": "251f9476f4106c2e4e0db87dd791401c7661ea6ee9be8e5dbcb9821350223a3c"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "burmese_app_sentences"
+      },
+      "action": "select",
+      "representation": false,
+      "write_columns": [],
+      "embeds": []
+    },
+    {
+      "id": "op_041",
+      "source": "burmese",
+      "path": "js/supabase.js",
+      "span": {
+        "first_line": 216,
+        "last_line": 222,
+        "sha256": "4d4f8307af01b9e248dfb0301c7303ef33f5ef7afcc3586a1ddaf9b67c68f05a"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "burmese_app_word_sentences"
+      },
+      "action": "select",
+      "representation": false,
+      "write_columns": [],
+      "embeds": [
+        {
+          "kind": "relation",
+          "schema": "public",
+          "name": "burmese_app_sentences"
+        }
+      ]
+    },
+    {
+      "id": "op_042",
+      "source": "burmese",
+      "path": "js/supabase.js",
+      "span": {
+        "first_line": 225,
+        "last_line": 232,
+        "sha256": "e2b9617072aa61201fe4612b83efba40d5348dd9eddf998bf0de3c40481e6549"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "burmese_app_word_sentences"
+      },
+      "action": "update",
+      "representation": false,
+      "write_columns": [
+        "rating"
+      ],
+      "embeds": []
+    },
+    {
+      "id": "op_043",
+      "source": "burmese",
+      "path": "js/supabase.js",
+      "span": {
+        "first_line": 255,
+        "last_line": 261,
+        "sha256": "a7c5467166fd708fd36bd3944487e153dece1ecf06e1e48565136e96bcbc288d"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "burmese_app_word_sentences"
+      },
+      "action": "insert",
+      "representation": true,
+      "write_columns": [
+        "word_id",
+        "sentence_id"
+      ],
+      "embeds": []
+    },
+    {
+      "id": "op_044",
+      "source": "burmese",
+      "path": "js/supabase.js",
+      "span": {
+        "first_line": 263,
+        "last_line": 269,
+        "sha256": "3ef2b8cbec626ad6ba5b3f1ea71fb9fb6900dceb58f022c5f6067ce0c1998e86"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "burmese_app_word_sentences"
+      },
+      "action": "delete",
+      "representation": false,
+      "write_columns": [],
+      "embeds": []
+    },
+    {
+      "id": "op_045",
+      "source": "burmese",
+      "path": "js/supabase.js",
+      "span": {
+        "first_line": 271,
+        "last_line": 274,
+        "sha256": "3dddd734395dc94c5a47be6b5fc80ff307a3ec12d2cb4b866d3c475329d4bdd4"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "burmese_app_user_state"
+      },
+      "action": "select",
+      "representation": false,
+      "write_columns": [],
+      "embeds": []
+    },
+    {
+      "id": "op_046",
+      "source": "burmese",
+      "path": "js/supabase.js",
+      "span": {
+        "first_line": 276,
+        "last_line": 284,
+        "sha256": "a5279dbab88d04f485b11dc42bc69643c427111709478b3a42e222c0721d45d8"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "burmese_app_progress_events"
+      },
+      "action": "insert",
+      "representation": true,
+      "write_columns": [
+        "event_type",
+        "word_id",
+        "word_type",
+        "result",
+        "metadata"
+      ],
+      "embeds": []
+    },
+    {
+      "id": "op_047",
+      "source": "burmese",
+      "path": "js/supabase.js",
+      "span": {
+        "first_line": 358,
+        "last_line": 366,
+        "sha256": "c8317cd485ab652d2def8997f2b05563de12a0ee2e30e8b6e3e78b33b37ccdee"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "burmese_app_user_state"
+      },
+      "action": "update",
+      "representation": true,
+      "write_columns": [
+        "correct_count",
+        "incorrect_count",
+        "streak",
+        "mastery_level",
+        "next_review_at",
+        "last_practiced_at"
+      ],
+      "embeds": []
+    },
+    {
+      "id": "op_048",
+      "source": "burmese",
+      "path": "js/supabase.js",
+      "span": {
+        "first_line": 304,
+        "last_line": 308,
+        "sha256": "e95808366bab884241b37e02818bfd9786324505b0438eb08ad462c0d4d2fd3a"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "burmese_app_user_state"
+      },
+      "action": "update",
+      "representation": true,
+      "write_columns": null,
+      "embeds": []
+    },
+    {
+      "id": "op_049",
+      "source": "burmese",
+      "path": "js/supabase.js",
+      "span": {
+        "first_line": 369,
+        "last_line": 379,
+        "sha256": "3194e227806eda3fb89117053723627966f797a67124374f66361f55a131025c"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "burmese_app_user_state"
+      },
+      "action": "insert",
+      "representation": true,
+      "write_columns": [
+        "word_id",
+        "word_type",
+        "correct_count",
+        "incorrect_count",
+        "streak",
+        "mastery_level",
+        "next_review_at",
+        "last_practiced_at"
+      ],
+      "embeds": []
+    },
+    {
+      "id": "op_050",
+      "source": "burmese",
+      "path": "js/song-review-sync.js",
+      "span": {
+        "first_line": 7,
+        "last_line": 39,
+        "sha256": "f65a253714f745e1a69649980a8b45bd1add34fb72e99a49802a45ce52240aea"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "burmese_app_song_review_state"
+      },
+      "action": "select",
+      "representation": false,
+      "write_columns": [],
+      "embeds": []
+    },
+    {
+      "id": "op_051",
+      "source": "burmese",
+      "path": "js/song-review-sync.js",
+      "span": {
+        "first_line": 53,
+        "last_line": 55,
+        "sha256": "ecc8e2ee4915f3122087980f7f004d6ae4187c8d627c4becfa4cf5e5bffa32c5"
+      },
+      "target": {
+        "kind": "routine",
+        "schema": "public",
+        "name": "burmese_merge_song_reviews",
+        "args": null
+      },
+      "action": "call",
+      "representation": false,
+      "write_columns": [],
+      "embeds": []
+    },
+    {
+      "id": "op_052",
+      "source": "chinese_simple",
+      "path": "index.html",
+      "span": {
+        "first_line": 578,
+        "last_line": 581,
+        "sha256": "fb0e44caa521027fc31341fd0eea5e8fdd12b52058516796e83907ff9fc6812e"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "chinese_study_app_hanzi_database"
+      },
+      "action": "select",
+      "representation": false,
+      "write_columns": [],
+      "embeds": []
+    },
+    {
+      "id": "op_053",
+      "source": "chinese_simple",
+      "path": "index.html",
+      "span": {
+        "first_line": 592,
+        "last_line": 594,
+        "sha256": "9dfc8c51beaa4091bb289d25b7afeae1b54a2184062d4f81fe4fcfeab996c7a1"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "chinese_study_app_user_word_ratings"
+      },
+      "action": "upsert",
+      "representation": true,
+      "write_columns": [
+        "word_id",
+        "rating",
+        "rated_at"
+      ],
+      "embeds": []
+    },
+    {
+      "id": "op_054",
+      "source": "grammar",
+      "path": "index.html",
+      "span": {
+        "first_line": 173,
+        "last_line": 175,
+        "sha256": "346b1a815a36c83c4c140e9b61b6ee254a553342899a7a425659c30cc9528994"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_grammer_points"
+      },
+      "action": "select",
+      "representation": false,
+      "write_columns": [],
+      "embeds": [
+        {
+          "kind": "relation",
+          "schema": "public",
+          "name": "japanese_grammer_groups"
+        }
+      ]
+    },
+    {
+      "id": "op_055",
+      "source": "grammar",
+      "path": "index.html",
+      "span": {
+        "first_line": 183,
+        "last_line": 184,
+        "sha256": "b9da172dbf8b955577aa1695f95727cad318438914b1c9ac3acd738d4bdbb877"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_grammer_groups"
+      },
+      "action": "select",
+      "representation": false,
+      "write_columns": [],
+      "embeds": []
+    },
+    {
+      "id": "op_056",
+      "source": "grammar",
+      "path": "index.html",
+      "span": {
+        "first_line": 191,
+        "last_line": 191,
+        "sha256": "bd7271c9b7754454f7c13f07713ded70bf8cba76cb16d46ce6c7bd4e9c575b69"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_grammer_conjunctions"
+      },
+      "action": "select",
+      "representation": false,
+      "write_columns": [],
+      "embeds": []
+    },
+    {
+      "id": "op_057",
+      "source": "grammar",
+      "path": "index.html",
+      "span": {
+        "first_line": 198,
+        "last_line": 198,
+        "sha256": "c941ed3a56474813a8d0e74fea8c2245508ae955089124514720a57be2f87630"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_grammer_quiz_questions"
+      },
+      "action": "select",
+      "representation": false,
+      "write_columns": [],
+      "embeds": [
+        {
+          "kind": "relation",
+          "schema": "public",
+          "name": "japanese_grammer_groups"
+        }
+      ]
+    },
+    {
+      "id": "op_058",
+      "source": "grammar",
+      "path": "index.html",
+      "span": {
+        "first_line": 206,
+        "last_line": 206,
+        "sha256": "969b633270e9e83f8f64b188caa657e5007285c085645f87def339959a94b0e4"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_grammer_user_card_marks"
+      },
+      "action": "select",
+      "representation": false,
+      "write_columns": [],
+      "embeds": []
+    },
+    {
+      "id": "op_059",
+      "source": "grammar",
+      "path": "index.html",
+      "span": {
+        "first_line": 215,
+        "last_line": 217,
+        "sha256": "00d18a34fc689ad404d88e741668262481bdf64e9d4dd41f0c59208a4002622d"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_grammer_user_card_marks"
+      },
+      "action": "upsert",
+      "representation": true,
+      "write_columns": [
+        "user_id",
+        "mark_level",
+        "marked_at",
+        "grammar_point_id",
+        "conjunction_id"
+      ],
+      "embeds": []
+    },
+    {
+      "id": "op_060",
+      "source": "grammar",
+      "path": "index.html",
+      "span": {
+        "first_line": 232,
+        "last_line": 233,
+        "sha256": "5e6da08b70ee5578053f13d905682f4700e7b549a5feeaaa0a3c967d2cc985ce"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_grammer_user_quiz_results"
+      },
+      "action": "insert",
+      "representation": true,
+      "write_columns": [
+        "user_id",
+        "quiz_mode",
+        "group_id",
+        "total_questions",
+        "correct_answers",
+        "answers"
+      ],
+      "embeds": []
+    },
+    {
+      "id": "op_061",
+      "source": "grammar",
+      "path": "index.html",
+      "span": {
+        "first_line": 240,
+        "last_line": 241,
+        "sha256": "52eee55ed41706cb2a61056a80567a76901a4fe33e0b5dd4f501452ff8957464"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_grammer_user_quiz_results"
+      },
+      "action": "select",
+      "representation": false,
+      "write_columns": [],
+      "embeds": []
+    },
+    {
+      "id": "op_062",
+      "source": "grammar",
+      "path": "index.html",
+      "span": {
+        "first_line": 250,
+        "last_line": 250,
+        "sha256": "3ed4d2f153e1b8517f19dd1ccc02ae6fd07942b96afdce40aa7d2f8f5342df53"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_grammer_user_streaks"
+      },
+      "action": "select",
+      "representation": false,
+      "write_columns": [],
+      "embeds": []
+    },
+    {
+      "id": "op_063",
+      "source": "grammar",
+      "path": "index.html",
+      "span": {
+        "first_line": 253,
+        "last_line": 253,
+        "sha256": "c7be541893fa643cdbf9688dba7705a3fe5a9106cdbfa1f51edd938a3d80c964"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_grammer_user_streaks"
+      },
+      "action": "update",
+      "representation": true,
+      "write_columns": [
+        "activities"
+      ],
+      "embeds": []
+    },
+    {
+      "id": "op_064",
+      "source": "grammar",
+      "path": "index.html",
+      "span": {
+        "first_line": 254,
+        "last_line": 254,
+        "sha256": "6b3cc7d271a2ae7635efcebb71f7c19a1edf49b5fc0f118269c9f17d047a3c26"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_grammer_user_streaks"
+      },
+      "action": "insert",
+      "representation": true,
+      "write_columns": [
+        "user_id",
+        "study_date",
+        "activities"
+      ],
+      "embeds": []
+    },
+    {
+      "id": "op_065",
+      "source": "burmese_consonant",
+      "path": "src/services/technical-study.mjs",
+      "span": {
+        "first_line": 76,
+        "last_line": 79,
+        "sha256": "bab35f73e2d0448435531313dd9182ff8951e52a3c99ca037089b94da674bd37"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "burmese_app_v_consonant_summary"
+      },
+      "action": "select",
+      "representation": false,
+      "write_columns": [],
+      "embeds": []
+    },
+    {
+      "id": "op_066",
+      "source": "burmese_consonant",
+      "path": "src/services/technical-study.mjs",
+      "span": {
+        "first_line": 4,
+        "last_line": 79,
+        "sha256": "90080f1dc8668c8d317029787010a73daa6a84cd2a5e12d11940de4764929b12"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "burmese_app_words"
+      },
+      "action": "select",
+      "representation": false,
+      "write_columns": [],
+      "embeds": []
+    },
+    {
+      "id": "op_067",
+      "source": "burmese_consonant",
+      "path": "src/services/technical-study.mjs",
+      "span": {
+        "first_line": 4,
+        "last_line": 91,
+        "sha256": "138d594a17c2d265e235e096f5e35cd2630c162bf331324981f12297f96a812c"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "burmese_app_writing_marks"
+      },
+      "action": "select",
+      "representation": false,
+      "write_columns": [],
+      "embeds": []
+    },
+    {
+      "id": "op_068",
+      "source": "burmese_consonant",
+      "path": "src/services/technical-study.mjs",
+      "span": {
+        "first_line": 4,
+        "last_line": 170,
+        "sha256": "c0ca85d0c8d0c8d27dbe140520f9d15426416f2c7d4c40a4e6c9bac759f5b094"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "burmese_app_writing_marks"
+      },
+      "action": "insert",
+      "representation": true,
+      "write_columns": [
+        "character",
+        "attempt",
+        "passed"
+      ],
+      "embeds": []
+    },
+    {
+      "id": "op_069",
+      "source": "burmese_consonant",
+      "path": "src/services/technical-study.mjs",
+      "span": {
+        "first_line": 4,
+        "last_line": 170,
+        "sha256": "c0ca85d0c8d0c8d27dbe140520f9d15426416f2c7d4c40a4e6c9bac759f5b094"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "burmese_app_writing_marks"
+      },
+      "action": "update",
+      "representation": true,
+      "write_columns": [
+        "passed"
+      ],
+      "embeds": []
+    },
+    {
+      "id": "op_070",
+      "source": "burmese_consonant",
+      "path": "src/services/technical-study.mjs",
+      "span": {
+        "first_line": 4,
+        "last_line": 170,
+        "sha256": "c0ca85d0c8d0c8d27dbe140520f9d15426416f2c7d4c40a4e6c9bac759f5b094"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "burmese_app_writing_marks"
+      },
+      "action": "delete",
+      "representation": true,
+      "write_columns": [],
+      "embeds": []
+    },
+    {
+      "id": "op_071",
+      "source": "burmese_consonant",
+      "path": "src/services/technical-study.mjs",
+      "span": {
+        "first_line": 4,
+        "last_line": 175,
+        "sha256": "646e05a9a47f925724c44114f496a75be389c6fd7db353a820659c344ea38f35"
+      },
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "burmese_app_words"
+      },
+      "action": "update",
+      "representation": true,
+      "write_columns": [
+        "is_filler"
+      ],
+      "embeds": []
+    }
+  ],
+  "direct_targets": [
+    {
+      "kind": "relation",
+      "schema": "public",
+      "name": "mechanisms_book_movements"
+    },
+    {
+      "kind": "relation",
+      "schema": "public",
+      "name": "mechanisms_book_categories"
+    },
+    {
+      "kind": "relation",
+      "schema": "public",
+      "name": "mechanisms_book_movement_categories"
+    },
+    {
+      "kind": "relation",
+      "schema": "public",
+      "name": "mechanisms_book_user_state"
+    },
+    {
+      "kind": "relation",
+      "schema": "public",
+      "name": "japanese_user_reviews"
+    },
+    {
+      "kind": "relation",
+      "schema": "public",
+      "name": "japanese_unified_words"
+    },
+    {
+      "kind": "relation",
+      "schema": "public",
+      "name": "japanese_unified_word_books"
+    },
+    {
+      "kind": "relation",
+      "schema": "public",
+      "name": "japanese_self_study_topics"
+    },
+    {
+      "kind": "relation",
+      "schema": "public",
+      "name": "japanese_unified_user_progress"
+    },
+    {
+      "kind": "relation",
+      "schema": "public",
+      "name": "japanese_v_words_per_day"
+    },
+    {
+      "kind": "relation",
+      "schema": "public",
+      "name": "japanese_vocabulary"
+    },
+    {
+      "kind": "relation",
+      "schema": "public",
+      "name": "japanese_v_vocabulary_full"
+    },
+    {
+      "kind": "relation",
+      "schema": "public",
+      "name": "japanese_self_study_words"
+    },
+    {
+      "kind": "relation",
+      "schema": "public",
+      "name": "japanese_user_markings"
+    },
+    {
+      "kind": "relation",
+      "schema": "public",
+      "name": "chinese_study_app_sources"
+    },
+    {
+      "kind": "relation",
+      "schema": "public",
+      "name": "chinese_study_app_words"
+    },
+    {
+      "kind": "relation",
+      "schema": "public",
+      "name": "chinese_study_app_tone_rules"
+    },
+    {
+      "kind": "relation",
+      "schema": "public",
+      "name": "chinese_study_app_tone_rule_words"
+    },
+    {
+      "kind": "relation",
+      "schema": "public",
+      "name": "chinese_study_app_user_word_ratings"
+    },
+    {
+      "kind": "routine",
+      "schema": "public",
+      "name": "chinese_study_app_upsert_rating",
+      "args": null
+    },
+    {
+      "kind": "relation",
+      "schema": "public",
+      "name": "burmese_app_words"
+    },
+    {
+      "kind": "relation",
+      "schema": "public",
+      "name": "burmese_app_categories"
+    },
+    {
+      "kind": "relation",
+      "schema": "public",
+      "name": "burmese_app_consonants"
+    },
+    {
+      "kind": "relation",
+      "schema": "public",
+      "name": "burmese_app_anchor_words"
+    },
+    {
+      "kind": "relation",
+      "schema": "public",
+      "name": "burmese_app_sentences"
+    },
+    {
+      "kind": "relation",
+      "schema": "public",
+      "name": "burmese_app_word_sentences"
+    },
+    {
+      "kind": "relation",
+      "schema": "public",
+      "name": "burmese_app_user_state"
+    },
+    {
+      "kind": "relation",
+      "schema": "public",
+      "name": "burmese_app_progress_events"
+    },
+    {
+      "kind": "relation",
+      "schema": "public",
+      "name": "burmese_app_song_review_state"
+    },
+    {
+      "kind": "routine",
+      "schema": "public",
+      "name": "burmese_merge_song_reviews",
+      "args": null
+    },
+    {
+      "kind": "relation",
+      "schema": "public",
+      "name": "chinese_study_app_hanzi_database"
+    },
+    {
+      "kind": "relation",
+      "schema": "public",
+      "name": "japanese_grammer_points"
+    },
+    {
+      "kind": "relation",
+      "schema": "public",
+      "name": "japanese_grammer_groups"
+    },
+    {
+      "kind": "relation",
+      "schema": "public",
+      "name": "japanese_grammer_conjunctions"
+    },
+    {
+      "kind": "relation",
+      "schema": "public",
+      "name": "japanese_grammer_quiz_questions"
+    },
+    {
+      "kind": "relation",
+      "schema": "public",
+      "name": "japanese_grammer_user_card_marks"
+    },
+    {
+      "kind": "relation",
+      "schema": "public",
+      "name": "japanese_grammer_user_quiz_results"
+    },
+    {
+      "kind": "relation",
+      "schema": "public",
+      "name": "japanese_grammer_user_streaks"
+    },
+    {
+      "kind": "relation",
+      "schema": "public",
+      "name": "burmese_app_v_consonant_summary"
+    },
+    {
+      "kind": "relation",
+      "schema": "public",
+      "name": "burmese_app_writing_marks"
+    }
+  ],
+  "holds": [
+    "Incomplete source operation coverage including Japanese Advanced, Japanese Study, Combined Goi, optional Ghost log, Burmese Speak and indirect/dynamic callers",
+    "Routine overload signatures, sequence generation, exact original policies, historical client coverage, service/gateway and original owner mapping require private review",
+    "Weekly retained module remains unmounted; do not activate it",
+    "Public Burmese downloads are outside the authenticated operation contract; independent exact field and row scope remains subject to drift and final approval",
+    "Do not automatically add direct or indirect targets to a correction scope"
+  ]
+}
