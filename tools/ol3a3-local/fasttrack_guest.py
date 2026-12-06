@@ -110,15 +110,16 @@ def allowed_chart(local, token, uid, language):
     return rev
 
 
-def metadata_counts(local):
+def metadata_counts(local, public_only=False):
     # CASE protects kind-specific privilege functions from planner reordering:
     # a plain AND can evaluate has_sequence_privilege on a non-sequence.
     # Effective PUBLIC and inherited privileges matter even without an
     # explicit grant to the guest. Only counts, not object names or row data.
-    return json.loads(local.pg("""
+    query = """
       WITH reachable AS (
         SELECT oid FROM pg_namespace
-        WHERE nspname NOT IN ('pg_catalog','information_schema')
+        WHERE (NOT __PUBLIC_ONLY__ OR nspname='public')
+          AND nspname NOT IN ('pg_catalog','information_schema')
           AND nspname NOT LIKE 'pg_toast%' AND nspname NOT LIKE 'pg_temp_%'
           AND has_schema_privilege('kg_chart_fasttrack_guest',oid,'USAGE')
       ), allowed AS (
@@ -143,7 +144,8 @@ def metadata_counts(local):
             AND has_function_privilege('kg_chart_fasttrack_guest',p.oid,'EXECUTE')),
         'allowed_routines',(SELECT count(*) FROM allowed
           WHERE has_function_privilege('kg_chart_fasttrack_guest',oid,'EXECUTE')));
-    """))
+    """
+    return json.loads(local.pg(query.replace("__PUBLIC_ONLY__", "true" if public_only else "false")))
 
 
 def acceptance(local, ids):
@@ -178,11 +180,8 @@ def acceptance(local, ids):
             'PUBLIC inheritance not detected')
     require(rpc(local, guest, 'fasttrack_fixture_public_report') == 'fictional',
             'Expected fictional PUBLIC witness missing')
-    local.pg("""REVOKE EXECUTE ON FUNCTION public.fasttrack_fixture_public_report() FROM PUBLIC;
-        GRANT EXECUTE ON FUNCTION public.fasttrack_fixture_public_report() TO anon, authenticated;""")
-    require_denial(local, guest, '/rest/v1/rpc/fasttrack_fixture_public_report', {})
-    require(rpc(local, incumbent, 'fasttrack_fixture_public_report') == 'fictional',
-            'Incumbent routine behavior changed')
+    # Keep this witness in the later exact ACL proof, so every incumbent
+    # role's original effective access is measured before any revoke.
     code, rows = local.request('GET', '/rest/v1/fasttrack_fixture_anon_read?select=id', key=local.anon)
     require(code == 200 and rows == [{'id': 1}], 'Preexisting anonymous witness missing')
     require_denial(local, guest, '/rest/v1/fasttrack_fixture_anon_read?select=id', method='GET')
@@ -198,15 +197,31 @@ def acceptance(local, ids):
                                      key=local.anon, bearer=guest)
         require(status == 200 and rows == [{'id': 1}], 'Inherited relation/column witness absent')
     summary = json.loads(local.pg(ACL_FIXTURE.read_text()))
-    require(summary['fixture_only'] is True and summary['scope_entries'] > 0
+    require(summary['fixture_only'] is True and summary['corrected_scope_entries'] > 0
+            and summary['corrected_scope_entries'] + summary['held_scope_entries'] == summary['scope_entries']
             and summary['preserved_role_privilege_checks'] > 0, 'Incomplete ACL preservation proof')
+    expected = {'direct_relations': 0, 'direct_sequences': 0,
+                'other_routines': 0, 'allowed_routines': 4}
     counts = metadata_counts(local)
-    require(counts == {'direct_relations': 0, 'direct_sequences': 0,
-                       'other_routines': 0, 'allowed_routines': 4},
-            'Residual guest permissions: ' + json.dumps(counts, sort_keys=True))
-    require_denial(local, guest, '/rest/v1/rpc/fasttrack_fixture_public_extra', {})
-    require(rpc(local, incumbent, 'fasttrack_fixture_public_extra') == 'fictional',
-            'Incumbent PUBLIC routine changed')
+    public_counts = metadata_counts(local, public_only=True)
+    require(public_counts == expected,
+            'Residual public-schema guest permissions: ' + json.dumps(public_counts, sort_keys=True))
+    require(counts == expected or summary['held_schema_entries'] > 0,
+            'Residual guest permissions without a recorded schema hold')
+    # All remaining non-system, non-public schema usage must be explained
+    # by explicit retained PUBLIC schema USAGE, not new guest permissions.
+    require(local.pg("""
+      SELECT NOT EXISTS(SELECT FROM pg_namespace n
+        WHERE n.nspname NOT IN('pg_catalog','information_schema','public')
+          AND n.nspname NOT LIKE 'pg_toast%' AND n.nspname NOT LIKE 'pg_temp_%'
+          AND has_schema_privilege('kg_chart_fasttrack_guest',n.oid,'USAGE')
+          AND (n.nspname='fasttrack_fixture_other' OR NOT EXISTS(
+              SELECT FROM aclexplode(n.nspacl) a WHERE a.grantee=0 AND a.privilege_type='USAGE')));
+      """) == 't', 'Unexplained non-public schema usage')
+    for routine in ('fasttrack_fixture_public_report', 'fasttrack_fixture_public_extra'):
+        require_denial(local, guest, '/rest/v1/rpc/' + routine, {})
+        require(rpc(local, incumbent, routine) == 'fictional', 'Incumbent PUBLIC routine changed')
+        require(rpc(local, None, routine) == 'fictional', 'Anonymous PUBLIC routine changed')
     for table in ('fasttrack_fixture_public_rows', 'fasttrack_fixture_public_columns'):
         require_denial(local, guest, '/rest/v1/' + table + '?select=id', method='GET')
         for token in (incumbent, None):
@@ -216,6 +231,8 @@ def acceptance(local, ids):
     require(rpc(local, incumbent, SNAP) == INACTIVE_LEGACY, 'Incumbent snapshot changed')
     print('FASTTRACK_EXACT_PUBLIC_ACL_CLOSURE_AND_INCUMBENT_PRESERVATION_PASS ' +
           json.dumps(summary, sort_keys=True))
+    if counts != expected or summary['held_scope_entries']:
+        print('FASTTRACK_NONPUBLIC_OR_AUTHORITY_HOLD ' + json.dumps(counts, sort_keys=True))
 
     history = digest_rows(local, ['public.' + t for t in HISTORY_TABLES])
     activate_fixture_only(local)
@@ -244,10 +261,17 @@ def acceptance(local, ids):
             and digest_rows(local, ['public.' + t for t in HISTORY_TABLES]) == history,
             'Existing KG learning history changed')
     print('FASTTRACK_EXISTING_CHART_ENROLLMENT_AND_LIFECYCLE_PASS')
+    final_counts = metadata_counts(local)
+    require(metadata_counts(local, public_only=True) == expected,
+            'Public privilege boundary changed during lifecycle')
+    require(final_counts == counts, 'Effective privilege boundary changed during lifecycle')
     print(json.dumps({'status': 'FIXTURE_ONLY_HOSTED_HOLD',
-        'effective_privilege_counts': metadata_counts(local),
+        'effective_privilege_counts': final_counts,
+        'public_schema_privilege_counts': public_counts,
+        'held_scope_entries': summary['held_scope_entries'],
         'preexisting_anonymous_access_witness': True,
-        'fixture_effective_guest_acl_closed': True,
+        'fixture_public_schema_guest_acl_closed': True,
+        'fixture_effective_guest_acl_closed': final_counts == expected and summary['held_scope_entries'] == 0,
         'production_changes': False, 'hosted_hook_supported': None,
         'installation_authorized': False, 'friend_activation_authorized': False},
         sort_keys=True))

@@ -67,3 +67,26 @@ weaknesses. If actual guest isolation cannot be achieved without disturbing
 existing access, stop and choose the narrower independent-session option,
 not a new broad compatibility program. No production SQL, config changes,
 enrollment, deployment, or companion updates were performed.
+
+### Local test repair — explicit non-fixture schema authority hold
+
+Run 47613614727 reached the native guest and preapproval proof, then failed
+in the ACL fixture's final SQL check because a PL/pgSQL record and a table
+alias both used the name `s`. The preceding no-privileges-revoked warning for
+`net` is a separate local authority observation; it is not evidence about
+the actual hosted database. Do not escalate to managed roles or retry the
+managed-schema revoke.
+
+The repaired fixture records non-fixture schema grants and grants outside
+the operator's proven ownership/grantor authority as held, with no mutation
+of those entries. It tests public application object ACLs and the explicitly
+fictional schema only, preserving the effective rights and grant options of
+existing roles and rejecting ineffective targeted revokes. The SQL aliases
+are unambiguous. The previously separate public RPC witness is now included
+in the same preservation proof. The guest must have exactly the four KG RPCs
+and no other direct public-schema privileges; the complete non-system
+privilege count and held entries remain separately visible. A successful
+bounded rehearsal with non-public residuals is **not** complete guest
+isolation. Hosted readiness, existing hook configuration, managed-service
+paths, rollback authority and preexisting anonymous exposure remain HOLD.
+No production changes or companion application changes are authorized.

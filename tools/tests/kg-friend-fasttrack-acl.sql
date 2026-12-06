@@ -1,7 +1,8 @@
 -- Disposable fictional native Supabase stack only. NOT installation SQL.
--- Keep the existing public RPC signatures. Close only guest-reachable PUBLIC
--- grants: schema USAGE outside public, and exact object grants inside public.
--- Preserve every preexisting role's effective privilege and grant option.
+-- Keep the existing public RPC signatures. Rehearse exact PUBLIC grant
+-- closure on the public application objects and an explicit fictional schema.
+-- Preserve every preexisting role's effective rights. All other schema grants
+-- and objects outside the current operator's ownership authority stay held.
 BEGIN;
 SET LOCAL search_path=pg_catalog;
 DO $$ BEGIN
@@ -24,8 +25,9 @@ CREATE TEMP TABLE fasttrack_acl_scope(
   ident text NOT NULL, privilege text NOT NULL, grantor oid NOT NULL, owner oid NOT NULL,
   UNIQUE(kind,obj,col,privilege)
 ) ON COMMIT DROP;
--- Restrict schema visibility rather than rewriting objects in other schemas.
--- Do not change pg_catalog/information_schema privileges.
+-- Capture possible inherited schema grants. Only the public and explicit
+-- fictional schema can be in the correction subset; other namespaces are
+-- recorded as held. Do not alter Supabase-managed or system schemas.
 INSERT INTO pg_temp.fasttrack_acl_scope(kind,obj,ident,privilege,grantor,owner)
 SELECT 'schema',n.oid,format('%I',n.nspname),a.privilege_type,a.grantor,n.nspowner
 FROM pg_namespace n CROSS JOIN LATERAL aclexplode(n.nspacl) a
@@ -61,6 +63,22 @@ WHERE n.nspname='public' AND a.grantee=0 AND p.oid NOT IN(
   'public.kg_chart_ol2_my_chart_catalog()'::regprocedure,
   'public.kg_chart_ol2_my_chart_topic(bigint,text,text)'::regprocedure);
 
+-- Record excluded entries without attempting to revoke or re-grant them.
+-- An object owned by another role (including a managed role) is not deemed
+-- mutable merely because a metadata query can see its ACL.
+CREATE TEMP TABLE fasttrack_acl_held ON COMMIT DROP AS
+SELECT sc.*, CASE
+  WHEN sc.kind='schema' AND sc.obj NOT IN (
+    'public'::regnamespace::oid,'fasttrack_fixture_other'::regnamespace::oid)
+    THEN 'NON_FIXTURE_SCHEMA_NOT_MUTATED'
+  WHEN sc.grantor<>sc.owner THEN 'NONOWNER_GRANTOR_NOT_MUTATED'
+  ELSE 'OPERATOR_OWNERSHIP_NOT_ESTABLISHED' END AS reason
+FROM pg_temp.fasttrack_acl_scope sc
+WHERE (sc.kind='schema' AND sc.obj NOT IN (
+         'public'::regnamespace::oid,'fasttrack_fixture_other'::regnamespace::oid))
+   OR sc.grantor<>sc.owner
+   OR NOT pg_has_role(current_user::regrole::oid,sc.owner,'USAGE');
+
 CREATE FUNCTION pg_temp.fasttrack_priv(r oid,k text,o oid,c smallint,p text)
 RETURNS boolean LANGUAGE sql STABLE SET search_path=pg_catalog AS $$
  SELECT CASE k WHEN 'schema' THEN has_schema_privilege(r,o,p)
@@ -83,48 +101,70 @@ FROM pg_temp.fasttrack_acl_scope s CROSS JOIN pg_roles r
 WHERE r.rolname<>'kg_chart_fasttrack_guest';
 
 DO $fixture$
-DECLARE s record; r record; clause text; colname text;
+DECLARE entry record; prior_role record; clause text; colname text;
 BEGIN
- IF NOT EXISTS(SELECT FROM pg_temp.fasttrack_acl_scope WHERE kind='table')
-    OR NOT EXISTS(SELECT FROM pg_temp.fasttrack_acl_scope WHERE kind='sequence')
-    OR NOT EXISTS(SELECT FROM pg_temp.fasttrack_acl_scope WHERE kind='column')
-    OR NOT EXISTS(SELECT FROM pg_temp.fasttrack_acl_scope WHERE kind='function')
-    OR NOT EXISTS(SELECT FROM pg_temp.fasttrack_acl_scope WHERE kind='schema')
-    OR EXISTS(SELECT FROM pg_temp.fasttrack_acl_scope WHERE grantor<>owner)
-    OR EXISTS(SELECT FROM pg_temp.fasttrack_acl_before WHERE allowed IS DISTINCT FROM true)
- THEN RAISE EXCEPTION 'Fixture coverage or PUBLIC grantor semantics differ'; END IF;
- FOR s IN SELECT * FROM pg_temp.fasttrack_acl_scope ORDER BY
-      CASE kind WHEN 'schema' THEN 1 WHEN 'table' THEN 2 WHEN 'column' THEN 3 ELSE 4 END,id LOOP
-   IF NOT ((s.kind='schema' AND s.privilege IN('CREATE','USAGE'))
-       OR (s.kind='table' AND s.privilege IN('SELECT','INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER','MAINTAIN'))
-       OR (s.kind='column' AND s.privilege IN('SELECT','INSERT','UPDATE','REFERENCES'))
-       OR (s.kind='sequence' AND s.privilege IN('SELECT','UPDATE','USAGE'))
-       OR (s.kind IN('function','procedure') AND s.privilege='EXECUTE'))
+ IF EXISTS(SELECT FROM pg_temp.fasttrack_acl_before WHERE allowed IS DISTINCT FROM true)
+ OR EXISTS(SELECT FROM pg_temp.fasttrack_acl_held h
+   WHERE h.kind='schema' AND h.obj='fasttrack_fixture_other'::regnamespace::oid)
+ OR EXISTS(SELECT FROM pg_temp.fasttrack_acl_held h
+   WHERE h.ident LIKE 'public.fasttrack_fixture_%')
+ OR EXISTS(SELECT 1 FROM (VALUES('table'),('sequence'),('column'),('function'),('schema')) AS k(kind)
+   WHERE NOT EXISTS(SELECT FROM pg_temp.fasttrack_acl_scope sc
+      WHERE sc.kind=k.kind AND NOT EXISTS(SELECT FROM pg_temp.fasttrack_acl_held h WHERE h.id=sc.id)))
+ THEN RAISE EXCEPTION 'Fictional correction coverage or baseline differs'; END IF;
+
+ FOR entry IN SELECT sc.* FROM pg_temp.fasttrack_acl_scope sc
+      WHERE NOT EXISTS(SELECT FROM pg_temp.fasttrack_acl_held h WHERE h.id=sc.id)
+      ORDER BY CASE sc.kind WHEN 'schema' THEN 1 WHEN 'table' THEN 2 WHEN 'column' THEN 3 ELSE 4 END,sc.id LOOP
+   IF NOT ((entry.kind='schema' AND entry.privilege IN('CREATE','USAGE'))
+       OR (entry.kind='table' AND entry.privilege IN('SELECT','INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER','MAINTAIN'))
+       OR (entry.kind='column' AND entry.privilege IN('SELECT','INSERT','UPDATE','REFERENCES'))
+       OR (entry.kind='sequence' AND entry.privilege IN('SELECT','UPDATE','USAGE'))
+       OR (entry.kind IN('function','procedure') AND entry.privilege='EXECUTE'))
    THEN RAISE EXCEPTION 'Unsupported PUBLIC privilege'; END IF;
-   IF s.kind='column' THEN
-     SELECT attname INTO STRICT colname FROM pg_attribute WHERE attrelid=s.obj AND attnum=s.col AND NOT attisdropped;
-     clause:=format('%s (%I) ON TABLE %s',s.privilege,colname,s.ident);
+   IF entry.kind='column' THEN
+     SELECT attname INTO STRICT colname FROM pg_attribute WHERE attrelid=entry.obj AND attnum=entry.col AND NOT attisdropped;
+     clause:=format('%s (%I) ON TABLE %s',entry.privilege,colname,entry.ident);
    ELSE
-     clause:=format('%s ON %s %s',s.privilege,upper(s.kind),s.ident);
+     clause:=format('%s ON %s %s',entry.privilege,upper(entry.kind),entry.ident);
    END IF;
    EXECUTE 'REVOKE '||clause||' FROM PUBLIC RESTRICT';
-   FOR r IN SELECT b.* FROM pg_temp.fasttrack_acl_before b WHERE b.id=s.id ORDER BY b.role_oid LOOP
-     IF r.allowed AND NOT pg_temp.fasttrack_priv(r.role_oid,s.kind,s.obj,s.col,s.privilege) THEN
-       EXECUTE 'GRANT '||clause||format(' TO %I',r.rolname);
+   -- A warning or ineffective revoke is not success, even in the fixture.
+   IF pg_temp.fasttrack_priv('kg_chart_fasttrack_guest'::regrole::oid,
+          entry.kind,entry.obj,entry.col,entry.privilege)
+   THEN RAISE EXCEPTION 'Targeted PUBLIC grant not removed: %',entry.ident; END IF;
+   FOR prior_role IN SELECT b.* FROM pg_temp.fasttrack_acl_before b
+        WHERE b.id=entry.id ORDER BY b.role_oid LOOP
+     IF prior_role.allowed AND NOT pg_temp.fasttrack_priv(prior_role.role_oid,
+          entry.kind,entry.obj,entry.col,entry.privilege) THEN
+       EXECUTE 'GRANT '||clause||format(' TO %I',prior_role.rolname);
      END IF;
    END LOOP;
  END LOOP;
- IF EXISTS(SELECT FROM pg_temp.fasttrack_acl_before b JOIN pg_temp.fasttrack_acl_scope s USING(id)
-    WHERE pg_temp.fasttrack_priv(b.role_oid,s.kind,s.obj,s.col,s.privilege) IS DISTINCT FROM b.allowed
-       OR pg_temp.fasttrack_priv(b.role_oid,s.kind,s.obj,s.col,s.privilege||' WITH GRANT OPTION') IS DISTINCT FROM b.grantable)
+
+ -- Distinct aliases from PL/pgSQL records avoid ambiguous column references.
+ IF EXISTS(SELECT FROM pg_temp.fasttrack_acl_before b JOIN pg_temp.fasttrack_acl_scope sc USING(id)
+    WHERE pg_temp.fasttrack_priv(b.role_oid,sc.kind,sc.obj,sc.col,sc.privilege) IS DISTINCT FROM b.allowed
+       OR pg_temp.fasttrack_priv(b.role_oid,sc.kind,sc.obj,sc.col,sc.privilege||' WITH GRANT OPTION') IS DISTINCT FROM b.grantable)
  THEN RAISE EXCEPTION 'Existing effective permissions changed'; END IF;
- IF EXISTS(SELECT FROM pg_temp.fasttrack_acl_scope s WHERE
-    pg_temp.fasttrack_priv('kg_chart_fasttrack_guest'::regrole::oid,s.kind,s.obj,s.col,s.privilege))
+ IF EXISTS(SELECT FROM pg_temp.fasttrack_acl_scope sc
+    WHERE NOT EXISTS(SELECT FROM pg_temp.fasttrack_acl_held h WHERE h.id=sc.id)
+    AND pg_temp.fasttrack_priv('kg_chart_fasttrack_guest'::regrole::oid,sc.kind,sc.obj,sc.col,sc.privilege))
  THEN RAISE EXCEPTION 'Guest still inherits targeted privilege'; END IF;
+ -- The explicit non-fixture schema usage and other held entries remain
+ -- observable. Do not mistake a held entry for a completed correction.
+ IF EXISTS(SELECT FROM pg_temp.fasttrack_acl_held h WHERE
+    NOT pg_temp.fasttrack_priv('kg_chart_fasttrack_guest'::regrole::oid,h.kind,h.obj,h.col,h.privilege))
+ THEN RAISE EXCEPTION 'Held grant unexpectedly changed'; END IF;
 END $fixture$;
 
 SELECT jsonb_build_object(
   'scope_entries',(SELECT count(*) FROM pg_temp.fasttrack_acl_scope),
+  'held_scope_entries',(SELECT count(*) FROM pg_temp.fasttrack_acl_held),
+  'corrected_scope_entries',(SELECT count(*) FROM pg_temp.fasttrack_acl_scope sc
+     WHERE NOT EXISTS(SELECT FROM pg_temp.fasttrack_acl_held h WHERE h.id=sc.id)),
+  'held_schema_entries',(SELECT count(*) FROM pg_temp.fasttrack_acl_held WHERE kind='schema'),
+  'held_public_object_entries',(SELECT count(*) FROM pg_temp.fasttrack_acl_held WHERE kind<>'schema'),
   'preserved_role_privilege_checks',(SELECT count(*) FROM pg_temp.fasttrack_acl_before),
   'schema_entries',(SELECT count(*) FROM pg_temp.fasttrack_acl_scope WHERE kind='schema'),
   'object_entries',(SELECT count(*) FROM pg_temp.fasttrack_acl_scope WHERE kind<>'schema'),
