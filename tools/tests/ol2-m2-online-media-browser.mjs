@@ -50,6 +50,7 @@ function extend(){
   };
   if(window.__ol2Initial?.legacy)accounts[a].mode='legacy';
   if(window.__ol2Initial?.both){accounts[a].languages=['ja','my'];accounts[a].topics.push(['my','food']);}
+  if(window.__ol2Initial?.colours)accounts[a].topics=[['ja','colours'],['ja','food']];
   if(window.__ol2Initial?.noChart)accounts[a].features=['quiz.words'];
   if(window.__ol2Initial?.noQuiz)accounts[a].features=['chart'];
   if(window.__ol2Initial?.empty){accounts[a].languages=[];accounts[a].topics=[];}
@@ -108,7 +109,7 @@ function extend(){
         data={...envelope(id,p),language_code:lang,topic:{...summarize(lang,topic),
           question_english:null,question_native:null,question_devanagari:null,question_pinyin:null},
           words:[{id:'22000000-0000-4000-8000-000000000001',topic_id:topic,language_code:lang,
-            english_text:'Meaning '+lang+' '+topic,native_text:'Word '+lang+' '+topic,devanagari:'शब्द',pinyin:null}]};
+            english_text:topic==='colours'?'Red':'Meaning '+lang+' '+topic,native_text:'Word '+lang+' '+topic,devanagari:'शब्द',pinyin:null}]};
         if(window.__ol2Initial?.quizWords){
           data.words.push({id:'22000000-0000-4000-8000-000000000002',topic_id:topic,language_code:lang,
             english_text:'Second '+lang+' '+topic,native_text:'Second word '+lang+' '+topic,devanagari:null,pinyin:null});
@@ -487,8 +488,8 @@ async function hold(p,kind){await p.evaluate(k=>window.__ol2.hold(k),kind);}
 async function held(p,kind){const v=await p.waitForFunction(k=>window.__ol2.waiting().find(x=>x.kind===k),kind);return v.jsonValue();}
 async function release(p,row){await p.evaluate(id=>window.__ol2.release(id),row.id);await p.evaluate(()=>new Promise(resolve=>setTimeout(resolve,0)));}
 async function open(p,id='food'){await topic(p).selectOption(id);await lesson(p).waitFor();}
-async function scenario(name,run,{enabled=true,media=true,path=false,rating=false,audioPrefs=false,flags=false,quiz=false,pictureQuiz=false,initial={},legacy=false}={}){
-  const context=await browser.newContext({serviceWorkers:'block',viewport:{width:390,height:844}});
+async function scenario(name,run,{enabled=true,media=true,path=false,rating=false,audioPrefs=false,flags=false,quiz=false,pictureQuiz=false,initial={},legacy=false,viewport={width:390,height:844}}={}){
+  const context=await browser.newContext({serviceWorkers:'block',viewport});
   await context.addInitScript(value=>{
     window.__ol2Initial=value;
     window.__kgF1Initial={r4bLanguages:true,local:{kg_chart_language:'my',kg_chart_view:'quiz'}};
@@ -649,6 +650,8 @@ try {
     assert.equal((await fetches(p)).length,0);assert.equal((await urls(p)).created.length,0);
   });
   console.log('OL2_ONLINE_MEDIA_PLAYER_BROWSER_PASS '+passed);
+  const {runRestrictedChartMediaUITests}=await import('./kg-restricted-chart-media-ui-browser.mjs');
+  await runRestrictedChartMediaUITests({scenario,route,lesson,waitReady,open,hold,held,release,urls,proofs,fetches,fault});
   if(pictureQuizTests){
     const {runPictureQuizTests}=await import('./ol2-s4b-picture-quiz-browser.mjs');
     await runPictureQuizTests({scenario,route,lesson,lang,topic,refresh,waitReady,waitBlocked,open,hold,held,release,urls,proofs,fetches,fault});
