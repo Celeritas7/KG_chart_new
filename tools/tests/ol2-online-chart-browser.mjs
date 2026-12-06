@@ -36,6 +36,7 @@ function extend(){
     [b]:{mode:'restricted',revision:23,languages:['my'],topics:[['my','food']],features:['chart']}
   };
   if(window.__ol2Initial?.legacy)accounts[a].mode='legacy';
+  if(window.__ol2Initial?.colours){accounts[a].topics=[['ja','colours'],['ja','food']];accounts[a].features=['chart'];}
   if(window.__ol2Initial?.both){accounts[a].languages=['ja','my'];accounts[a].topics.push(['my','food']);}
   if(window.__ol2Initial?.noChart)accounts[a].features=['quiz.words'];
   if(window.__ol2Initial?.empty){accounts[a].languages=[];accounts[a].topics=[];}
@@ -94,6 +95,7 @@ function extend(){
           question_english:null,question_native:null,question_devanagari:null,question_pinyin:null},
           words:[{id:'22000000-0000-4000-8000-000000000001',topic_id:topic,language_code:lang,
             english_text:'Meaning '+lang+' '+topic,native_text:'Word '+lang+' '+topic,devanagari:'शब्द',pinyin:null}]};
+        if(topic==='colours')data.words[0].english_text='Red';
         if(f==='wrong-language')data.words[0].language_code=lang==='ja'?'my':'ja';
         if(f==='raw-media')data.words[0].audio_url='https://example.invalid/forbidden';
         if(f==='empty')data.words=[];
@@ -126,6 +128,7 @@ const assets=new Map([
 ]);
 for(const name of ['kg-shared.js','kg-learner-access.js','kg-sentence-access.js','kg-quiz-save.js','kg-pronunciation.js'])
   assets.set('/'+name,await readFile('js/'+name));
+assets.set('/icons/kg-brand.svg',await readFile('icons/kg-brand.svg'));
 const server=createServer((req,res)=>{
   const url=new URL(req.url,'http://localhost');
   const html='<!doctype html><html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="/app.css"></head><body><div id="root"></div>'+
@@ -133,7 +136,7 @@ const server=createServer((req,res)=>{
       .map(path=>'<script src="'+path+'"></script>').join('')+'</body></html>';
   const body=url.pathname==='/'?html:assets.get(url.pathname);
   if(body===undefined){res.writeHead(404);res.end();return;}
-  res.writeHead(200,{'content-type':url.pathname==='/'?'text/html; charset=utf-8':url.pathname.endsWith('.css')?'text/css; charset=utf-8':'text/javascript; charset=utf-8','cache-control':'no-store'});res.end(body);
+  res.writeHead(200,{'content-type':url.pathname==='/'?'text/html; charset=utf-8':url.pathname.endsWith('.css')?'text/css; charset=utf-8':url.pathname.endsWith('.svg')?'image/svg+xml':'text/javascript; charset=utf-8','cache-control':'no-store'});res.end(body);
 });
 if(process.env.CI)assert.deepEqual((await readdir('/sys/class/net')).sort(),['lo']);
 await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
@@ -152,8 +155,8 @@ async function hold(p,kind){await p.evaluate(k=>window.__ol2.hold(k),kind);}
 async function held(p,kind){const v=await p.waitForFunction(k=>window.__ol2.waiting().find(x=>x.kind===k),kind);return v.jsonValue();}
 async function release(p,row){await p.evaluate(id=>window.__ol2.release(id),row.id);await p.evaluate(()=>new Promise(resolve=>setTimeout(resolve,0)));}
 async function open(p,id='food'){await topic(p).selectOption(id);await lesson(p).waitFor();}
-async function scenario(name,run,{enabled=true,initial={},legacy=false}={}){
-  const context=await browser.newContext({serviceWorkers:'block',viewport:{width:390,height:844}});
+async function scenario(name,run,{enabled=true,initial={},legacy=false,viewport={width:390,height:844}}={}){
+  const context=await browser.newContext({serviceWorkers:'block',viewport});
   await context.addInitScript(value=>{
     window.__ol2Initial=value;
     window.__kgF1Initial={r4bLanguages:true,local:{kg_chart_language:'my',kg_chart_view:'quiz'}};
@@ -208,7 +211,10 @@ try{
     assert.doesNotMatch(await route(p).innerText(),/Word my|Denied language/);
     assert.deepEqual((await calls(p)).filter(x=>x.name.endsWith('_topic')).at(-1).args,
       {p_expected_revision:17,p_language:'ja',p_topic:'food'});
-    assert.equal(await route(p).locator('audio,video,img').count(),0);
+    assert.equal(await route(p).locator('audio,video,img:not([src="./icons/kg-brand.svg?v=2"])').count(),0);
+    assert.equal(await route(p).getByRole('heading',{name:'KG Vocabulary Chart'}).count(),1);
+    assert.equal(await route(p).locator('img[src="./icons/kg-brand.svg?v=2"]').count(),1);
+    assert.equal(await route(p).locator('[data-ol2-assigned-topic-nav] button').count(),2);
     assert.equal(await route(p).getByRole('button',{name:/quiz|rating|flag|download|pronunciation|play/i}).count(),0);
     await p.evaluate(()=>window.__ol2.install());
     assert.equal(await p.locator('[data-kg-install-prompt]').isVisible(),false);
@@ -216,6 +222,26 @@ try{
     assert.equal(await p.evaluate(()=>window.__ol2.promptCalls()),0);
     assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'No mobile page overflow');
   });
+  for(const viewport of [{width:390,height:844},{width:1360,height:900}]){
+    await scenario('Original Chart branding, assigned lesson bar, local colour swatch and meanings toggle '+viewport.width,async p=>{
+      await waitReady(p);
+      const nav=route(p).locator('[data-ol2-assigned-topic-nav]');
+      assert.deepEqual(await nav.locator('button').allTextContents(),['🎨Colours','🍎Food']);
+      assert.equal(await route(p).getByRole('heading',{name:'KG Vocabulary Chart'}).count(),1);
+      await nav.getByRole('button',{name:/Colours/}).click();
+      await lesson(p).waitFor();
+      assert.equal(await lesson(p).locator('[data-ol2-chart-grid] article').count(),1);
+      assert.equal(await lesson(p).locator('[data-ol2-colour-swatch]').count(),1);
+      assert.equal(await lesson(p).locator('[data-ol2-colour-swatch]').evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(229, 57, 53)');
+      await lesson(p).getByText('Red',{exact:true}).waitFor();
+      await lesson(p).getByLabel('Show English').uncheck();
+      assert.equal(await lesson(p).getByText('Red',{exact:true}).count(),0);
+      await lesson(p).getByLabel('Show English').check();
+      await lesson(p).getByText('Red',{exact:true}).waitFor();
+      assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'No page overflow');
+      assert.equal(await route(p).locator('audio,video,img:not([src="./icons/kg-brand.svg?v=2"])').count(),0);
+    },{initial:{colours:true},viewport});
+  }
   await scenario('Burmese-only after account switch, no old Japanese lesson retained',async p=>{
     await waitReady(p);await open(p);
     await p.evaluate(()=>window.__ol2.actor(window.__ol2.b));
