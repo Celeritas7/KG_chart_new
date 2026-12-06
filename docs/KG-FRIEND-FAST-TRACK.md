@@ -20,4 +20,50 @@ There are important limitations. A custom access-token hook is a shared Auth con
 
 Keep the earlier anonymous-access concern documented as deferred shared-system hardening; it is a distinct preexisting risk, not proof of a safe restricted guest session. If the remaining real exposures prevent the agreed minimum isolation, report the exact blocker and propose a narrow alternative that does not grant the browser a shared Technical session. Do not restart the unrelated audits or silently declare them resolved. No private identifiers or data appear in the branch.
 
-This draft contains a test-only fixture and no production migration, activation flag changes, provider credentials, deployment or actual user setup. Passing fictional tests does not authorize installation or claim the friend can log in yet. 
+This draft contains a test-only fixture and no production migration, activation flag changes, provider credentials, deployment or actual user setup. Passing fictional tests does not authorize installation or claim the friend can log in yet.
+
+## Targeted PUBLIC privilege closure (same Step 1)
+
+Exact prior candidate `4912c00fdd2e77b01176cd2431de502b0a3cab2b` passed 26/26
+GitHub Actions workflows, including native guest authentication, enrollment,
+text reads, lifecycle, incumbent history preservation and disposable cleanup
+(run 47612209170). Its final diagnostic reported 2 directly accessible
+relations, 1 sequence and 14 other routines in the fictional stack. This
+was an explicit hosted HOLD, not an isolation pass.
+
+The new fixture addresses only this role's inherited PUBLIC grants. Keep the
+four existing public KG RPC signatures and current client protocol. For other
+schemas, test removing PUBLIC schema usage/create rather than changing the
+underlying table/routine definitions. Within public, test the exact PUBLIC ACL
+entries on relations, columns, sequences and routines. Reconstruct existing
+effective grants only where needed; compare every existing role's effective
+privileges and grant options, including roles outside the usual API roles.
+No blanket authorization or record edits. The fixture refuses unexpected
+grantors, missing privilege classes and residual guest access. Synthetic
+witnesses exercise each privilege class and the real gateway with both the
+guest and incumbent/anonymous reference behavior. The target is exactly four
+allowed KG RPCs and zero other reachable non-system relation/sequence/routine
+privileges in the disposable stack. This fixture is not an installer and is
+not proof of hosted ownership/grant authority.
+
+Supabase's current Auth Hooks documentation confirms Custom Access Token is
+available on Free and Pro. Connected project/organization metadata confirms
+Technical is healthy, PostgreSQL 17 and Free. Existing hosted hook settings
+and actual exposed schemas are not available through that metadata connector.
+Do not overwrite an existing hook. The checked-in projected PUBLIC scope
+query is metadata-only, includes no Auth/application rows, and is reserved
+for the already planned narrowly targeted read-only pre-installation check;
+do not rerun the eleven-application audit or backup. Use the existing private
+catalog evidence where sufficient. Never commit real projected scope output.
+
+Before any installation, verify exact hosted grantors and authority, actual
+Auth Hook and exposed-schema settings, existing service/gateway paths, exact
+rollback and guest role binding before first login. Preserve other accounts'
+effective rights, account for future PUBLIC grants and do not assume fictional
+managed-schema permissions match hosted ones. Pre-existing signed-out
+anonymous routes still remain a separate documented risk; this correction
+does not make previously public resources private or fix unrelated signup
+weaknesses. If actual guest isolation cannot be achieved without disturbing
+existing access, stop and choose the narrower independent-session option,
+not a new broad compatibility program. No production SQL, config changes,
+enrollment, deployment, or companion updates were performed.

@@ -4,6 +4,8 @@ on:
     paths:
       - 'tools/ol3a3-local/fasttrack_guest.py'
       - 'tools/tests/kg-friend-fasttrack-fixture.sql'
+      - 'tools/tests/kg-friend-fasttrack-acl.sql'
+      - 'tools/kg-friend-fasttrack-public-projection.sql'
       - '.github/workflows/kg-friend-fasttrack.yml'
       - 'docs/KG-FRIEND-FAST-TRACK.md'
 permissions:

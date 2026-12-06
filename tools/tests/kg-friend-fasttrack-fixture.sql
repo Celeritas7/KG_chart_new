@@ -81,4 +81,30 @@ CREATE FUNCTION public.fasttrack_fixture_public_report()
 RETURNS text LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog AS $$ SELECT 'fictional'::text $$;
 REVOKE ALL ON FUNCTION public.fasttrack_fixture_public_report() FROM anon,authenticated,service_role,kg_chart_fasttrack_guest;
 GRANT EXECUTE ON FUNCTION public.fasttrack_fixture_public_report() TO PUBLIC;
+
+-- Explicit independent PUBLIC witnesses exercise all ACL classes.
+CREATE TABLE public.fasttrack_fixture_public_rows(id int PRIMARY KEY);
+INSERT INTO public.fasttrack_fixture_public_rows VALUES(1);
+REVOKE ALL ON public.fasttrack_fixture_public_rows FROM PUBLIC,anon,authenticated,service_role,kg_chart_fasttrack_guest;
+GRANT SELECT ON public.fasttrack_fixture_public_rows TO PUBLIC;
+
+CREATE TABLE public.fasttrack_fixture_public_columns(id int PRIMARY KEY, label text);
+INSERT INTO public.fasttrack_fixture_public_columns VALUES(1,'fictional');
+REVOKE ALL ON public.fasttrack_fixture_public_columns FROM PUBLIC,anon,authenticated,service_role,kg_chart_fasttrack_guest;
+GRANT SELECT(id) ON public.fasttrack_fixture_public_columns TO PUBLIC;
+
+CREATE SEQUENCE public.fasttrack_fixture_public_seq;
+REVOKE ALL ON SEQUENCE public.fasttrack_fixture_public_seq FROM PUBLIC,anon,authenticated,service_role,kg_chart_fasttrack_guest;
+GRANT SELECT ON SEQUENCE public.fasttrack_fixture_public_seq TO PUBLIC;
+
+CREATE FUNCTION public.fasttrack_fixture_public_extra()
+RETURNS text LANGUAGE sql STABLE SET search_path=pg_catalog AS $$ SELECT 'fictional'::text $$;
+REVOKE ALL ON FUNCTION public.fasttrack_fixture_public_extra() FROM anon,authenticated,service_role,kg_chart_fasttrack_guest;
+GRANT EXECUTE ON FUNCTION public.fasttrack_fixture_public_extra() TO PUBLIC;
+
+CREATE SCHEMA fasttrack_fixture_other;
+GRANT USAGE ON SCHEMA fasttrack_fixture_other TO PUBLIC;
+CREATE TABLE fasttrack_fixture_other.sample(id int PRIMARY KEY);
+INSERT INTO fasttrack_fixture_other.sample VALUES(1);
+GRANT SELECT ON fasttrack_fixture_other.sample TO PUBLIC;
 COMMIT;

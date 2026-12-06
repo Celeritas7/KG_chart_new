@@ -22,6 +22,7 @@ from z2_acceptance import (
 ROLE = 'kg_chart_fasttrack_guest'
 HOOK_URI = 'pg-functions://postgres/public/kg_chart_fasttrack_token_hook'
 FIXTURE = ROOT / 'tools/tests/kg-friend-fasttrack-fixture.sql'
+ACL_FIXTURE = ROOT / 'tools/tests/kg-friend-fasttrack-acl.sql'
 
 
 class GuestLocal(Local):
@@ -187,6 +188,35 @@ def acceptance(local, ids):
     require_denial(local, guest, '/rest/v1/fasttrack_fixture_anon_read?select=id', method='GET')
     print('FASTTRACK_PUBLIC_GRANT_AND_ANONYMOUS_RESIDUAL_DETECTED')
 
+    # Correct exact inherited grants only in this disposable stack. Preserve
+    # preexisting roles and verify the actual gateway rather than relying on
+    # the ACL model or an empty UI. No companion rows are inspected.
+    require(rpc(local, guest, 'fasttrack_fixture_public_extra') == 'fictional',
+            'Inherited routine witness absent')
+    for table in ('fasttrack_fixture_public_rows', 'fasttrack_fixture_public_columns'):
+        status, rows = local.request('GET', '/rest/v1/' + table + '?select=id',
+                                     key=local.anon, bearer=guest)
+        require(status == 200 and rows == [{'id': 1}], 'Inherited relation/column witness absent')
+    summary = json.loads(local.pg(ACL_FIXTURE.read_text()))
+    require(summary['fixture_only'] is True and summary['scope_entries'] > 0
+            and summary['preserved_role_privilege_checks'] > 0, 'Incomplete ACL preservation proof')
+    counts = metadata_counts(local)
+    require(counts == {'direct_relations': 0, 'direct_sequences': 0,
+                       'other_routines': 0, 'allowed_routines': 4},
+            'Residual guest permissions: ' + json.dumps(counts, sort_keys=True))
+    require_denial(local, guest, '/rest/v1/rpc/fasttrack_fixture_public_extra', {})
+    require(rpc(local, incumbent, 'fasttrack_fixture_public_extra') == 'fictional',
+            'Incumbent PUBLIC routine changed')
+    for table in ('fasttrack_fixture_public_rows', 'fasttrack_fixture_public_columns'):
+        require_denial(local, guest, '/rest/v1/' + table + '?select=id', method='GET')
+        for token in (incumbent, None):
+            status, rows = local.request('GET', '/rest/v1/' + table + '?select=id',
+                                         key=local.anon, bearer=token)
+            require(status == 200 and rows == [{'id': 1}], 'Existing reference route changed')
+    require(rpc(local, incumbent, SNAP) == INACTIVE_LEGACY, 'Incumbent snapshot changed')
+    print('FASTTRACK_EXACT_PUBLIC_ACL_CLOSURE_AND_INCUMBENT_PRESERVATION_PASS ' +
+          json.dumps(summary, sort_keys=True))
+
     history = digest_rows(local, ['public.' + t for t in HISTORY_TABLES])
     activate_fixture_only(local)
     person = target(ids, 'outsider')
@@ -217,6 +247,7 @@ def acceptance(local, ids):
     print(json.dumps({'status': 'FIXTURE_ONLY_HOSTED_HOLD',
         'effective_privilege_counts': metadata_counts(local),
         'preexisting_anonymous_access_witness': True,
+        'fixture_effective_guest_acl_closed': True,
         'production_changes': False, 'hosted_hook_supported': None,
         'installation_authorized': False, 'friend_activation_authorized': False},
         sort_keys=True))
@@ -227,7 +258,7 @@ def main():
     p.add_argument('--check-source', action='store_true')
     args = p.parse_args()
     source_check()
-    require(FIXTURE.is_file(), 'Fixture missing')
+    require(FIXTURE.is_file() and ACL_FIXTURE.is_file(), 'Fixture missing')
     if args.check_source:
         return
     with tempfile.TemporaryDirectory(prefix='kg-friend-fasttrack-') as tmp:
