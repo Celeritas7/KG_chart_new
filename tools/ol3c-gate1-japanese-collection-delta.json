@@ -1,0 +1,520 @@
+{
+  "version": 1,
+  "purpose": "retained-japanese-collection-source-delta-only",
+  "status": "HOLD",
+  "installation_authorized": false,
+  "merge_authorized": false,
+  "baseline": {
+    "kg_commit": "3ab354bebeb6977ded2e64f53cee1cda83e7e000",
+    "evidence_path": "tools/ol3c-reviewed-operation-evidence.json",
+    "evidence_git_blob": "8afcd378a985155dfa78f29195f31ab1c7535178",
+    "evidence_file_sha256": "626ba3984ca766f34eaf77e5e32ef5d7aa94673008d4f742da059ebdaf734966",
+    "previous_exception_delta_blob": "78332ef967013ea6d03a8b8a161ad8c6a88a7d08",
+    "previous_exception_delta_sha256": "2e9531aa3999b35e3c2171b2177d7339dbc26306b398b73a78bf133012451ef2"
+  },
+  "updated_sources": [
+    {
+      "id": "japanese_study",
+      "repository": "Celeritas7/Japanese_study_app",
+      "previous_commit": "f736ab5f5ae2de5b7e5d767d91c5cbb29b50d258",
+      "candidate_commit": "18086f41f2330128917346d1d953216a68d531d4",
+      "pr": 1,
+      "ci_run": 47604806098,
+      "tests_passed": 25,
+      "files": [
+        {
+          "path": "index.html",
+          "old_blob": "c30d613b2593e32da68e4807e7ac6bae1439024b",
+          "old_sha256": "138553b7bae5984493053e97188f7a47498771f7ed2dfeb19aaa8aa4572f9950",
+          "new_blob": "4acb9badede258c2d548b69fdbb0032c6304cf89",
+          "new_sha256": "6d43e0ec55dfedd96735f50ef810ab6c34ceb251cdf61d42593a53f18e929d91"
+        },
+        {
+          "path": "ol3c/technical-client.mjs",
+          "old_blob": "b5371ef6f072bc80656f28152ce5c44a19f8cf41",
+          "old_sha256": "914c7773e43f0ccd94f4e98f71fb7a97ef92895d2b1f7b21d11bfb9baf78b275",
+          "new_blob": "b5371ef6f072bc80656f28152ce5c44a19f8cf41",
+          "new_sha256": "914c7773e43f0ccd94f4e98f71fb7a97ef92895d2b1f7b21d11bfb9baf78b275"
+        }
+      ]
+    },
+    {
+      "id": "goi",
+      "repository": "Celeritas7/Combined_japanese_goi",
+      "previous_commit": "000d15928336a1bd52dabc776da8b77d3ef819af",
+      "candidate_commit": "fe686f8f4d874b9579a813e8e71a9e35668382ca",
+      "pr": 1,
+      "ci_run": 47604819840,
+      "tests_passed": 21,
+      "files": [
+        {
+          "path": "index.html",
+          "old_blob": "250960adf246022a9ef93f6ff59228161aaef82d",
+          "old_sha256": "1dde66573df56d35dab3b5588ae70eab4e7b025795112283bb5e8fdf7652a7f6",
+          "new_blob": "ece373d1cbab79f1297136009aa91617c8948fe4",
+          "new_sha256": "09e54ec7e3ccdd202c5113004753d6ba3d42e2686549a76308e99c259bec3aa7"
+        },
+        {
+          "path": "ol3c/goi-routes.mjs",
+          "old_blob": "4b4b6175c4f50c04686cdc7b0874339ec4fd7230",
+          "old_sha256": "881cf93e2e5137d2d9204c7a92f4b63709166c7ca1a7cb6b664b8c85b97846a9",
+          "new_blob": "4b4b6175c4f50c04686cdc7b0874339ec4fd7230",
+          "new_sha256": "881cf93e2e5137d2d9204c7a92f4b63709166c7ca1a7cb6b664b8c85b97846a9"
+        }
+      ]
+    }
+  ],
+  "direct_operations": [
+    {
+      "id": "op_142",
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_vocabulary"
+      },
+      "action": "select",
+      "previous_span": {
+        "source": "japanese_study",
+        "path": "index.html",
+        "first_line": 300,
+        "last_line": 310,
+        "sha256": "b8d6039b583cd21d9d8fe6e6c39456f87e1380e32a8f897fad787f7a9fee2dcc"
+      },
+      "candidate_evidence": [
+        {
+          "source": "japanese_study",
+          "path": "index.html",
+          "first_line": 340,
+          "last_line": 341,
+          "sha256": "472ae468b019ef0c37b0adddb48e58ec34e673066c738ccc7325f19096197309"
+        }
+      ],
+      "status": "COUNTED_COLLECTION_READ_CONTRACT_CHANGED"
+    },
+    {
+      "id": "op_143",
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_user_markings"
+      },
+      "action": "select",
+      "previous_span": {
+        "source": "japanese_study",
+        "path": "index.html",
+        "first_line": 307,
+        "last_line": 307,
+        "sha256": "618b06ebaec64709135d7c8021042c8880fd4db83b83905b6c2f2fb47e3c932a"
+      },
+      "candidate_evidence": [
+        {
+          "source": "japanese_study",
+          "path": "index.html",
+          "first_line": 342,
+          "last_line": 344,
+          "sha256": "91dc8bf0a82235b4201aa09ecc8ef692ab8c23c62f8c531caf48899e4fc039c4"
+        }
+      ],
+      "status": "COUNTED_COLLECTION_READ_CONTRACT_CHANGED"
+    },
+    {
+      "id": "op_144",
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_kanji_story_groups"
+      },
+      "action": "select",
+      "previous_span": {
+        "source": "japanese_study",
+        "path": "index.html",
+        "first_line": 308,
+        "last_line": 308,
+        "sha256": "861ce3592a75dac0ddeca26511b8c53cc22ca136c113ef8429fbbeec17ba6646"
+      },
+      "candidate_evidence": [
+        {
+          "source": "japanese_study",
+          "path": "index.html",
+          "first_line": 345,
+          "last_line": 345,
+          "sha256": "861ce3592a75dac0ddeca26511b8c53cc22ca136c113ef8429fbbeec17ba6646"
+        }
+      ],
+      "status": "EXACT_SPAN_BYTES_PRESERVED"
+    },
+    {
+      "id": "op_145",
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_kanji_stories"
+      },
+      "action": "select",
+      "previous_span": {
+        "source": "japanese_study",
+        "path": "index.html",
+        "first_line": 300,
+        "last_line": 310,
+        "sha256": "b8d6039b583cd21d9d8fe6e6c39456f87e1380e32a8f897fad787f7a9fee2dcc"
+      },
+      "candidate_evidence": [
+        {
+          "source": "japanese_study",
+          "path": "index.html",
+          "first_line": 333,
+          "last_line": 340,
+          "sha256": "c303bee3259606863695f360a6cc1132fb332b6b9ade7199f6f6408969d51715"
+        },
+        {
+          "source": "japanese_study",
+          "path": "index.html",
+          "first_line": 346,
+          "last_line": 346,
+          "sha256": "ad254e671a0e3373db4e5d8823f1e98deed63afb89a12dfd8162cf375954e099"
+        }
+      ],
+      "status": "SOURCE_REBOUND_STORY_PAGINATION_UNCHANGED"
+    },
+    {
+      "id": "op_146",
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_kanji_similar_groups"
+      },
+      "action": "select",
+      "previous_span": {
+        "source": "japanese_study",
+        "path": "index.html",
+        "first_line": 310,
+        "last_line": 310,
+        "sha256": "ade7cee22eb1633e6f5b12485fb182af88c599bc3fa30f8330672b33b53b0268"
+      },
+      "candidate_evidence": [
+        {
+          "source": "japanese_study",
+          "path": "index.html",
+          "first_line": 347,
+          "last_line": 347,
+          "sha256": "ade7cee22eb1633e6f5b12485fb182af88c599bc3fa30f8330672b33b53b0268"
+        }
+      ],
+      "status": "EXACT_SPAN_BYTES_PRESERVED"
+    },
+    {
+      "id": "op_147",
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_user_markings"
+      },
+      "action": "upsert",
+      "previous_span": {
+        "source": "japanese_study",
+        "path": "index.html",
+        "first_line": 405,
+        "last_line": 416,
+        "sha256": "f0e04b41dd2695098645ad703a9b2eda7113fe6712997e454852d9e4ebdde930"
+      },
+      "candidate_evidence": [
+        {
+          "source": "japanese_study",
+          "path": "index.html",
+          "first_line": 448,
+          "last_line": 459,
+          "sha256": "f0e04b41dd2695098645ad703a9b2eda7113fe6712997e454852d9e4ebdde930"
+        }
+      ],
+      "status": "EXACT_SPAN_BYTES_PRESERVED"
+    },
+    {
+      "id": "op_148",
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_user_markings"
+      },
+      "action": "delete",
+      "previous_span": {
+        "source": "japanese_study",
+        "path": "index.html",
+        "first_line": 405,
+        "last_line": 416,
+        "sha256": "f0e04b41dd2695098645ad703a9b2eda7113fe6712997e454852d9e4ebdde930"
+      },
+      "candidate_evidence": [
+        {
+          "source": "japanese_study",
+          "path": "index.html",
+          "first_line": 448,
+          "last_line": 459,
+          "sha256": "f0e04b41dd2695098645ad703a9b2eda7113fe6712997e454852d9e4ebdde930"
+        }
+      ],
+      "status": "EXACT_SPAN_BYTES_PRESERVED"
+    },
+    {
+      "id": "op_149",
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_story_alerts"
+      },
+      "action": "insert",
+      "previous_span": {
+        "source": "japanese_study",
+        "path": "index.html",
+        "first_line": 2068,
+        "last_line": 2074,
+        "sha256": "b2e7d8e06e261c4bc7ba7c5b501716ed9f6ec4f225758c11c23626179a6fe9ac"
+      },
+      "candidate_evidence": [
+        {
+          "source": "japanese_study",
+          "path": "index.html",
+          "first_line": 2111,
+          "last_line": 2117,
+          "sha256": "b2e7d8e06e261c4bc7ba7c5b501716ed9f6ec4f225758c11c23626179a6fe9ac"
+        }
+      ],
+      "status": "EXACT_SPAN_BYTES_PRESERVED"
+    },
+    {
+      "id": "op_150",
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_daily_test_log"
+      },
+      "action": "insert",
+      "previous_span": {
+        "source": "japanese_study",
+        "path": "index.html",
+        "first_line": 2475,
+        "last_line": 2480,
+        "sha256": "782b85c96d384840ba0bf17cb09544ea607a663c4aa4794c05bb4df229b4d430"
+      },
+      "candidate_evidence": [
+        {
+          "source": "japanese_study",
+          "path": "index.html",
+          "first_line": 2518,
+          "last_line": 2523,
+          "sha256": "782b85c96d384840ba0bf17cb09544ea607a663c4aa4794c05bb4df229b4d430"
+        }
+      ],
+      "status": "EXACT_SPAN_BYTES_PRESERVED"
+    }
+  ],
+  "held_alias_operations": [
+    {
+      "id": "alias_01",
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "vocabulary"
+      },
+      "action": "select",
+      "previous_evidence": [
+        {
+          "source": "goi",
+          "path": "index.html",
+          "first_line": 50,
+          "last_line": 56,
+          "sha256": "1254d493f589bd2025fdfaf99f60ef698035684173745531c7c55d1b426d0e0d"
+        },
+        {
+          "source": "goi",
+          "path": "index.html",
+          "first_line": 150,
+          "last_line": 164,
+          "sha256": "373e8d1af45161eabd48c5794be254d8298a762d8431dafce649fda2c8dbbf91"
+        },
+        {
+          "source": "goi",
+          "path": "ol3c/goi-routes.mjs",
+          "first_line": 5,
+          "last_line": 8,
+          "sha256": "fc17806ea185496269afd6b89454f6a8857e05219482b5e3b06024b4d9380b45"
+        }
+      ],
+      "candidate_evidence": [
+        {
+          "source": "goi",
+          "path": "index.html",
+          "first_line": 50,
+          "last_line": 56,
+          "sha256": "1254d493f589bd2025fdfaf99f60ef698035684173745531c7c55d1b426d0e0d"
+        },
+        {
+          "source": "goi",
+          "path": "index.html",
+          "first_line": 190,
+          "last_line": 191,
+          "sha256": "e9de8643340c879f33edad877486211570aa50799fe5bd38ba61eb94b45b32a6"
+        },
+        {
+          "source": "goi",
+          "path": "ol3c/goi-routes.mjs",
+          "first_line": 5,
+          "last_line": 8,
+          "sha256": "fc17806ea185496269afd6b89454f6a8857e05219482b5e3b06024b4d9380b45"
+        }
+      ],
+      "status": "HOLD_MISSING_LEGACY_ROUTE_NO_SUBSTITUTION"
+    },
+    {
+      "id": "alias_02",
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "user_markings"
+      },
+      "action": "select",
+      "previous_evidence": [
+        {
+          "source": "goi",
+          "path": "index.html",
+          "first_line": 50,
+          "last_line": 56,
+          "sha256": "1254d493f589bd2025fdfaf99f60ef698035684173745531c7c55d1b426d0e0d"
+        },
+        {
+          "source": "goi",
+          "path": "index.html",
+          "first_line": 150,
+          "last_line": 164,
+          "sha256": "373e8d1af45161eabd48c5794be254d8298a762d8431dafce649fda2c8dbbf91"
+        },
+        {
+          "source": "goi",
+          "path": "ol3c/goi-routes.mjs",
+          "first_line": 5,
+          "last_line": 8,
+          "sha256": "fc17806ea185496269afd6b89454f6a8857e05219482b5e3b06024b4d9380b45"
+        }
+      ],
+      "candidate_evidence": [
+        {
+          "source": "goi",
+          "path": "index.html",
+          "first_line": 50,
+          "last_line": 56,
+          "sha256": "1254d493f589bd2025fdfaf99f60ef698035684173745531c7c55d1b426d0e0d"
+        },
+        {
+          "source": "goi",
+          "path": "index.html",
+          "first_line": 192,
+          "last_line": 194,
+          "sha256": "592174dfbda84d05c54e39349d8433bf2e8ab0a0fc4a9ca94b20cbcfdeaf8222"
+        },
+        {
+          "source": "goi",
+          "path": "ol3c/goi-routes.mjs",
+          "first_line": 5,
+          "last_line": 8,
+          "sha256": "fc17806ea185496269afd6b89454f6a8857e05219482b5e3b06024b4d9380b45"
+        }
+      ],
+      "status": "HOLD_MISSING_LEGACY_ROUTE_NO_SUBSTITUTION"
+    },
+    {
+      "id": "alias_03",
+      "target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "user_markings"
+      },
+      "action": "upsert",
+      "previous_evidence": [
+        {
+          "source": "goi",
+          "path": "index.html",
+          "first_line": 50,
+          "last_line": 56,
+          "sha256": "1254d493f589bd2025fdfaf99f60ef698035684173745531c7c55d1b426d0e0d"
+        },
+        {
+          "source": "goi",
+          "path": "index.html",
+          "first_line": 183,
+          "last_line": 191,
+          "sha256": "9175fadb1881f88fa82106fabb600ee7b2d374b8851db45356ffa01bd6136800"
+        },
+        {
+          "source": "goi",
+          "path": "ol3c/goi-routes.mjs",
+          "first_line": 5,
+          "last_line": 8,
+          "sha256": "fc17806ea185496269afd6b89454f6a8857e05219482b5e3b06024b4d9380b45"
+        }
+      ],
+      "candidate_evidence": [
+        {
+          "source": "goi",
+          "path": "index.html",
+          "first_line": 50,
+          "last_line": 56,
+          "sha256": "1254d493f589bd2025fdfaf99f60ef698035684173745531c7c55d1b426d0e0d"
+        },
+        {
+          "source": "goi",
+          "path": "index.html",
+          "first_line": 220,
+          "last_line": 228,
+          "sha256": "9175fadb1881f88fa82106fabb600ee7b2d374b8851db45356ffa01bd6136800"
+        },
+        {
+          "source": "goi",
+          "path": "ol3c/goi-routes.mjs",
+          "first_line": 5,
+          "last_line": 8,
+          "sha256": "fc17806ea185496269afd6b89454f6a8857e05219482b5e3b06024b4d9380b45"
+        }
+      ],
+      "status": "HOLD_MISSING_LEGACY_ROUTE_NO_SUBSTITUTION"
+    }
+  ],
+  "helper_evidence": [
+    {
+      "source": "japanese_study",
+      "evidence": {
+        "source": "japanese_study",
+        "path": "index.html",
+        "first_line": 156,
+        "last_line": 183,
+        "sha256": "b5c5a4632bcd5aba8e7c2783b5e45ea97d1b5796103f3138b28288d4dd83fedb"
+      }
+    },
+    {
+      "source": "goi",
+      "evidence": {
+        "source": "goi",
+        "path": "index.html",
+        "first_line": 94,
+        "last_line": 121,
+        "sha256": "b5c5a4632bcd5aba8e7c2783b5e45ea97d1b5796103f3138b28288d4dd83fedb"
+      }
+    }
+  ],
+  "supporting_source_spans": [
+    {
+      "description": "Japanese Study mutation wrapper defaults to return=representation and checks acknowledgement.",
+      "evidence": {
+        "source": "japanese_study",
+        "path": "ol3c/technical-client.mjs",
+        "first_line": 56,
+        "last_line": 76,
+        "sha256": "4307197aebfe5d2187bcabfa01f0325a47d4ff44f06a1560092319cf3f51bfeb"
+      }
+    }
+  ],
+  "notes": [
+    "The two new read contracts use a verified lease, count=exact, stable key order, actual returned page size, unique vocabulary IDs and exact marking owner/key/range checks.",
+    "GOI original active route profile is unchanged. No prefixed route activation or write semantics change.",
+    "Counts and duplicate checks do not prove a consistent server snapshot under concurrent mutations; no actual hosted response or owner data was examined.",
+    "Historical private evidence stays immutable; this delta is not a production authorization manifest."
+  ]
+}

@@ -19,10 +19,12 @@ function publicKey(key, ref) {
     return claims.role === 'anon' && claims.ref === ref;
   } catch { return false; }
 }
-export function createVerifiedRest({ projectRef, publishableKey, createClient, resources, fetchImpl = globalThis.fetch }) {
+export function createVerifiedRest({ projectRef, publishableKey, createClient, resources,
+  fetchImpl = globalThis.fetch, onInvalidate = () => {} }) {
   if (typeof projectRef !== 'string' || !/^[a-z0-9]{20}$/.test(projectRef)
       || !publicKey(publishableKey, projectRef) || typeof createClient !== 'function'
-      || typeof fetchImpl !== 'function') fail('TECHNICAL_CONFIGURATION_INVALID');
+      || typeof fetchImpl !== 'function' || typeof onInvalidate !== 'function')
+    fail('TECHNICAL_CONFIGURATION_INVALID');
   const origin = 'https://' + projectRef + '.supabase.co';
   // Local storage is deliberately project-specific; never supply another project's client or token.
   const client = createClient(origin, publishableKey, {
@@ -36,13 +38,20 @@ export function createVerifiedRest({ projectRef, publishableKey, createClient, r
       fail('TECHNICAL_RESOURCE_INVALID');
     methods.set(name, new Set(allowed));
   }
-  let epoch = 0, closed = false, lastId = undefined;
+  let epoch = 0, closed = false, lastId = undefined, lastToken = undefined;
+  function invalidate(reason, uid = null) {
+    epoch++;
+    // Synchronous notification: callers remove rendered private state before any
+    // later request completes. Never expose a token or let UI exceptions undo fencing.
+    try { onInvalidate(Object.freeze({ reason, uid })); } catch { /* fenced */ }
+  }
   const listener = client.auth.onAuthStateChange((event, session) => {
     const id = session?.user?.id ?? null;
+    const token = session?.access_token ?? null;
     // Invalidate logical operations on logout, login, or account changes, even A -> B -> A.
-    if (event === 'SIGNED_OUT' || event === 'SIGNED_IN' ||
-        (lastId !== undefined && lastId !== id)) epoch++;
-    lastId = id;
+    if (event === 'SIGNED_OUT' || event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED' ||
+        (lastId !== undefined && (lastId !== id || lastToken !== token))) invalidate(event, id);
+    lastId = id; lastToken = token;
   });
   const leases = new WeakMap();
   async function session() {
@@ -60,6 +69,11 @@ export function createVerifiedRest({ projectRef, publishableKey, createClient, r
     const s = await session();
     if (epoch !== state.epoch || s.user.id !== state.uid || s.access_token !== state.token)
       fail('TECHNICAL_SESSION_CHANGED');
+  }
+  async function assert(lease) {
+    const state = leases.get(lease);
+    if (!state || closed) fail('TECHNICAL_LEASE_REQUIRED');
+    await assertCurrent(state);
   }
   async function begin() {
     const s = await session(), e = epoch;
@@ -118,6 +132,9 @@ export function createVerifiedRest({ projectRef, publishableKey, createClient, r
     return { data, status: response.status, total: match ? Number(match[1]) : null };
   }
   function release(lease) { leases.delete(lease); }
-  function close() { closed = true; epoch++; listener?.data?.subscription?.unsubscribe(); }
-  return Object.freeze({ begin, request, release, close });
+  function close() {
+    if (closed) return;
+    closed = true; invalidate('CLOSED'); listener?.data?.subscription?.unsubscribe();
+  }
+  return Object.freeze({ begin, request, assert, release, close });
 }

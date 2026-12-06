@@ -1,0 +1,381 @@
+{
+  "version": 1,
+  "purpose": "retained-source-compatibility-delta-only",
+  "status": "HOLD",
+  "installation_authorized": false,
+  "merge_authorized": false,
+  "baseline": {
+    "kg_commit": "3ab354bebeb6977ded2e64f53cee1cda83e7e000",
+    "evidence_path": "tools/ol3c-reviewed-operation-evidence.json",
+    "evidence_git_blob": "8afcd378a985155dfa78f29195f31ab1c7535178",
+    "evidence_file_sha256": "626ba3984ca766f34eaf77e5e32ef5d7aa94673008d4f742da059ebdaf734966",
+    "direct_operations": 152,
+    "alias_operations": 4
+  },
+  "updated_sources": [
+    {
+      "id": "writing",
+      "repository": "Celeritas7/writing_test",
+      "previous_commit": "e8b8585278665b033a11805a388b22c6a9e6d0fc",
+      "candidate_commit": "1bca105390ed1e3ef95fe1275b56b4b26b5bfeb4",
+      "pr": 16,
+      "ci_run": 47602694572,
+      "tests_passed": 130,
+      "files": [
+        {
+          "path": "js/japanese_source.js",
+          "old_blob": "c76735323c8302f300861222016f673f027adabb",
+          "old_sha256": "0debdc5dfe7250fb6525f1b5b9bf636d916bc819f5e30e872dd776cd9212e887",
+          "new_blob": "bd63835657f495898744086f3283a7cf08ed38b1",
+          "new_sha256": "d5a369b88eded80139497905dc4562caabc809bc687e09aaf7338a107217561d"
+        },
+        {
+          "path": "js/ghost_test.js",
+          "old_blob": "203ccd8cfddd2e753684bf82cbdc3008adf4c67b",
+          "old_sha256": "f466417bc95e75de518ca54934aea3b860a75a74a6a0ea75035758876d4c31c7",
+          "new_blob": "3e6cbd60e2b4327a0135a325da3eb1da70306fbd",
+          "new_sha256": "e06bd4bc981530ac998758bb53012e3400c5d0d836c2d0ecaa68ca029d9944a0"
+        },
+        {
+          "path": "js/technical-access.mjs",
+          "old_blob": "2790408cfbcaa6e57c31356009b1fac5581c7580",
+          "old_sha256": "1c782f26d9600b7b6736a9cd147ce44987916f64d93eb9ab9993c39b6db8245a",
+          "new_blob": "e82d99074c545ef6923eb42199adaee4f472ea38",
+          "new_sha256": "91b269c20a812adb51f808bf493f3120e659ac46ea7c22ae14da0dc26c221d24"
+        }
+      ]
+    },
+    {
+      "id": "chinese_simple",
+      "repository": "Celeritas7/Chinese_study_app_simple",
+      "previous_commit": "7c02564bedca02b91f69977c0a70482b4b1d4877",
+      "candidate_commit": "b889ad560e18fc3b93ab1b7886baf952185cfe51",
+      "pr": 2,
+      "ci_run": 47602640458,
+      "tests_passed": 31,
+      "files": [
+        {
+          "path": "index.html",
+          "old_blob": "0cf461b1ecc6b388709cc01de233b29707e730b4",
+          "old_sha256": "e800669f08ba469260e2a8c045d4b3817859b0a8df2a4f5d3a07af305fc33fbc",
+          "new_blob": "0fc7a2ad4fd5de64509f5c35a9284ca57d6b6ad8",
+          "new_sha256": "06eeef78309c0739dbb90bd186f197b5501fcfc7f4a7af2643e58c94867e2b2b"
+        }
+      ]
+    }
+  ],
+  "unchanged_other_source_count": 9,
+  "remapped_direct_operations": [
+    {
+      "id": "op_015",
+      "source": "writing",
+      "path": "js/japanese_source.js",
+      "previous_span": {
+        "first_line": 32,
+        "last_line": 32,
+        "sha256": "3bdbc9ce985b8627e95661c480dc2a0a80311d77dd5494a586d5c53afaffef16"
+      },
+      "candidate_span": {
+        "first_line": 32,
+        "last_line": 32,
+        "sha256": "3bdbc9ce985b8627e95661c480dc2a0a80311d77dd5494a586d5c53afaffef16"
+      },
+      "status": "EXACT_SPAN_BYTES_PRESERVED"
+    },
+    {
+      "id": "op_016",
+      "source": "writing",
+      "path": "js/japanese_source.js",
+      "previous_span": {
+        "first_line": 176,
+        "last_line": 176,
+        "sha256": "a14ed0270cfcc46f8a160c25ab72c98819d82abf31cfec90f13ddab24f2deda5"
+      },
+      "candidate_span": {
+        "first_line": 177,
+        "last_line": 177,
+        "sha256": "a14ed0270cfcc46f8a160c25ab72c98819d82abf31cfec90f13ddab24f2deda5"
+      },
+      "status": "EXACT_SPAN_BYTES_PRESERVED"
+    },
+    {
+      "id": "op_017",
+      "source": "writing",
+      "path": "js/japanese_source.js",
+      "previous_span": {
+        "first_line": 182,
+        "last_line": 182,
+        "sha256": "5997e3fc6a9be3a378d8463fa050dfad58d38b98aec838224acce3019bd23ff0"
+      },
+      "candidate_span": {
+        "first_line": 183,
+        "last_line": 183,
+        "sha256": "5997e3fc6a9be3a378d8463fa050dfad58d38b98aec838224acce3019bd23ff0"
+      },
+      "status": "EXACT_SPAN_BYTES_PRESERVED"
+    },
+    {
+      "id": "op_018",
+      "source": "writing",
+      "path": "js/japanese_source.js",
+      "previous_span": {
+        "first_line": 188,
+        "last_line": 188,
+        "sha256": "8c5120c6f52d19bd1a8e81a3bfaf6768856465e760613488ace0eb0b897c79de"
+      },
+      "candidate_span": {
+        "first_line": 189,
+        "last_line": 189,
+        "sha256": "8c5120c6f52d19bd1a8e81a3bfaf6768856465e760613488ace0eb0b897c79de"
+      },
+      "status": "EXACT_SPAN_BYTES_PRESERVED"
+    },
+    {
+      "id": "op_019",
+      "source": "writing",
+      "path": "js/japanese_source.js",
+      "previous_span": {
+        "first_line": 339,
+        "last_line": 339,
+        "sha256": "8d68ab833140b5c8226a47f53950831c4ccca0b02ceb4933f791a3db0d793d2e"
+      },
+      "candidate_span": {
+        "first_line": 340,
+        "last_line": 340,
+        "sha256": "8d68ab833140b5c8226a47f53950831c4ccca0b02ceb4933f791a3db0d793d2e"
+      },
+      "status": "EXACT_SPAN_BYTES_PRESERVED"
+    },
+    {
+      "id": "op_020",
+      "source": "writing",
+      "path": "js/japanese_source.js",
+      "previous_span": {
+        "first_line": 406,
+        "last_line": 406,
+        "sha256": "6d195656da8afdb2d7c06e0e3450faba75cc49c033afade2d219b9cf5378ec57"
+      },
+      "candidate_span": {
+        "first_line": 407,
+        "last_line": 407,
+        "sha256": "6d195656da8afdb2d7c06e0e3450faba75cc49c033afade2d219b9cf5378ec57"
+      },
+      "status": "EXACT_SPAN_BYTES_PRESERVED"
+    },
+    {
+      "id": "op_021",
+      "source": "writing",
+      "path": "js/japanese_source.js",
+      "previous_span": {
+        "first_line": 411,
+        "last_line": 411,
+        "sha256": "450682ae5de161eb7bac8b201a52784bb8ea24d72afd1cb0eb35613468db13f4"
+      },
+      "candidate_span": {
+        "first_line": 412,
+        "last_line": 412,
+        "sha256": "450682ae5de161eb7bac8b201a52784bb8ea24d72afd1cb0eb35613468db13f4"
+      },
+      "status": "EXACT_SPAN_BYTES_PRESERVED"
+    },
+    {
+      "id": "op_022",
+      "source": "writing",
+      "path": "js/japanese_source.js",
+      "previous_span": {
+        "first_line": 425,
+        "last_line": 425,
+        "sha256": "91fa390a260a0e9a3877fd7ed0d2bd8b93534557f7e4295cbcbb224bfc13a9a9"
+      },
+      "candidate_span": {
+        "first_line": 426,
+        "last_line": 426,
+        "sha256": "91fa390a260a0e9a3877fd7ed0d2bd8b93534557f7e4295cbcbb224bfc13a9a9"
+      },
+      "status": "EXACT_SPAN_BYTES_PRESERVED"
+    },
+    {
+      "id": "op_023",
+      "source": "writing",
+      "path": "js/japanese_source.js",
+      "previous_span": {
+        "first_line": 497,
+        "last_line": 497,
+        "sha256": "19cf8ecec376ede2e30631b78a06ba7cc034a9ea0ce19e3cf45b9942333ac0f2"
+      },
+      "candidate_span": {
+        "first_line": 498,
+        "last_line": 498,
+        "sha256": "19cf8ecec376ede2e30631b78a06ba7cc034a9ea0ce19e3cf45b9942333ac0f2"
+      },
+      "status": "EXACT_SPAN_BYTES_PRESERVED"
+    },
+    {
+      "id": "op_024",
+      "source": "writing",
+      "path": "js/ghost_test.js",
+      "previous_span": {
+        "first_line": 798,
+        "last_line": 864,
+        "sha256": "909f64dcca1e0f6070ad513ec712969d1118628a2cfe74678816378c5f4d544c"
+      },
+      "candidate_span": {
+        "first_line": 798,
+        "last_line": 864,
+        "sha256": "909f64dcca1e0f6070ad513ec712969d1118628a2cfe74678816378c5f4d544c"
+      },
+      "status": "EXACT_SPAN_BYTES_PRESERVED"
+    },
+    {
+      "id": "op_025",
+      "source": "writing",
+      "path": "js/ghost_test.js",
+      "previous_span": {
+        "first_line": 798,
+        "last_line": 864,
+        "sha256": "909f64dcca1e0f6070ad513ec712969d1118628a2cfe74678816378c5f4d544c"
+      },
+      "candidate_span": {
+        "first_line": 798,
+        "last_line": 864,
+        "sha256": "909f64dcca1e0f6070ad513ec712969d1118628a2cfe74678816378c5f4d544c"
+      },
+      "status": "EXACT_SPAN_BYTES_PRESERVED"
+    },
+    {
+      "id": "op_026",
+      "source": "writing",
+      "path": "js/ghost_test.js",
+      "previous_span": {
+        "first_line": 828,
+        "last_line": 828,
+        "sha256": "00adcc9cb63aa6beb15d31fcf0bc8d57750cbf14c36e95805a48bbe901ee97d3"
+      },
+      "candidate_span": {
+        "first_line": 828,
+        "last_line": 828,
+        "sha256": "00adcc9cb63aa6beb15d31fcf0bc8d57750cbf14c36e95805a48bbe901ee97d3"
+      },
+      "status": "EXACT_SPAN_BYTES_PRESERVED"
+    },
+    {
+      "id": "op_027",
+      "source": "writing",
+      "path": "js/ghost_test.js",
+      "previous_span": {
+        "first_line": 828,
+        "last_line": 864,
+        "sha256": "937b9aa62bbd5327d167a4396cad416ccefe6377cca4c593a314ecffb6ea3611"
+      },
+      "candidate_span": {
+        "first_line": 828,
+        "last_line": 864,
+        "sha256": "937b9aa62bbd5327d167a4396cad416ccefe6377cca4c593a314ecffb6ea3611"
+      },
+      "status": "EXACT_SPAN_BYTES_PRESERVED"
+    },
+    {
+      "id": "op_028",
+      "source": "writing",
+      "path": "js/ghost_test.js",
+      "previous_span": {
+        "first_line": 828,
+        "last_line": 864,
+        "sha256": "937b9aa62bbd5327d167a4396cad416ccefe6377cca4c593a314ecffb6ea3611"
+      },
+      "candidate_span": {
+        "first_line": 828,
+        "last_line": 864,
+        "sha256": "937b9aa62bbd5327d167a4396cad416ccefe6377cca4c593a314ecffb6ea3611"
+      },
+      "status": "EXACT_SPAN_BYTES_PRESERVED"
+    },
+    {
+      "id": "op_052",
+      "source": "chinese_simple",
+      "path": "index.html",
+      "previous_span": {
+        "first_line": 578,
+        "last_line": 581,
+        "sha256": "fb0e44caa521027fc31341fd0eea5e8fdd12b52058516796e83907ff9fc6812e"
+      },
+      "candidate_span": {
+        "first_line": 578,
+        "last_line": 581,
+        "sha256": "fb0e44caa521027fc31341fd0eea5e8fdd12b52058516796e83907ff9fc6812e"
+      },
+      "status": "EXACT_SPAN_BYTES_PRESERVED"
+    }
+  ],
+  "held_historical_operations": [
+    {
+      "id": "op_053",
+      "status": "CANDIDATE_DEVICE_ONLY_NO_HOSTED_RATING_DISPATCH",
+      "historical_target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "chinese_study_app_user_word_ratings"
+      },
+      "evidence": [
+        {
+          "source": "chinese_simple",
+          "path": "index.html",
+          "first_line": 594,
+          "last_line": 616,
+          "sha256": "faaa5197cabede67e59b2bee2111dc81125cecff8b1ebde61589e8e58d4680cc"
+        },
+        {
+          "source": "chinese_simple",
+          "path": "index.html",
+          "first_line": 800,
+          "last_line": 804,
+          "sha256": "ec79d8c8ad65f5d764511a21d70e0d2d8242eeb03d6fbf64653440a6dcd35662"
+        },
+        {
+          "source": "chinese_simple",
+          "path": "index.html",
+          "first_line": 1102,
+          "last_line": 1102,
+          "sha256": "a6a264cd874cac6e152dd18bc8b7935aeb995e4d2923340a707c35aa68802ae9"
+        }
+      ]
+    },
+    {
+      "id": "alias_04",
+      "status": "CANDIDATE_OPTIONAL_LOG_PREFLIGHT_HOLD_NO_DISPATCH",
+      "historical_target": {
+        "kind": "relation",
+        "schema": "public",
+        "name": "japanese_daily_test_log"
+      },
+      "evidence": [
+        {
+          "source": "writing",
+          "path": "js/technical-access.mjs",
+          "first_line": 27,
+          "last_line": 33,
+          "sha256": "654a6b7793b48eb3533e964522fa6107c4674a80498cfd3b08a9fb24fc6f6000"
+        },
+        {
+          "source": "writing",
+          "path": "js/ghost_test.js",
+          "first_line": 1011,
+          "last_line": 1026,
+          "sha256": "8177bfcbf5bb29a017bba968a71794919a6773e77f8258e1b84a9b9ec72bade4"
+        },
+        {
+          "source": "writing",
+          "path": "js/ghost_test.js",
+          "first_line": 1036,
+          "last_line": 1038,
+          "sha256": "f7e75112d45e3db62aaceb144889c359f4ef25092079aea24da984934c1f72cd"
+        }
+      ]
+    }
+  ],
+  "notes": [
+    "Historical 152-operation binding remains immutable. Exactly 15 direct spans from the two changed sources are rebound byte-for-byte; op_053 is no longer an active hosted write in the candidate.",
+    "The historic alias_04 is retained as evidence and is no longer an active optional write. Three other aliases remain held. No historical receipt is replayed.",
+    "This delta is not an accepted actual catalog-bound proposal or a hosted compatibility result. The existing owner's data, old deployed/downloaded clients and original policy semantics remain separate holds."
+  ]
+}
