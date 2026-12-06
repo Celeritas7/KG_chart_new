@@ -134,10 +134,11 @@ SELECT jsonb_build_object(
 """.replace('__FENCE__', fence).replace('__SELECTED__', selected).strip()
 
 
-def validate(packet, *, fixture=False):
+def validate(packet, *, fixture=False, expect_guest=None):
     require(packet['database'] == 'postgres' and packet['executor'] == 'postgres'
             and packet['server_major'] == 17, 'Executor or server mismatch')
-    require(packet['guest_exists'] is fixture, 'Unexpected existing guest role')
+    require(packet['guest_exists'] is (fixture if expect_guest is None else expect_guest),
+            'Unexpected existing guest role')
     roles = dict(packet['roles'])
     require(len(roles) == len(packet['roles']) and roles and GUEST not in roles.values()
             and len(set(roles.values())) == len(roles)
@@ -192,8 +193,8 @@ def guard(expected, *, fixture=False, phase):
             "WHERE expected_snapshot->k IS DISTINCT FROM actual_snapshot->k);\n"
             " END IF;\nEND $kg_fasttrack_guard$;\n")
 
-def render(packet, *, fixture=False):
-    roles, rows = validate(packet, fixture=fixture)
+def render(packet, *, fixture=False, expect_guest=None):
+    roles, rows = validate(packet, fixture=fixture, expect_guest=expect_guest)
     after = copy.deepcopy(packet)
     after['scope'] = []
     forward, reverse = [], []

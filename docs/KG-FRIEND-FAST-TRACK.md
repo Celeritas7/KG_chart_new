@@ -135,3 +135,62 @@ anonymous access risk as an explicit limitation, not a false privacy claim.
 Do not start a fresh backup, audit unrelated language databases, or change
 companion application source. No deployment, provider calls, activation,
 enrollment or additional expenditure authorized.
+
+## Combined inactive installation/recovery candidate (same fast-track release)
+
+Verified exact head 585fa9c5e101559000d456e085e2d83721058bf0: 26/26
+workflows; native run 47617522488 verified the exact fictional 22-routine
+forward/inverse, rollback and definition-drift proof, plus the prior
+guest/lifecycle and incumbent preservation tests. Hosted dashboard owner
+screenshots confirm no Auth Hook, exposed schemas public and graphql_public
+only, private KG schemas not exposed, automatic table exposure on. No
+setting changes. Reuse these confirmations; do not request them again.
+
+Targeted read-only catalog checks established two owner-controlled public
+function creators (postgres and the no-login pg_database_owner), implicit
+global function defaults, and no schema-specific PUBLIC function grants for
+these two. The existing creator-specific public/storage overrides must stay
+intact. Closing only the 22 current ACLs would allow future PUBLIC EXECUTE
+to reopen guest access. The combined candidate models the global future
+function defaults of these two creator roles: replace implicit PUBLIC
+EXECUTE with explicit non-grantable access for existing nonsuper roles,
+leaving creator/superuser behavior and schema-specific defaults unchanged.
+This is a future-function-default change across schemas for those creators,
+not a table/data change; it needs explicit installation approval. New roles,
+managed-superuser DDL, explicit future PUBLIC grants, and other new gateway
+paths are outside that model. Do not publish a new Technical API object
+without a guest-permission check while the pilot is active. No automatic
+table-exposure toggle or managed-role change.
+
+`tools/ol3a3-local/fasttrack_install_plan.py --capture <existing-private-backup-dir>`
+stages, in a single TLS read-only transaction, exact routine scope and
+default metadata using retained backup/certificate; no backup recapture,
+no installation capability. It assembles a single inactive forward review
+transaction and exact pre-first-token inverse review transaction, both
+ending in ROLLBACK. The forward reuses the tested routine renderer and
+guest role/registry/token-hook source, adds strict identity matching, and
+creates an empty registry with the existing legacy-only KG constraint
+intact. The inverse removes only the newly created empty role/hook/registry,
+restores defaults and existing routine ACLs, and requires the activation
+constraint and empty managed state. This inverse is **only before any
+guest designation/token** and with the dashboard hook disabled. After any
+guest session, retain the classification and deny/revoke access first;
+never revert a guest to ordinary authenticated access.
+
+The same helper prepares private, byte-checked online HTML review copies
+with exactly four flag changes: text Chart reader, initial enrollment,
+grant replacement and lifecycle. Other flags, normal source and offline
+build are unchanged; these copies are not deployed artifacts. The combined
+native fixture reuses the current test stack, proves the inactive
+forward/inverse and real future-function privilege behavior for both
+creators, then continues the established guest-role tests. The role
+classification is for explicitly designated, confirmed identities only;
+preexisting anonymous/alternate-account exposure is a deferred risk,
+not complete shared-project isolation.
+
+After exact-head CI passes, run only the single private preparation command
+from the reviewed checkout on the owner's PC. Share aggregate output only.
+Review exact private candidate and obtain explicit installation approval
+before any production DDL, hook enablement, source activation or merge.
+Keep real guest accounts out until the role/hook and gateway behavior have
+been checked. No paid resources, no companion changes, no new phases.
