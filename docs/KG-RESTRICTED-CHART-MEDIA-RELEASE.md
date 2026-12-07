@@ -10,9 +10,15 @@ The release scope remains the current restricted operator's four Marathi lessons
 
 The unchanged Edge handler applies its disabled gate before CORS preflight, and the client requires a current non-null registry projection before it calls the Edge service. A disabled-service browser error therefore cannot establish native guest JWT gateway compatibility. Actual acceptance runs with both media gates enabled. If the gateway or delivery checks fail, disable the media gate and investigate; keep JWT verification, the token hook and the existing text trial intact.
 
-The seven historical feature scope checks now require exactly Chart and media to be enabled while their other feature flags stay disabled. The shared browser fixture continues to exercise explicit Chart-off and media-off cases. Its media-on case must equal the released App source apart from the fictional test transport, so the enabled trial is exercised without dropping disabled-state coverage.
+The thirteen current-source scope checks and the hosted-check unit test now require exactly Chart and media to be enabled while their other feature flags stay disabled. The shared browser fixture continues to exercise explicit Chart-off and media-off cases. Its media-on case must equal the released App source apart from the fictional test transport, so the enabled trial is exercised without dropping disabled-state coverage. Archival qualifications that pin historical source retain their original expectations.
 
-Local activation validation passes: all seven scope checks, 216 shared media/feature browser scenarios, 32 separate Chart browser scenarios, all three edition builds, 108 offline tests and four generated-artifact tests. These use the pinned dependencies and fictional browser accounts; hosted acceptance remains separately pending above.
+Local activation validation passes: all thirteen scope checks, ten hosted-check unit tests, 216 shared media/feature browser scenarios, 32 separate Chart browser scenarios, all three edition builds, 108 offline tests and four generated-artifact tests. These use the pinned dependencies and fictional browser accounts; hosted acceptance remains separately pending above.
+
+### Backend prepared — 7 December 2026 JST
+
+All 161 private copies passed independent Storage download, exact SHA-256 and MIME matching, and full decoding. The receipt-bound publication contains 43 verified pictures, 59 male recordings and 59 female recordings, totalling 4,513,651 bytes. The dedicated bucket is private with the reviewed 5 MiB/file limit and four MIME types. The six held pictures have no published identity.
+
+The narrow guest increment is applied: exactly the original four RPCs plus the media lookup, with zero role memberships. The exact reviewed Edge sources are deployed with JWT verification enabled, `KG_OL2_MEDIA_ENABLED=false`, and `KG_OL2_MEDIA_ALLOWED_ORIGINS=https://celeritas7.github.io`. Current source binding and the existing four-lesson trial profile passed preflight; the designated learner remains inactive. Native guest delivery acceptance is pending the protected client rollout described above.
 
 The preparation checkpoint below is retained as history. Its references to a text-only live trial and pending approval describe that earlier checkpoint, not an additional approval request for this continuation.
 
