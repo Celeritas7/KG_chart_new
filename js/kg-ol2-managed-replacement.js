@@ -1,4 +1,4 @@
-/* OL-2 source-disabled complete Chart-only grant replacement.
+/* OL-R3 complete Chart + optional Word quiz grant replacement.
  * Exact active identity/revision read, existing atomic replacement, readback.
  * No adoption, lifecycle, retry, storage or fallback writes.
  */
@@ -16,6 +16,18 @@
  const list=(a,n,pred,keyFn=x=>x)=>Array.isArray(a)&&a.length<=n&&a.every(pred)&&new Set(a.map(keyFn)).size===a.length;
  const groups=(l,t)=>list(l,100,v=>token(v,10))&&list(t,2000,topic,key)&&t.every(x=>l.includes(x.language_code));
  const same=(a,b)=>seteq(a.languages,b.languages)&&seteq(a.topics.map(key),b.topics.map(key))&&seteq(a.features,b.features);
+ const supportedFeatures=f=>seteq(f,['chart'])||seteq(f,['chart','quiz.words']);
+ const availableSelection=(features,available)=>supportedFeatures(features)&&Array.isArray(available)&&features.every(f=>available.includes(f));
+ const availability=(b,available)=>available===null&&b.chart_available?['chart']:available;
+ async function featureCatalog(sb){
+  let timer;
+  try{
+   const query=sb.from('kg_chart_access_feature_catalog').select('feature_key,is_active').in('feature_key',['chart','quiz.words']).limit(3);
+   const reply=await Promise.race([Promise.resolve(query),new Promise(resolve=>{timer=root.setTimeout(()=>resolve(null),3000);})]);
+   if(reply?.error||!list(reply?.data,2,r=>exact(r,['feature_key','is_active'])&&['chart','quiz.words'].includes(r.feature_key)&&typeof r.is_active==='boolean',r=>r.feature_key))return null;
+   return ['chart','quiz.words'].filter(f=>reply.data.some(r=>r.feature_key===f&&r.is_active));
+  }catch{return null;}finally{root.clearTimeout(timer);}
+ }
  function snapshot(data,target,actorId){
   const ks=['contract','actor_id','uid','email','mode','state','revision','languages','topics','features','available_languages','available_topics','chart_available'];
   if(!exact(data,ks)||!uuid(actorId)||!uuid(target.p_uid)||!email(target.p_email)||
@@ -26,14 +38,15 @@
    throw Error('Invalid or mismatched managed learner response.');
   return JSON.parse(JSON.stringify(data));
  }
- function selection(b,languages,topics){
-  if(!b.chart_available||!seteq(b.features,['chart']))throw Error('Existing features are outside this Chart-only replacement phase.');
+ function selection(b,languages,topics,features=b.features,availableFeatures=['chart']){
+  if(!b.chart_available||!supportedFeatures(b.features))throw Error('Existing features are outside this Chart and Word quiz replacement phase.');
+  if(!availableSelection(features,availability(b,availableFeatures)))throw Error('Choose Chart and only currently available optional Word quiz access.');
   if(b.revision>=MAX)throw Error('Permission revision exhausted.');
   if(!groups(languages,topics)||!languages.length||!topics.length||
     !languages.every(l=>b.available_languages.includes(l)&&topics.some(t=>t.language_code===l))||
     !topics.every(t=>b.available_topics.some(x=>key(x)===key(t))))
    throw Error('Choose at least one available translated topic for every selected language.');
-  const desired={languages:[...languages].sort(),topics:topics.map(t=>({...t})).sort((a,b)=>key(a).localeCompare(key(b))),features:['chart']};
+  const desired={languages:[...languages].sort(),topics:topics.map(t=>({...t})).sort((a,b)=>key(a).localeCompare(key(b))),features:[...features].sort()};
   if(same(b,desired))throw Error('No permission selection change.');
   return {p_uid:b.uid,p_email:b.email,p_expected_revision:b.revision,p_languages:desired.languages,p_topics:desired.topics,p_features:desired.features};
  }
@@ -46,21 +59,24 @@
   try{const a=await sb.auth.getUser();return current()&&root.navigator?.onLine!==false&&!a?.error&&a?.data?.user?.id===actorId&&uuid(actorId);}
   catch{return false;}
  }
- async function read({sb,actorId,current,target}){
+ async function read({sb,actorId,current,target,includeFeatureCatalog=true}){
   if(!uuid(target.p_uid)||!email(target.p_email))return {kind:'invalid'};
   const ctx={sb,actorId,current};
   if(!await verified(ctx)||!current())return {kind:'actor-unverified'};
-  let reply;
-  try{reply=await sb.rpc('kg_chart_ol2_admin_managed_grants',target);}catch{/* no verified result */}
+  let data,availableFeatures=null;
+  try{
+   const reply=await sb.rpc('kg_chart_ol2_admin_managed_grants',target);
+   if(!reply?.error)data=snapshot(reply?.data,target,actorId);
+   if(data&&includeFeatureCatalog&&current()&&root.navigator?.onLine!==false)availableFeatures=await featureCatalog(sb);
+  }catch{/* no verified result */}
   if(!await verified(ctx)||!current())return {kind:'actor-unverified'};
-  try{if(!reply?.error)return {kind:'read',data:snapshot(reply?.data,target,actorId)};}catch{/* invalid result */}
-  return {kind:'unavailable'};
+  return data?{kind:'read',data,availableFeatures}:{kind:'unavailable'};
  }
- async function replace({sb,actorId,current,baseline,args}){
+ async function replace({sb,actorId,current,baseline,args,availableFeatures=null}){
   let exactArgs;
   try{
    const b=snapshot(baseline,{p_uid:baseline.uid,p_email:baseline.email},actorId);
-   exactArgs=selection(b,args.p_languages,args.p_topics);
+   exactArgs=selection(b,args.p_languages,args.p_topics,args.p_features,availableFeatures);
    if(!exact(args,Object.keys(exactArgs))||JSON.stringify(exactArgs)!==JSON.stringify(args))return {kind:'not-sent'};
   }catch{return {kind:'not-sent'};}
   const ctx={sb,actorId,current};
@@ -68,7 +84,7 @@
   let reply;
   try{reply=await sb.rpc('kg_chart_ol1b_replace_grants',exactArgs);}catch{/* uncertain; no resend */}
   if(!current())return {kind:'actor-unverified',dispatched:true};
-  const after=await read({...ctx,target:{p_uid:exactArgs.p_uid,p_email:exactArgs.p_email}});
+  const after=await read({...ctx,target:{p_uid:exactArgs.p_uid,p_email:exactArgs.p_email},includeFeatureCatalog:false});
   if(after.kind==='actor-unverified'||!current())return {kind:'actor-unverified',dispatched:true};
   const match=after.kind==='read'&&readbackMatches(after.data,exactArgs);
   if(!reply?.error&&ackMatches(reply?.data,exactArgs)&&match)return {kind:'confirmed',revision:after.data.revision};
@@ -77,7 +93,7 @@
  }
  function mount(container,{sb,actorId,users,languages,topicTranslations,current,onClose}){
   container.innerHTML='<section data-ol2-replace><h2>Replace managed learner grants</h2>'+
-   '<p>Active managed learners only. Read the exact current identity and stored grants before editing. Chart-only replacements; no adoption or lifecycle changes.</p>'+
+   '<p>Active managed learners only. Read the exact current identity and stored grants before editing. Choose Chart with optional Word quiz access.</p>'+
    '<form data-replace-target style="display:grid;gap:12px"><label>Existing learner<select data-replace-email required style="display:block;width:100%"></select></label>'+
    '<label>Confirmed Auth UID<input data-replace-uid required autocomplete="off" spellcheck="false" style="display:block;width:100%"></label>'+
    '<div style="display:flex;gap:8px;flex-wrap:wrap"><button type="submit" class="btn btn-accent">Read current managed grants</button>'+
@@ -103,32 +119,39 @@
   const checked=p=>[...p.querySelectorAll('input:checked')].map(i=>i.value);
   const langLabel=l=>((languages||[]).find(x=>x.code===l)?.name_english||l)+' ('+l+')';
   const topicLabel=t=>{const name=(topicTranslations||[]).find(x=>x.language_code===t.language_code&&x.topic_id===t.topic_id)?.title_native;return t.language_code+' / '+t.topic_id+(name?' — '+name:'');};
-  function render(b,g){
+  function render(b,g,availableFeatures){
    result.replaceChildren();result.hidden=false;
    const title=document.createElement('h3');title.textContent='Current stored grants';result.append(title);
    line(result,'Learner',b.email);line(result,'Confirmed UID',b.uid);line(result,'Revision',b.revision);
    line(result,'Stored languages',b.languages.join(', ')||'(none)');
    line(result,'Stored topics',b.topics.map(t=>t.language_code+' / '+t.topic_id).join(', ')||'(none)');
    line(result,'Stored features',b.features.join(', ')||'(none)');
-   if(!b.chart_available||!seteq(b.features,['chart'])||b.revision>=MAX){status.textContent='Read verified; replacement unavailable for this feature selection or revision. No changes made.';return;}
+   if(!b.chart_available||!supportedFeatures(b.features)||b.revision>=MAX){status.textContent='Read verified; replacement unavailable for this feature selection or revision. No changes made.';return;}
+   const eligibleFeatures=availability(b,availableFeatures);
+   if(!availableSelection(['chart'],eligibleFeatures)){status.textContent='Stored grants verified; Chart is unavailable in the current feature catalog. No replacement enabled. Close and read again.';return;}
    const explanation=document.createElement('p');explanation.textContent='Choose the entire replacement. Unavailable stored grants are listed above and will not carry forward if you confirm. Private exclusions still apply; these are stored grants, not effective lesson access.';result.append(explanation);
-   const langBox=document.createElement('fieldset'),topicBox=document.createElement('fieldset'),reviewBox=document.createElement('section');
-   for(const [box,text] of [[langBox,'Replacement languages'],[topicBox,'Replacement topics']]){
+   const langBox=document.createElement('fieldset'),topicBox=document.createElement('fieldset'),featureBox=document.createElement('fieldset'),reviewBox=document.createElement('section');
+   for(const [box,text] of [[langBox,'Replacement languages'],[topicBox,'Replacement topics'],[featureBox,'Replacement features']]){
     const legend=document.createElement('legend');legend.textContent=text;box.append(legend);box.style.display='grid';box.style.gap='6px';box.style.minWidth='0';result.append(box);
    }
    for(const l of b.available_languages)checkbox(langBox,langLabel(l),l,b.languages.includes(l));
+   checkbox(featureBox,'Chart (required)','chart',true).disabled=true;
+   if(availableFeatures===null)line(featureBox,'Word quiz availability','Could not be verified. You can review a Chart-only replacement.');
+   if(eligibleFeatures.includes('quiz.words'))checkbox(featureBox,'Word quiz (English → Native)','quiz.words',b.features.includes('quiz.words'));
+   else if(b.features.includes('quiz.words'))line(featureBox,'Unavailable stored feature','quiz.words. This reviewed replacement will remove Word quiz access and retain Chart only.');
    let reviewed=null;
    function invalidate(){reviewed=null;reviewBox.replaceChildren();status.textContent='Selection changed. Review the entire replacement before submitting.';}
    function updateTopics(keep){topicBox.querySelectorAll('label').forEach(l=>l.remove());for(const t of b.available_topics.filter(t=>checked(langBox).includes(t.language_code)))checkbox(topicBox,topicLabel(t),key(t),keep.has(key(t)));}
    updateTopics(new Set(b.topics.map(key)));
    langBox.addEventListener('change',()=>{if(!live(g)||started)return;updateTopics(new Set(checked(topicBox)));invalidate();});
    topicBox.addEventListener('change',()=>{if(live(g)&&!started)invalidate();});
-   const planNow=()=>selection(b,checked(langBox),checked(topicBox).map(v=>{const [language_code,topic_id]=JSON.parse(v);return {language_code,topic_id};}));
+   featureBox.addEventListener('change',()=>{if(live(g)&&!started)invalidate();});
+   const planNow=()=>selection(b,checked(langBox),checked(topicBox).map(v=>{const [language_code,topic_id]=JSON.parse(v);return {language_code,topic_id};}),checked(featureBox),availableFeatures);
    const reviewButton=button(result,'Review replacement',()=>{
     if(!live(g)||started)return;invalidate();
     let plan;try{plan=planNow();}catch(e){status.textContent=e.message;return;}reviewed=plan;
     line(reviewBox,'Replace languages with',plan.p_languages.join(', '));line(reviewBox,'Replace topics with',plan.p_topics.map(t=>t.language_code+' / '+t.topic_id).join(', '));
-    line(reviewBox,'Feature','chart');line(reviewBox,'Expected current revision',plan.p_expected_revision);
+    line(reviewBox,'Replace features with',plan.p_features.join(', '));line(reviewBox,'Expected current revision',plan.p_expected_revision);
     const confirm=checkbox(reviewBox,'I confirm this complete replacement for the exact learner.','confirmed',false);
     const apply=button(reviewBox,'Publish replacement',async()=>{
      if(!live(g)||started||reviewed!==plan||!confirm.checked||apply.disabled||!apply.isConnected)return;
@@ -137,7 +160,7 @@
      started=true;disableTarget(true);reviewButton.disabled=true;apply.disabled=true;confirm.disabled=true;
      for(const el of result.querySelectorAll('input'))el.disabled=true;
      status.textContent='Submitting once and checking authoritative current grants. Closing cannot cancel a dispatched request.';
-     let out;try{out=await replace({sb,actorId,current:()=>live(g),baseline:b,args:plan});}catch{out={kind:'unknown'};}
+     let out;try{out=await replace({sb,actorId,current:()=>live(g),baseline:b,args:plan,availableFeatures});}catch{out={kind:'unknown'};}
      if(!live(g))return;
      if(out.kind==='actor-unverified'){lock(out.dispatched?'Administrator verification failed after dispatch. Outcome may be unknown; do not resend.':'Administrator verification failed before dispatch. No replacement sent.');return;}
      status.textContent=out.kind==='confirmed'?'Replacement confirmed at revision '+out.revision+'. Current stored grants matched at readback.':
@@ -163,7 +186,7 @@
    submit.disabled=false;
    if(out.kind!=='read'){status.textContent='Current managed grants unavailable or refused. No replacement enabled.';return;}
    if(JSON.stringify(target())!==JSON.stringify(t)){clear('Target changed. Read current managed grants.');return;}
-   status.textContent='Current managed identity and stored grants verified.';render(out.data,g);
+   status.textContent='Current managed identity and stored grants verified.';render(out.data,g,out.availableFeatures);
   });
   try{
    subscription=sb.auth.onAuthStateChange((event,session)=>{

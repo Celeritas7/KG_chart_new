@@ -58,7 +58,15 @@ At 21:42 JST on 7 December 2026, the reviewed forward grant was applied once. An
 
 The applied forward file's SHA-256 is `3e42d1ee0c630e6b0baa31afb2e7eceb7f7bd2932efb799b7d657f9c1000cc9f`. Its tested inverse is `6c86deb5870c764215f904aa7c449b6440ce9f492872c87ad989dcca12050941`. The forward preflight expects five RPCs and must not be rerun on the completed eight-RPC state. The inverse preserves all saved values and history.
 
-The pull request records the final commit's CI results. The new controls become visible only after the normal client merge and deployment; live save/report acceptance follows that deployment using the existing operator.
+### Merged and accepted in the existing live trial — 7 December 2026 JST
+
+[PR206](https://github.com/Celeritas7/KG_chart_new/pull/206) merged at 22:00 JST as `a3f56c2c9e5bf96153fe66abca7aec3384b955bc`. All 42 checks passed on its final head `9e82739a254da8f73dc8211417ef661c1522fb1a`.
+
+The deployed application passed an actual save/reload check using the existing restricted operator. The original saved value was Female voice with sound on. An explicit save to Male voice and muted survived a full reload; both pronunciation buttons were disabled and the salad picture still loaded. The original Female/sound-on value was then explicitly restored, and another reload retained it without creating an audio element. Explicit preferred-voice playback reached ready state 4 with no media error using its private Blob. This checkpoint does not add a new claim about alternate Male playback readiness; both voices were independently covered by the preceding media release.
+
+The Food lesson showed the already-held missing sausage picture. One real `missing_image` report was submitted for that observed problem, with notes `Picture unavailable for sausage in the Marathi Food lesson (verified 7 December 2026).` The visible pronunciation was `sosej`. The UI confirmed receipt, and a read-only backend query confirmed exactly one matching open report with that exact captured pronunciation. The two preference saves and report receipt remain in the existing record history.
+
+The same Marathi language and four lessons remained assigned. No learner account, feature assignment, lesson content or media source changed during acceptance. The designated learner remains inactive.
 
 ## Verification
 

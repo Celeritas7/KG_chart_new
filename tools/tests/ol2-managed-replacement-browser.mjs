@@ -30,18 +30,28 @@ function extendFixture(){
  const base={contract:1,actor_id:actor,uid:a,email:alice,mode:'restricted',state:'active',revision:4,
   languages:['ja'],topics:[ja],features:['chart'],available_languages:['ja','my'],available_topics:[ja,my],chart_available:true};
  const records={[alice]:base,[bob]:{...base,email:bob,uid:b,features:['chart','progress']}};
- const clone=v=>JSON.parse(JSON.stringify(v)),writes=[],reads=[],pending=[];
- let fault='',held='',wrongUser=false;
+ const clone=v=>JSON.parse(JSON.stringify(v)),writes=[],reads=[],catalogReads=[],pending=[];
+ let fault='',held='',wrongUser=false,catalog={data:[{feature_key:'chart',is_active:true},{feature_key:'quiz.words',is_active:true}],error:null};
  window.__admin.tables({
   kg_chart_languages:[{code:'ja',name_english:'Japanese',is_active:true,sort_order:1},{code:'my',name_english:'Burmese',is_active:true,sort_order:2},{code:'xx',name_english:'Inactive',is_active:false}],
   kg_chart_topics:[{id:'food',icon:'🍎',is_hidden:false},{id:'animals',icon:'🐈',is_hidden:false},{id:'hidden',is_hidden:true}],
   kg_chart_topic_translations:[{topic_id:'food',language_code:'ja',title_native:'Food'},{topic_id:'animals',language_code:'my',title_native:'Animals'},{topic_id:'hidden',language_code:'ja',title_native:'Hidden'}],
-  kg_chart_access_feature_catalog:[{feature_key:'chart',family:'navigation',label:'Chart',is_active:true,sort_order:1}]
+  kg_chart_access_feature_catalog:[{feature_key:'chart',family:'navigation',label:'Chart',is_active:true,sort_order:1},{feature_key:'quiz.words',family:'quiz',label:'Word quiz',is_active:true,sort_order:2}]
  });
  const create=window.supabase.createClient;
  window.supabase.createClient=()=>{
-  const client=create(),rpc=client.rpc,getUser=client.auth.getUser;
+  const client=create(),rpc=client.rpc,getUser=client.auth.getUser,from=client.from;
   client.auth.getUser=()=>{if(wrongUser){wrongUser=false;return Promise.resolve({data:{user:{id:b}},error:null});}return getUser();};
+  client.from=table=>{
+   const chain=from(table);if(table!=='kg_chart_access_feature_catalog')return chain;
+   const select=chain.select;chain.select=function(columns){
+    if(columns!=='feature_key,is_active')return select.call(this,columns);
+    const query={table,columns};return {in(column,values){query.filter={column,values};return this;},limit(count){query.limit=count;return this;},then(resolve,reject){
+     catalogReads.push(clone(query));const state=window.__admin.snapshot(),reply=state.isAdmin&&state.actor===actor?clone(catalog):{data:null,error:{code:'42501'}};
+     const promise=held==='catalog'?(held='',new Promise(done=>pending.push(()=>done(reply)))):Promise.resolve(reply);return promise.then(resolve,reject);
+    }};
+   };return chain;
+  };
   client.rpc=async(name,args={})=>{
    if(!['kg_chart_ol2_admin_managed_grants','kg_chart_ol1b_replace_grants'].includes(name))return rpc(name,args);
    const state=window.__admin.snapshot(),row=records[args.p_email],denied=code=>({data:null,error:{code}});
@@ -52,6 +62,7 @@ function extendFixture(){
     response={data:clone(row),error:null};
     if(fault==='wrong-read'){fault='';response.data.uid=b;}
     if(fault==='readback-fail'&&writes.length){fault='';response=denied('42501');}
+    if(fault==='wrong-features'&&writes.length){fault='';response.data.features=['chart'];}
    }else{
     if(fault==='stale'||row.revision!==args.p_expected_revision){fault='';response=denied('40001');}
     else{
@@ -68,7 +79,7 @@ function extendFixture(){
   };
   return client;
  };
- window.__replace={reads:()=>clone(reads),writes:()=>clone(writes),fault:x=>{fault=x;},hold:x=>{held=x;},wrongUser:()=>{wrongUser=true;},waiting:()=>pending.length,release:()=>pending.shift()?.()};
+ window.__replace={reads:()=>clone(reads),writes:()=>clone(writes),catalogReads:()=>clone(catalogReads),catalog:x=>{catalog=clone(x);},fault:x=>{fault=x;},hold:x=>{held=x;},wrongUser:()=>{wrongUser=true;},waiting:()=>pending.length,release:()=>pending.shift()?.(),patch:(e,p)=>Object.assign(records[e],clone(p))};
 }
 const assets=new Map([['/fixture.js',older.slice(start,end)+'\ninstallFixture();\n('+extendFixture.toString()+')();']]);
 for(const name of ['kg-shared.js','kg-admin-access-core.js','kg-admin-access-ui.js','kg-admin-path-controls.js','kg-admin-path-ui.js','kg-ol2-publication-review.js','kg-ol2-initial-publication.js','kg-ol2-managed-replacement.js'])
@@ -107,6 +118,7 @@ async function scenario(name,run,enabled='publish'){
     assert.deepEqual(db.raw,[],'review never uses legacy writes');
     assert.deepEqual(db.mutations,[],'no fallback admin mutations');
     assert.deepEqual(db.history,{answers:['old-answer'],ratings:['old-rating'],completions:['old-completion']});
+    for(const query of await p.evaluate(()=>window.__replace.catalogReads()))assert.deepEqual(query,{table:'kg_chart_access_feature_catalog',columns:'feature_key,is_active',filter:{column:'feature_key',values:['chart','quiz.words']},limit:3});
     ++passed;console.log('PASS '+name);
   }catch(error){console.error('FAIL '+name+': '+error.message);console.error((await p.locator('body').innerText()).slice(-5500));console.error('Browser errors: '+JSON.stringify(errors));throw error;}finally{await context.close();}
 }
@@ -115,6 +127,7 @@ const outcome=(p,s)=>status(p).filter({hasText:s}).waitFor();
 const review=p=>panel(p).getByRole('button',{name:'Review replacement',exact:true});
 const apply=p=>panel(p).getByRole('button',{name:'Publish replacement',exact:true});
 const confirmation=p=>panel(p).getByLabel('I confirm this complete replacement for the exact learner.',{exact:true});
+const quiz=p=>panel(p).getByLabel('Word quiz (English → Native)',{exact:true});
 async function open(p,target=alice,owner=uid){
  await p.getByRole('button',{name:'Replace managed learner grants',exact:true}).click();
  await outcome(p,'Choose the exact learner');
@@ -146,11 +159,55 @@ try{
  await scenario('malformed owner response denied',async p=>{await open(p);await p.evaluate(()=>window.__replace.fault('wrong-read'));await read(p).click();await outcome(p,'unavailable or refused');assert.equal(await result(p).isVisible(),false);});
  await scenario('same grants cannot publish',async p=>{await open(p);await loaded(p);await review(p).click();await outcome(p,'No permission selection change');assert.equal(await apply(p).count(),0);});
  await scenario('edit invalidates reviewed replacement',async p=>{await prepare(p);await confirmation(p).check();await panel(p).getByLabel('Burmese (my)',{exact:true}).uncheck();assert.equal(await apply(p).count(),0);assert.deepEqual(await writes(p),[]);});
+ await scenario('Word quiz requires explicit addition and exact confirmation',async p=>{
+  await open(p);await loaded(p);assert.equal(await quiz(p).isChecked(),false);await quiz(p).check();await review(p).click();
+  assert.match(await result(p).innerText(),/Replace features with: chart, quiz.words/);assert.equal(await apply(p).isDisabled(),true);assert.deepEqual(await writes(p),[]);
+  await explicit(p);await outcome(p,'Replacement confirmed at revision 5');
+  assert.deepEqual(await writes(p),[{p_uid:uid,p_email:alice,p_expected_revision:4,p_languages:['ja'],p_topics:[{language_code:'ja',topic_id:'food'}],p_features:['chart','quiz.words']}]);
+ });
+ await scenario('stored quiz is retained until explicitly removed',async p=>{
+  await p.evaluate(e=>window.__replace.patch(e,{features:['chart','quiz.words']}),alice);await open(p);await loaded(p);
+  assert.equal(await quiz(p).isChecked(),true);await quiz(p).uncheck();await review(p).click();assert.match(await result(p).innerText(),/Replace features with: chart\n/);assert.deepEqual(await writes(p),[]);
+  await explicit(p);await outcome(p,'Replacement confirmed at revision 5');assert.deepEqual((await writes(p))[0].p_features,['chart']);
+ });
+ await scenario('feature change invalidates reviewed replacement',async p=>{
+  await prepare(p);await confirmation(p).check();await quiz(p).check();assert.equal(await apply(p).count(),0);assert.deepEqual(await writes(p),[]);
+  await review(p).click();assert.match(await result(p).innerText(),/Replace features with: chart, quiz.words/);assert.equal(await confirmation(p).isChecked(),false);
+ });
+ for(const [name,catalog] of [
+  ['inactive optional quiz',{data:[{feature_key:'chart',is_active:true},{feature_key:'quiz.words',is_active:false}],error:null}],
+  ['failed optional catalog',{data:null,error:{code:'42501'}}]
+ ])await scenario(name+' permits only reviewed Chart-only narrowing',async p=>{
+  await p.evaluate(([e,c])=>{window.__replace.patch(e,{features:['chart','quiz.words']});window.__replace.catalog(c);},[alice,catalog]);await open(p);await loaded(p);
+  assert.match(await result(p).innerText(),/Stored features: chart, quiz.words/);assert.equal(await quiz(p).count(),0);assert.match(await result(p).innerText(),/will remove Word quiz access and retain Chart only/);
+  assert.deepEqual(await writes(p),[]);await review(p).click();assert.match(await result(p).innerText(),/Replace features with: chart\n/);assert.equal(await apply(p).isDisabled(),true);
+  await explicit(p);await outcome(p,'Replacement confirmed at revision 5');assert.deepEqual((await writes(p))[0].p_features,['chart']);
+ });
+ await scenario('successful catalog denying Chart prevents replacement',async p=>{
+  await p.evaluate(()=>window.__replace.catalog({data:[{feature_key:'chart',is_active:false},{feature_key:'quiz.words',is_active:true}],error:null}));await open(p);await loaded(p);
+  await outcome(p,'Chart is unavailable');assert.equal(await review(p).count(),0);assert.deepEqual(await writes(p),[]);
+ });
+ await scenario('quiz feature mismatch cannot confirm replacement',async p=>{
+  await open(p);await loaded(p);await quiz(p).check();await review(p).click();await p.evaluate(()=>window.__replace.fault('wrong-features'));await explicit(p);await outcome(p,'Replacement outcome unconfirmed');
+  assert.equal((await writes(p)).length,1);assert.equal(await apply(p).isDisabled(),true);
+ });
+ await scenario('pending catalog times out to reviewed Chart-only replacement and ignores late reply',async p=>{
+  await p.evaluate(e=>{window.__replace.patch(e,{features:['chart','quiz.words']});window.__replace.hold('catalog');},alice);await open(p);await read(p).click();await waitHeld(p);
+  await result(p).getByText('Current stored grants',{exact:true}).waitFor();assert.equal(await quiz(p).count(),0);assert.match(await result(p).innerText(),/Could not be verified/);
+  assert.match(await result(p).innerText(),/Stored features: chart, quiz.words/);await review(p).click();assert.match(await result(p).innerText(),/Replace features with: chart\n/);assert.equal(await apply(p).isDisabled(),true);
+  await release(p);assert.equal(await quiz(p).count(),0);assert.equal(await confirmation(p).isChecked(),false);assert.deepEqual(await writes(p),[]);
+  await explicit(p);await outcome(p,'Replacement confirmed at revision 5');assert.deepEqual((await writes(p))[0].p_features,['chart']);assert.equal(await p.evaluate(()=>window.__replace.catalogReads().length),1);
+ });
+ await scenario('replacement confirmation does not request a supplemental catalog read',async p=>{
+  await prepare(p);await p.evaluate(()=>window.__replace.hold('catalog'));await explicit(p);await outcome(p,'Replacement confirmed at revision 5');
+  assert.equal(await p.evaluate(()=>window.__replace.catalogReads().length),1);assert.equal(await p.evaluate(()=>window.__replace.waiting()),0);
+ });
  for(const [fault,message] of [['stale','Server rejected'],['lost','Current grants match, but exact acknowledgement is unconfirmed'],['wrong-ack','Current grants match, but exact acknowledgement is unconfirmed'],['newer','newer revision exists'],['readback-fail','Replacement outcome unconfirmed']])
   await scenario(fault+' cannot report success',async p=>{await prepare(p);await p.evaluate(f=>window.__replace.fault(f),fault);await explicit(p);await outcome(p,message);assert.equal((await writes(p)).length,1);assert.equal(await apply(p).isDisabled(),true);});
  await scenario('silent auth mismatch before dispatch clears target',async p=>{await prepare(p);await p.evaluate(()=>window.__replace.wrongUser());await explicit(p);await outcome(p,'verification failed before dispatch');assert.deepEqual(await writes(p),[]);assert.equal(await result(p).isVisible(),false);});
  await scenario('silent auth mismatch after dispatch clears target',async p=>{await prepare(p);await p.evaluate(()=>window.__replace.fault('wrong-actor'));await explicit(p);await outcome(p,'verification failed after dispatch');assert.equal(await result(p).isVisible(),false);assert.equal((await writes(p)).length,1);});
  await scenario('held read account A-B-A invalidates result',async p=>{await open(p);await p.evaluate(()=>window.__replace.hold('read'));await read(p).click();await waitHeld(p);await p.evaluate(([a,b])=>{window.__admin.actor(b);window.__admin.actor(a);},[admin,other]);await release(p);await outcome(p,'Authentication changed');assert.equal(await result(p).isVisible(),false);});
+ await scenario('held feature catalog account A-B-A invalidates result',async p=>{await open(p);await p.evaluate(()=>window.__replace.hold('catalog'));await read(p).click();await waitHeld(p);await p.evaluate(([a,b])=>{window.__admin.actor(b);window.__admin.actor(a);},[admin,other]);await release(p);await outcome(p,'Authentication changed');assert.equal(await result(p).isVisible(),false);assert.deepEqual(await writes(p),[]);});
  await scenario('offline after dispatch invalidates result',async p=>{await prepare(p);await p.evaluate(()=>window.__replace.hold('write'));await explicit(p);await waitHeld(p);await p.evaluate(()=>window.__admin.online(false));await release(p);await outcome(p,'Connection lost after replacement attempt');assert.equal(await result(p).isVisible(),false);assert.equal((await writes(p)).length,1);});
  await scenario('close while dispatched does not restore view',async p=>{await prepare(p);await p.evaluate(()=>window.__replace.hold('write'));await explicit(p);await waitHeld(p);await panel(p).getByRole('button',{name:'Close',exact:true}).click();await release(p);assert.equal(await panel(p).count(),0);assert.equal(await p.evaluate(()=>window.__admin.subscribers()),0);});
  console.log('OL2_MANAGED_REPLACEMENT_BROWSER_PASS '+passed);

@@ -31,6 +31,10 @@ on:
       - 'sql/kg-chart-restricted-study-access.sql'
       - 'sql/kg-chart-restricted-study-access-rollback.sql'
       - 'tools/check-restricted-study-scope.py'
+      - 'sql/kg-chart-restricted-word-quiz.sql'
+      - 'sql/kg-chart-restricted-word-quiz-rollback.sql'
+      - 'tools/check-restricted-word-quiz-scope.py'
+      - 'tools/tests/kg-restricted-word-quiz-scope.test.py'
       - 'tools/check-f1-review-scope.mjs'
       - 'tools/tests/u4b2b3d-review-scope.test.mjs'
   workflow_dispatch:
@@ -69,8 +73,10 @@ jobs:
           grep -Fq 'const U3D3B_RESTRICTED_PACKS_ENABLED = false;' offline/runtime.js
           grep -Fq 'const U3D3C_RESTRICTED_SYNC_ENABLED = false;' offline/runtime.js
           BASE=$(git merge-base origin/main HEAD)
-          # This exact release preserves all sources outside the online Chart section.
-          if [ "$BASE" = "fa9f951f2d18415cad00116e9b83c2f53b8e557a" ] && git diff --name-only --diff-filter=A "$BASE" HEAD -- sql/kg-chart-restricted-study-access.sql sql/kg-chart-restricted-study-access-rollback.sql | grep -q .; then
+          # Each qualified release preserves its reviewed learner, administrator and backend boundary.
+          if [ "$BASE" = "a3f56c2c9e5bf96153fe66abca7aec3384b955bc" ] && git diff --name-only --diff-filter=A "$BASE" HEAD -- sql/kg-chart-restricted-word-quiz.sql sql/kg-chart-restricted-word-quiz-rollback.sql | grep -q .; then
+            python3 tools/check-restricted-word-quiz-scope.py "$BASE"
+          elif [ "$BASE" = "fa9f951f2d18415cad00116e9b83c2f53b8e557a" ] && git diff --name-only --diff-filter=A "$BASE" HEAD -- sql/kg-chart-restricted-study-access.sql sql/kg-chart-restricted-study-access-rollback.sql | grep -q .; then
             python3 tools/check-restricted-study-scope.py "$BASE"
           else
             # Reviewed F1 extension: preserve every unrelated learner source region.

@@ -19,9 +19,11 @@ assert 'const U3C1_SCOPED_UI_ENABLED = false;' in Path('index.html').read_text()
 assert 'const U3D1_OFFLINE_ACCESS_ENABLED = false;' in Path('offline/runtime.js').read_text()
 source=Path('js/kg-ol2-managed-replacement.js').read_text()
 assert source.count('sb.rpc(')==2
+assert source.count('sb.from(')==1
+assert "sb.from('kg_chart_access_feature_catalog').select('feature_key,is_active').in('feature_key',['chart','quiz.words']).limit(3)" in source
 assert "sb.rpc('kg_chart_ol2_admin_managed_grants',target)" in source
 assert "sb.rpc('kg_chart_ol1b_replace_grants',exactArgs)" in source
-assert all(v not in source for v in ['sb.from(', 'localStorage','sessionStorage','indexedDB','fetch(','kg_chart_ol1b_publish_learner','kg_chart_ol1b_learner_lifecycle'])
+assert all(v not in source for v in ['localStorage','sessionStorage','indexedDB','fetch(','kg_chart_ol1b_publish_learner','kg_chart_ol1b_learner_lifecycle'])
 sql=Path('sql/kg-chart-ol2-managed-grants.sql').read_text()
 assert sql.count('CREATE FUNCTION public.')==1
 assert 'ALTER TABLE public.kg_chart_access_profiles DROP' not in sql

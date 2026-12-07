@@ -8,7 +8,7 @@ def git(*args):
 src=Path('index.html').read_text()
 admin=Path('kg-chart-admin.html').read_text()
 for flag in ('CHART','MEDIA','PATH','RATING','AUDIO_PREFS','FLAGS','QUIZ','PICTURE_QUIZ'):
- assert f'const KG_OL2_ONLINE_{flag}_ENABLED = {str(flag in ("CHART", "MEDIA", "PATH", "AUDIO_PREFS", "FLAGS")).lower()};' in src
+ assert f'const KG_OL2_ONLINE_{flag}_ENABLED = {str(flag in ("CHART", "MEDIA", "PATH", "AUDIO_PREFS", "FLAGS", "QUIZ")).lower()};' in src
 for flag in ('REVIEW','PUBLISH','REPLACE','LIFECYCLE'):
  assert f'const KG_OL2_ONLINE_{flag}_ENABLED = true;' in admin
 assert 'const KG_OLR1B_ENROLLMENT_ENABLED = false;' in admin

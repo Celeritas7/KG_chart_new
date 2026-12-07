@@ -14,13 +14,15 @@ const releaseMediaGate='const KG_OL2_ONLINE_MEDIA_ENABLED = true;';
 const releasePathGate='const KG_OL2_ONLINE_PATH_ENABLED = true;';
 const releaseAudioPrefGate='const KG_OL2_ONLINE_AUDIO_PREFS_ENABLED = true;';
 const releaseFlagGate='const KG_OL2_ONLINE_FLAGS_ENABLED = true;';
-for(const anchor of [releaseGate,releaseMediaGate,releasePathGate,releaseAudioPrefGate,releaseFlagGate])assert.equal(releasedSource.split(anchor).length,2);
-// Keep independent gate-off scenarios; study controls reconstruct the exact released App.
+const releaseQuizGate='const KG_OL2_ONLINE_QUIZ_ENABLED = true;';
+for(const anchor of [releaseGate,releaseMediaGate,releasePathGate,releaseAudioPrefGate,releaseFlagGate,releaseQuizGate])assert.equal(releasedSource.split(anchor).length,2);
+// Keep independent gate-off scenarios; the six enabled gates reconstruct the released App.
 const source=releasedSource.replace(releaseGate,releaseGate.replace('true','false'))
   .replace(releaseMediaGate,releaseMediaGate.replace('true','false'))
   .replace(releasePathGate,releasePathGate.replace('true','false'))
   .replace(releaseAudioPrefGate,releaseAudioPrefGate.replace('true','false'))
-  .replace(releaseFlagGate,releaseFlagGate.replace('true','false'));
+  .replace(releaseFlagGate,releaseFlagGate.replace('true','false'))
+  .replace(releaseQuizGate,releaseQuizGate.replace('true','false'));
 const script=source.match(/<script type="text\/babel">([\s\S]*?)<\/script>/)?.[1];
 const gate='const KG_OL2_ONLINE_CHART_ENABLED = false;';
 const mediaGate='const KG_OL2_ONLINE_MEDIA_ENABLED = false;';
@@ -33,12 +35,13 @@ const audioPrefGate='const KG_OL2_ONLINE_AUDIO_PREFS_ENABLED = false;';
 const flagTests=process.env.KG_OL2_FLAG_TEST==='1';
 const flagGate='const KG_OL2_ONLINE_FLAGS_ENABLED = false;';
 const studyControlTests=process.env.KG_RESTRICTED_STUDY_CONTROLS_TEST==='1';
+const restrictedWordQuizTests=process.env.KG_RESTRICTED_WORD_QUIZ_TEST==='1';
 const quizTests=process.env.KG_OL2_QUIZ_TEST==='1';
 const quizGate='const KG_OL2_ONLINE_QUIZ_ENABLED = false;';
 const pictureQuizTests=process.env.KG_OL2_PICTURE_QUIZ_TEST==='1';
 const pictureQuizGate='const KG_OL2_ONLINE_PICTURE_QUIZ_ENABLED = false;';
 const client='const supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);';
-for(const anchor of [gate,mediaGate,pathGate,audioPrefGate,flagGate,client])assert.equal(script.split(anchor).length,2);
+for(const anchor of [gate,mediaGate,pathGate,audioPrefGate,flagGate,quizGate,client])assert.equal(script.split(anchor).length,2);
 const config=source.match(/<script>\s*(tailwind\.config\s*=[\s\S]*?)<\/script>/)?.[1];
 const tailwind={};runInNewContext(config,{tailwind});
 const styles=(await postcss([tailwindcss({...tailwind.config,content:[{raw:source,extension:'html'}]})])
@@ -83,6 +86,12 @@ function extend(){
   const response=data=>({data,error:null});
   const denied=()=>({data:null,error:{code:'42501',message:'fictional denial'}});
   const languageName=lang=>({ja:'Japanese',my:'Burmese',mr:'Marathi'})[lang];
+  const largeQuizWords=(lang,topic)=>Array.from({length:14},(_,index)=>{
+    const number=index+1,offset=topic==='food'?0:100;
+    return {id:'22000000-0000-4000-8000-'+String(offset+number).padStart(12,'0'),topic_id:topic,language_code:lang,
+      english_text:'Fixture meaning '+number+' '+lang+' '+topic,
+      native_text:'Fixture word '+number+' '+lang+' '+topic,devanagari:null,pinyin:null};
+  });
   const summarize=(lang,id)=>({language_code:lang,topic_id:id,
     title_native:languageName(lang)+' '+id,title_devanagari:null,pinyin:null});
   const envelope=(id,p)=>({contract:1,mode:'restricted',server_enforced:true,owner_id:id,permission_revision:p.revision});
@@ -128,9 +137,10 @@ function extend(){
         if(window.__ol2Initial?.reportHint==='duplicate-hidden')data.words[0].devanagari=data.words[0].native_text;
         if(window.__ol2Initial?.quizWords){
           data.words.push({id:'22000000-0000-4000-8000-000000000002',topic_id:topic,language_code:lang,
-            english_text:'Second '+lang+' '+topic,native_text:'Second word '+lang+' '+topic,devanagari:null,pinyin:null});
+            english_text:'Second '+lang+' '+topic,native_text:lang==='mr'?'दुसरा शब्द':'Second word '+lang+' '+topic,devanagari:null,pinyin:null});
           if(window.__ol2Initial?.ambiguousQuiz)data.words[1].native_text=data.words[0].native_text;
         }
+        if(window.__ol2Initial?.largeQuiz)data.words=largeQuizWords(lang,topic);
         if(f==='wrong-language')data.words[0].language_code=lang==='ja'?'my':'ja';
         if(f==='raw-media')data.words[0].audio_url='https://example.invalid/forbidden';
         if(f==='empty')data.words=[];
@@ -346,7 +356,8 @@ function extend(){
     if(!p||p.mode!=='restricted'||!p.features.includes('quiz.words')||f==='deny'||
        !p.topics.some(([l,t])=>l===s?.language_code&&t===s?.topic_id))return ratingJson({code:'42501'},403);
     if(p.revision!==args.p_expected_revision||f==='conflict')return ratingJson({code:'40001'},500);
-    const allowed=['22000000-0000-4000-8000-000000000001','22000000-0000-4000-8000-000000000002'];
+    const allowed=window.__ol2Initial?.largeQuiz?largeQuizWords(s?.language_code,s?.topic_id).map(w=>w.id):
+      ['22000000-0000-4000-8000-000000000001','22000000-0000-4000-8000-000000000002'];
     if(!(s.quiz_type==='english_to_native'||(window.__ol2Initial?.pictureWords&&s.quiz_type==='image_to_native'))||!Array.isArray(answers)||answers.length!==s.total_questions||
        answers.filter(x=>x.is_correct).length!==s.correct_answers||
        answers.some(x=>!allowed.includes(x.vocabulary_id)||!allowed.includes(x.selected_vocabulary_id)||
@@ -371,7 +382,8 @@ function extend(){
     if(f==='extra')ack.owner_id=id;
     return boundary('quiz-save',ratingJson(ack));
   }
-  window.__ol2Quiz={calls:()=>clone(quizCalls),rows:()=>clone([...quizReceipts.values()]),fault:t=>{quizFault=t;}};
+  window.__ol2Quiz={calls:()=>clone(quizCalls),rows:()=>clone([...quizReceipts.values()]),fault:t=>{quizFault=t;},
+    largeWords:(lang,topic)=>clone(largeQuizWords(lang,topic))};
   const originalFetch=window.fetch.bind(window);
   window.fetch=async(url,init)=>{
     if(window.__ol2Initial?.reportHint==='generated' && String(url)==='https://celeritas7.github.io/language-utils/marathi.js')
@@ -422,9 +434,10 @@ const chartOn=normal.replace(gate,gate.replace('false','true'));
 const compiledOn=(await transform(chartOn,{loader:'jsx',target:'es2022',format:'iife'})).code;
 const mediaOn=chartOn.replace(mediaGate,mediaGate.replace('false','true'));
 const studyControlsOn=mediaOn.replace(pathGate,pathGate.replace('false','true'))
-  .replace(audioPrefGate,audioPrefGate.replace('false','true')).replace(flagGate,flagGate.replace('false','true'));
+  .replace(audioPrefGate,audioPrefGate.replace('false','true')).replace(flagGate,flagGate.replace('false','true'))
+  .replace(quizGate,quizGate.replace('false','true'));
 assert.equal(studyControlsOn,releasedSource.match(/<script type="text\/babel">([\s\S]*?)<\/script>/)?.[1]
-  .replace(client,'const supabase = window.__fakeClient;'),'Study controls fixture is the released App with only fictional transport');
+  .replace(client,'const supabase = window.__fakeClient;'),'Study and word-quiz fixture is the released App with only fictional transport');
 const compiledMedia=(await transform(mediaOn,{loader:'jsx',target:'es2022',format:'iife'})).code;
 const compilePath=async s=>(await transform(s.replace(pathGate,pathGate.replace('false','true')),{loader:'jsx',target:'es2022',format:'iife'})).code;
 const assets=new Map([
@@ -481,7 +494,7 @@ if(pathTests){
   assets.set('/app-path-media.js',await compilePath(mediaOn));
   assets.set('/app-path-chart-off.js',await compilePath(normal));
 }
-if(studyControlTests)assets.set('/app-study-controls.js',(await transform(studyControlsOn,{loader:'jsx',target:'es2022',format:'iife'})).code);
+if(studyControlTests||restrictedWordQuizTests)assets.set('/app-study-controls.js',(await transform(studyControlsOn,{loader:'jsx',target:'es2022',format:'iife'})).code);
 for(const name of ['kg-shared.js','kg-learner-access.js','kg-sentence-access.js','kg-quiz-save.js','kg-pronunciation.js'])
   assets.set('/'+name,await readFile('js/'+name));
 assets.set('/icons/kg-brand.svg',await readFile('icons/kg-brand.svg'));
@@ -706,6 +719,11 @@ try {
   if(studyControlTests){
     const {runRestrictedStudyControlsTests}=await import('./kg-restricted-study-controls-browser.mjs');
     await runRestrictedStudyControlsTests({scenario,route,lesson,lang,topic,refresh,calls,waitReady,waitBlocked,waitChecking,
+      open,hold,held,release,show,loadAudio,audio,img,urls,proofs,fetches});
+  }
+  if(restrictedWordQuizTests){
+    const {runRestrictedWordQuizTests}=await import('./kg-restricted-word-quiz-browser.mjs');
+    await runRestrictedWordQuizTests({scenario,route,lesson,lang,topic,refresh,calls,waitReady,waitBlocked,waitChecking,
       open,hold,held,release,show,loadAudio,audio,img,urls,proofs,fetches});
   }
 } finally {await browser.close();await new Promise(resolve=>server.close(resolve));}
