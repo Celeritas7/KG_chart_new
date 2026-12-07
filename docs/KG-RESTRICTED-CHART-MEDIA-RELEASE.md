@@ -1,6 +1,18 @@
 # Restricted Marathi Chart: existing-media release
 
-## Activation candidate
+## Completed live release — 7 December 2026 JST
+
+[PR #204](https://github.com/Celeritas7/KG_chart_new/pull/204) merged as `21f7244d13f75b29363d526102da515c02f80e2f` after **all 32 checks passed** on its final head, `200e7afb73a7cb0e949dc396fc9fc06e414cc862`. The released client and server media gates are enabled. The existing restricted Marathi trial now serves **43 verified pictures, 118 recordings for 59 words, and ten local colour swatches** across Animals, Colours, Food and Vegetables. Six held pictures remain unavailable.
+
+All 161 private objects have independent Storage download, exact size/MIME/SHA-256 and full-decoding receipts. Their verified registry entries are published. The deployed `kg-ol2-chart-media` function retains `verify_jwt:true`, the reviewed Auth and caller-scoped checks, and the exact `https://celeritas7.github.io` origin. The guest role has exactly five reachable RPCs: its original four admission/Chart calls plus the protected media lookup. It has zero role memberships and zero direct data privileges.
+
+Actual native browser acceptance used the existing restricted operator's normal Google sign-in. The released app showed only Marathi and the four assigned lessons. Giraffe's picture decoded from a private blob, both voices played to completion, and the held Couscous picture remained unavailable. Refresh preserved the authorized lesson scope; Dog's picture then loaded successfully. Eleven separate transaction-local SQL-role checks passed, including exact image/voice projections, held-media refusal, wrong-scope and stale-revision denial, and the unchanged direct-data boundary. Those SQL checks are distinct from the native browser observations.
+
+The final read-only postflight at **20:43 JST** confirmed the same active four-lesson operator profile, primary administrator access, and inactive designated learner. Original public assets, existing records and offline packs were preserved. The completed evidence is recorded in PR #204 and `KG-Chart-Marathi-Media-Release-Evidence.zip`.
+
+**Historical checkpoints follow.** Their disabled gates, pending acceptance and text-only descriptions record earlier stages of this completed media release. They are not the current live state or instructions to repeat preparation, installation or approval. Later changes to the released client are recorded in their own release documents.
+
+## Historical activation candidate
 
 The owner directed continuation into the bounded release after merging PR #203. The client candidate enables only `KG_OL2_ONLINE_MEDIA_ENABLED`, alongside the already enabled Chart. It exposes the existing protected picture and male/female voice controls for assigned lessons. Path progression, ratings, preferences, flags, quizzes, downloads and offline access retain their existing settings.
 
@@ -14,7 +26,7 @@ The thirteen current-source scope checks and the hosted-check unit test now requ
 
 Local activation validation passes: all thirteen scope checks, ten hosted-check unit tests, 216 shared media/feature browser scenarios, 32 separate Chart browser scenarios, all three edition builds, 108 offline tests and four generated-artifact tests. These use the pinned dependencies and fictional browser accounts; hosted acceptance remains separately pending above.
 
-### Backend prepared — 7 December 2026 JST
+### Historical backend-prepared checkpoint — 7 December 2026 JST
 
 All 161 private copies passed independent Storage download, exact SHA-256 and MIME matching, and full decoding. The receipt-bound publication contains 43 verified pictures, 59 male recordings and 59 female recordings, totalling 4,513,651 bytes. The dedicated bucket is private with the reviewed 5 MiB/file limit and four MIME types. The six held pictures have no published identity.
 
@@ -22,7 +34,7 @@ The narrow guest increment is applied: exactly the original four RPCs plus the m
 
 The preparation checkpoint below is retained as history. Its references to a text-only live trial and pending approval describe that earlier checkpoint, not an additional approval request for this continuation.
 
-## Prepared result — 7 December 2026 JST
+## Historical prepared result — 7 December 2026 JST
 
 The merged card presentation can use the existing Marathi recordings and pictures through the installed protected-media contract. This preparation supplies the actual byte inventory, visual decisions, copy verifier, generated registry transactions, and a narrow guest permission increment. It does not enable the client flag, deploy a function, create a bucket, publish registry rows, or change a learner.
 

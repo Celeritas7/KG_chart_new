@@ -11,10 +11,12 @@ import tailwindcss from 'tailwindcss';
 const releasedSource=await readFile('index.html','utf8');
 const releaseGate='const KG_OL2_ONLINE_CHART_ENABLED = true;';
 const releaseMediaGate='const KG_OL2_ONLINE_MEDIA_ENABLED = true;';
-for(const anchor of [releaseGate,releaseMediaGate])assert.equal(releasedSource.split(anchor).length,2);
-// Keep independent gate-off scenarios; the media-on case reconstructs the exact released App.
+const releasePathGate='const KG_OL2_ONLINE_PATH_ENABLED = true;';
+for(const anchor of [releaseGate,releaseMediaGate,releasePathGate])assert.equal(releasedSource.split(anchor).length,2);
+// Keep independent gate-off scenarios; Chart+media+path reconstructs the exact released App.
 const source=releasedSource.replace(releaseGate,releaseGate.replace('true','false'))
-  .replace(releaseMediaGate,releaseMediaGate.replace('true','false'));
+  .replace(releaseMediaGate,releaseMediaGate.replace('true','false'))
+  .replace(releasePathGate,releasePathGate.replace('true','false'));
 const script=source.match(/<script type="text\/babel">([\s\S]*?)<\/script>/)?.[1];
 const gate='const KG_OL2_ONLINE_CHART_ENABLED = false;';
 const mediaGate='const KG_OL2_ONLINE_MEDIA_ENABLED = false;';
@@ -31,7 +33,7 @@ const quizGate='const KG_OL2_ONLINE_QUIZ_ENABLED = false;';
 const pictureQuizTests=process.env.KG_OL2_PICTURE_QUIZ_TEST==='1';
 const pictureQuizGate='const KG_OL2_ONLINE_PICTURE_QUIZ_ENABLED = false;';
 const client='const supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);';
-for(const anchor of [gate,mediaGate,client])assert.equal(script.split(anchor).length,2);
+for(const anchor of [gate,mediaGate,pathGate,client])assert.equal(script.split(anchor).length,2);
 const config=source.match(/<script>\s*(tailwind\.config\s*=[\s\S]*?)<\/script>/)?.[1];
 const tailwind={};runInNewContext(config,{tailwind});
 const styles=(await postcss([tailwindcss({...tailwind.config,content:[{raw:source,extension:'html'}]})])
@@ -405,8 +407,8 @@ const compiledOff=(await transform(normal,{loader:'jsx',target:'es2022',format:'
 const chartOn=normal.replace(gate,gate.replace('false','true'));
 const compiledOn=(await transform(chartOn,{loader:'jsx',target:'es2022',format:'iife'})).code;
 const mediaOn=chartOn.replace(mediaGate,mediaGate.replace('false','true'));
-assert.equal(mediaOn,releasedSource.match(/<script type="text\/babel">([\s\S]*?)<\/script>/)?.[1]
-  .replace(client,'const supabase = window.__fakeClient;'),'Media-on fixture is the released App with only fictional transport');
+assert.equal(mediaOn.replace(pathGate,pathGate.replace('false','true')),releasedSource.match(/<script type="text\/babel">([\s\S]*?)<\/script>/)?.[1]
+  .replace(client,'const supabase = window.__fakeClient;'),'Chart+media+path fixture is the released App with only fictional transport');
 const compiledMedia=(await transform(mediaOn,{loader:'jsx',target:'es2022',format:'iife'})).code;
 const compilePath=async s=>(await transform(s.replace(pathGate,pathGate.replace('false','true')),{loader:'jsx',target:'es2022',format:'iife'})).code;
 const assets=new Map([
