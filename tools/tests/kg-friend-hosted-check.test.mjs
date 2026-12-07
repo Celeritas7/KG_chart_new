@@ -55,10 +55,10 @@ for(const [name,options,stage] of [
 ]){
   test(name,async()=>{const r=await fixture(options).run();assert.equal(r.pass,false);assert.equal(r.stage,stage);});
 }
-test('only Chart, word media, lesson navigation and existing-operator administration are released; inactive verification remains online-only',()=>{
+test('only Chart, media, navigation, audio preferences, word reports and existing-operator administration are released; inactive verification remains online-only',()=>{
   assert.match(html,/!window\.KGOffline && !KG_OL2_ONLINE_CHART_ENABLED &&\s*\(a\.guestJob/);
   for(const flag of ['CHART','MEDIA','PATH','RATING','AUDIO_PREFS','FLAGS','QUIZ','PICTURE_QUIZ'])
-    assert.ok(html.includes('const KG_OL2_ONLINE_'+flag+'_ENABLED = '+(['CHART','MEDIA','PATH'].includes(flag)?'true':'false')+';'));
+    assert.ok(html.includes('const KG_OL2_ONLINE_'+flag+'_ENABLED = '+(['CHART','MEDIA','PATH','AUDIO_PREFS','FLAGS'].includes(flag)?'true':'false')+';'));
   const admin=readFileSync('kg-chart-admin.html','utf8');
   for(const flag of ['KG_OL2_ONLINE_REVIEW_ENABLED','KG_OL2_ONLINE_PUBLISH_ENABLED','KG_OL2_ONLINE_REPLACE_ENABLED','KG_OL2_ONLINE_LIFECYCLE_ENABLED'])
     assert.ok(admin.includes('const '+flag+' = true;'));

@@ -9,7 +9,7 @@ export async function runAudioPrefTests(h){
   const muted=p=>panel(p).locator('[data-ol2-audio-muted]');
   const save=p=>panel(p).getByRole('button',{name:'Save audio preferences',exact:true});
   const retry=p=>panel(p).getByRole('button',{name:'Retry audio preference save',exact:true});
-  const reread=p=>panel(p).getByRole('button',{name:'Read audio preferences again',exact:true});
+  const reread=p=>panel(p).getByRole('button',{name:'Reload saved settings',exact:true});
   const play=p=>route(p).locator('[data-ol2-preferred-play]');
   const other=p=>route(p).locator('[data-ol2-other-play]');
   const state=(p,x)=>p.locator('[data-ol2-audio-prefs-state="'+x+'"]').waitFor();

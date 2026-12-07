@@ -3,12 +3,12 @@ import assert from 'node:assert/strict';
 export async function runOnlineFlagTests(h){
   const {scenario,route,lesson,lang,topic,refresh,waitReady,waitBlocked,open,hold,held,release,show,loadAudio,audio,img,urls}=h;
   const form=p=>route(p).locator('[data-ol2-flag-state]');
-  const flag=p=>route(p).getByRole('button',{name:'Flag for review',exact:true});
+  const flag=p=>route(p).getByRole('button',{name:'Report a problem',exact:true});
   const reason=p=>form(p).locator('[data-ol2-flag-reason]');
   const notes=p=>form(p).locator('[data-ol2-flag-notes]');
   const suggestion=p=>form(p).locator('[data-ol2-flag-suggestion]');
-  const submit=p=>form(p).getByRole('button',{name:'Submit flag',exact:true});
-  const retry=p=>form(p).getByRole('button',{name:'Retry exact flag',exact:true});
+  const submit=p=>form(p).getByRole('button',{name:'Submit report',exact:true});
+  const retry=p=>form(p).getByRole('button',{name:'Retry report',exact:true});
   const state=(p,x)=>p.locator('[data-ol2-flag-state="'+x+'"]').waitFor();
   const rpc=p=>p.evaluate(()=>window.__ol2Flags.calls());
   const rows=p=>p.evaluate(()=>window.__ol2Flags.rows());
@@ -18,7 +18,7 @@ export async function runOnlineFlagTests(h){
   async function test(name,fn,opts={}){await scenario('S3 '+name,fn,{flags:true,media:false,...opts});++count;}
   async function enter(p){await waitReady(p);await open(p);await flag(p).click();await state(p,'draft');}
   async function send(p,r='pronunciation',text='Please review'){await reason(p).selectOption(r);await notes(p).fill(text);await submit(p).click();}
-  async function confirmed(p){await state(p,'saved');assert.match(await form(p).innerText(),/Original flag submission confirmed/);}
+  async function confirmed(p){await state(p,'saved');assert.match(await form(p).innerText(),/Report received/);}
   await test('gate OFF preserves Chart without flag controls',async p=>{
     await waitReady(p);await open(p);assert.equal(await flag(p).count(),0);assert.deepEqual(await rpc(p),[]);
   },{flags:false});
@@ -55,6 +55,40 @@ export async function runOnlineFlagTests(h){
     assert.equal(await form(p).getByRole('button',{name:'Done',exact:true}).count(),1);
     assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'mobile overflow');
   });
+  await test('generated Marathi pronunciation is captured when the report opens and retained by exact retry',async p=>{
+    await waitReady(p);await open(p);
+    const displayed=lesson(p).locator('[data-chart-word-text]').first().locator(':scope > div').nth(1);
+    await p.waitForFunction(()=>document.querySelector('[data-chart-word-text]')?.children[1]?.textContent==='shabda');
+    assert.equal(await displayed.innerText(),'shabda');
+    await flag(p).click();await state(p,'draft');await reason(p).selectOption('pronunciation');
+    assert.match(await form(p).innerText(),/Pronunciation shown: shabda/);
+    assert.equal(await form(p).getByLabel('Suggested pronunciation (optional)',{exact:true}).count(),1);
+    // A later render may display a newer converter result. The report still
+    // describes what the learner saw when opening this particular editor.
+    await p.evaluate(()=>{window.__ol2HintText='changed-after-opening';});
+    await notes(p).fill('Review the pronunciation I saw');
+    assert.equal(await displayed.innerText(),'changed-after-opening');
+    assert.match(await form(p).innerText(),/Pronunciation shown: shabda/);
+    await fault(p,'lost');await submit(p).click();await state(p,'uncertain');
+    const first=(await rpc(p))[0];
+    assert.equal(first.args.p_flags[0].language_code,'mr');
+    assert.equal(first.args.p_flags[0].shown_devanagari,'shabda');
+    await p.evaluate(()=>{window.__ol2HintText='changed-before-retry';});
+    await retry(p).click();await confirmed(p);
+    assert.deepEqual((await rpc(p))[1].args,first.args);
+    assert.equal(await receipts(p),1);
+    assert.equal((await rows(p)).at(-1).shown_devanagari,'shabda');
+  },{initial:{reportHint:'generated'}});
+  await test('stored pronunciation suppressed from the card is not invented in its report',async p=>{
+    await waitReady(p);await open(p);
+    const displayed=lesson(p).locator('[data-chart-word-text]').first().locator(':scope > div').nth(1);
+    assert.equal(await displayed.innerText(),'');
+    await flag(p).click();await state(p,'draft');await reason(p).selectOption('pronunciation');
+    assert.match(await form(p).innerText(),/Pronunciation shown: Not shown/);
+    await submit(p).click();await confirmed(p);
+    assert.equal((await rpc(p))[0].args.p_flags[0].shown_devanagari,null);
+    assert.equal(await receipts(p),1);
+  },{initial:{reportHint:'duplicate-hidden'}});
   await test('changing reason clears suggestion, cancel performs no write, next explicit report is independent',async p=>{
     await enter(p);await reason(p).selectOption('pronunciation');await suggestion(p).fill('अन्य');
     await reason(p).selectOption('wrong_word');assert.equal(await suggestion(p).count(),0);
@@ -90,7 +124,7 @@ export async function runOnlineFlagTests(h){
   });
   await test('permission revision changed: no silent reissue',async p=>{
     await enter(p);await p.evaluate(()=>window.__ol2.change(window.__ol2.a,{revision:18}));
-    await send(p);await route(p).getByRole('status').filter({hasText:'Flag submission not confirmed.'}).waitFor();
+    await send(p);await route(p).getByRole('status').filter({hasText:/Report not confirmed\./}).waitFor();
     await lesson(p).waitFor();assert.equal(await form(p).count(),0);assert.equal(await receipts(p),0);
     assert.equal((await rpc(p)).length,1);
   });

@@ -11,6 +11,9 @@ on:
       - '.github/workflows/kg-u3d2b2-private-playback.yml'
       - 'tools/tests/u3c1-learner-permissions.test.mjs'
       - 'docs/U3C1-LEARNER-ACCESS-REVIEW.md'
+      - 'sql/kg-chart-restricted-study-access.sql'
+      - 'sql/kg-chart-restricted-study-access-rollback.sql'
+      - 'tools/check-restricted-study-scope.py'
       - '.github/workflows/kg-u3c1-learner-access.yml'
   workflow_dispatch:
 
@@ -42,6 +45,8 @@ jobs:
             node tools/check-f1-review-scope.mjs "$BASE" --require-f2e2f
           elif [ "$BASE" = "0d7a1dcbe78b141e4647878fcbd99ef5a705facf" ]; then
             node tools/check-rv34-pronunciation-scope.mjs "$BASE"
+          elif [ "$BASE" = "fa9f951f2d18415cad00116e9b83c2f53b8e557a" ] && git diff --name-only --diff-filter=A "$BASE" HEAD -- sql/kg-chart-restricted-study-access.sql sql/kg-chart-restricted-study-access-rollback.sql | grep -q .; then
+            python3 tools/check-restricted-study-scope.py "$BASE"
           else
             if grep -Eq '^(supabase/)' /tmp/u3c-changes.txt; then
               echo 'U3C1/C2 must not alter Edge, offline service worker or Storage.'
