@@ -1,4 +1,20 @@
-# Restricted Marathi Chart: existing-media release preparation
+# Restricted Marathi Chart: existing-media release
+
+## Activation candidate
+
+The owner directed continuation into the bounded release after merging PR #203. The client candidate enables only `KG_OL2_ONLINE_MEDIA_ENABLED`, alongside the already enabled Chart. It exposes the existing protected picture and male/female voice controls for assigned lessons. Path progression, ratings, preferences, flags, quizzes, downloads and offline access retain their existing settings.
+
+The release scope remains the current restricted operator's four Marathi lessons: **43 accepted pictures, 118 recordings for 59 words, ten local colour swatches and six unavailable picture slots**. The designated learner remains inactive. Primary administrator access, existing records, original public assets and offline packs are preserved.
+
+**Backend preparation and live acceptance are separate checkpoints.** Before releasing this client, record the complete independent copy receipts, exact registry publication, narrow guest grant and deployed Edge configuration. Keep the server media gate disabled until those backend prerequisites and the protected client release checks pass. Then enable this approved media scope and release the client through the normal pull request process. Verify native guest delivery immediately through the existing restricted account; until those observations are recorded, live acceptance is pending.
+
+The unchanged Edge handler applies its disabled gate before CORS preflight, and the client requires a current non-null registry projection before it calls the Edge service. A disabled-service browser error therefore cannot establish native guest JWT gateway compatibility. Actual acceptance runs with both media gates enabled. If the gateway or delivery checks fail, disable the media gate and investigate; keep JWT verification, the token hook and the existing text trial intact.
+
+The seven historical feature scope checks now require exactly Chart and media to be enabled while their other feature flags stay disabled. The shared browser fixture continues to exercise explicit Chart-off and media-off cases. Its media-on case must equal the released App source apart from the fictional test transport, so the enabled trial is exercised without dropping disabled-state coverage.
+
+Local activation validation passes: all seven scope checks, 216 shared media/feature browser scenarios, 32 separate Chart browser scenarios, all three edition builds, 108 offline tests and four generated-artifact tests. These use the pinned dependencies and fictional browser accounts; hosted acceptance remains separately pending above.
+
+The preparation checkpoint below is retained as history. Its references to a text-only live trial and pending approval describe that earlier checkpoint, not an additional approval request for this continuation.
 
 ## Prepared result — 7 December 2026 JST
 
@@ -72,7 +88,7 @@ One release approval must name the current operator's four Marathi lessons, **43
 2. Use the supported Storage API or signed-in dashboard to create `kg-chart-online-media` as private, with a 5,242,880-byte limit and the four supported MIME types. Copy only manifest-listed objects without overwrite. Run independent Storage readback and decoder verification to produce complete copy receipts.
 3. Generate and inspect `publish.sql` from those receipts, then apply it. No upload response, HEAD result, object metadata or Chart delivery response substitutes for the independent copy proof.
 4. Apply the narrow guest permission increment. Deploy the existing `supabase/functions/kg-ol2-chart-media/` package with `verify_jwt: true` and `KG_OL2_MEDIA_ENABLED=false`. Keep its own `getUser` checks and caller-scoped RPC authorization intact. Set `KG_OL2_MEDIA_ALLOWED_ORIGINS=https://celeritas7.github.io`; no URL path or wildcard is allowed.
-5. Verify native guest-token compatibility with the Edge gateway, then set `KG_OL2_MEDIA_ENABLED=true` and the single client `KG_OL2_ONLINE_MEDIA_ENABLED` flag to true. Confirm an assigned picture and both voices through the restricted account, plus an unavailable held picture and an out-of-scope denial. Preserve the existing token hook and all other feature flags.
+5. After the backend prerequisites and protected client checks pass, set `KG_OL2_MEDIA_ENABLED=true` and release the single client `KG_OL2_ONLINE_MEDIA_ENABLED` flag as true through the normal pull request process. Immediately verify native guest-token compatibility with the Edge gateway by confirming an assigned picture and both voices through the existing restricted account, plus an unavailable held picture and an out-of-scope denial. A disabled CORS preflight is not native-token evidence. On failure, turn the media gate off and investigate without disabling JWT verification or the token hook. Preserve all other feature flags.
 
 Current connector capabilities cover privileged SQL and Edge deployment but do not expose Storage object writes or custom Edge environment-variable changes. A supported authenticated Storage/configuration route must be available for those steps. Do not work around this by inserting Storage metadata, loosening registry privileges or deploying an installer endpoint. Do not ask for a server key in a public issue or commit.
 
