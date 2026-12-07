@@ -50,7 +50,25 @@ The guest keeps zero role memberships, zero direct table/column/sequence privile
 
 The overlay pins the installed function definitions, owners, execution attributes and ACLs before changing them. It preserves authenticated helper permissions needed for existing RLS. The current history-policy and write-guard definitions are checked as well. It takes the existing exclusive authorization gate so its change is serialized with managed grant changes, closure and saves. It refuses an unexpected predecessor or a repeated application rather than reinstalling historical SQL.
 
-Read-only hosted preflight confirmed the expected validator, lifecycle-read and quiz-save definitions, active Chart and word-quiz catalog entries, and the eight-RPC predecessor. The installed quiz-save body MD5 is `830ecb4bb200b389484a0a94539cf147`; it is unchanged by this release. The initial preflight found one active managed operator with Chart-only access. Backend installation and committed-state results are recorded below when completed.
+Read-only hosted preflight confirmed the expected validator, lifecycle-read and quiz-save definitions, active Chart and word-quiz catalog entries, and the eight-RPC predecessor. The installed quiz-save body MD5 is `830ecb4bb200b389484a0a94539cf147`; it is unchanged by this release. The initial preflight found one active managed operator with Chart-only access. The following checkpoint records the installation and current access state.
+
+### Backend prepared — 22:39 JST on 7 December 2026
+
+All **44 checks passed** on implementation commit `f89446ab72bdac31eb7512cd7a005a22f2ff0070` in [PR207](https://github.com/Celeritas7/KG_chart_new/pull/207). The actual PostgreSQL 17 job verified the complete eight → nine → eight boundary, both canonical feature sets, the existing eight-mode/500-answer API, caller-derived ownership, denied owner injection, current guest and pre-refresh authenticated-role behavior, history/progress isolation, closure/restoration and retained records after withdrawal.
+
+Migration `20261207133944_kg_restricted_word_quiz_release` then qualified the exact published forward and inverse against the installed contracts inside a nested transaction. It compared the complete three affected function records, deliberately rolled back that rehearsal, verified the original records again, and applied the same forward once. The recorded migration uses the platform's DDL migration API. The existing authorization gate serializes this operation; no application row values are changed by the release script.
+
+The applied forward file's SHA-256 is `9a5ff629544f591c537ced96376e7c35644c1039d5015db22d8cfd2e6df33f70`; the tested inverse is `0f83eb2258999ebebcb1db2883621d4cb70c99c2f320d9def76a41a2441026a9`. The installed validator body is `c3ada82207695ef84efe2e1e968a343d` and lifecycle projection is `5d31c3ea02a6842ec309cb69e1f08106`. The quiz-save body remains `830ecb4bb200b389484a0a94539cf147`.
+
+An independent read confirmed exactly **nine reachable RPCs**, zero guest role memberships, zero creatable non-system schemas, and zero direct relation, column or sequence privileges. The two altered functions retained their original owner, SECURITY DEFINER configuration and ACLs. Only the quiz RPC gained the guest EXECUTE entry. Existing security-advisory groups and affected counts were unchanged; this is a comparison with the existing project baseline, not a claim that the entire project has no advisory findings.
+
+### Concurrent sign-in checkpoint
+
+At 22:39:59 JST, after the migration, Auth recorded the designated learner's first Google sign-in. The existing token hook bound that identity to its designation. It did not create a managed learner binding. Read-only server admission checks returned **false** for that identity under both the guest and authenticated SQL roles. These are database-role checks, not a new native-JWT acceptance claim.
+
+The existing `auth.users` INSERT and UPDATE source audits, both in transaction `44098`, advanced the operator's permission revision from 2 to 3 and then 4. The operator remains active and ready with **only `chart`**, Marathi and the same four topics. Its administrator grant and lifecycle audits show no new replacement, activation or closure. This revision change came from the existing global authorization refresh on the sign-in, separately from the release migration. No quiz assignment was added, and designated-learner access remains inactive.
+
+The forward preflight expects the preceding eight-RPC state and must not be rerun after this successful installation. The tested inverse remains available subject to the all-profile Chart-only condition below. Client merge/deployment and native quiz acceptance remain separate pending steps.
 
 ## Withdrawal
 
