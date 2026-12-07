@@ -82,7 +82,7 @@ BEGIN
   OR f.prosecdef IS DISTINCT FROM e.definer OR f.proleakproof OR f.proisstrict
   OR f.provolatile::text IS DISTINCT FROM e.volatility OR f.prorettype<>e.return_type::regtype
   OR ARRAY(SELECT lower(setting) FROM unnest(f.proconfig) setting ORDER BY lower(setting))
-    IS DISTINCT FROM CASE WHEN e.utc THEN ARRAY['search_path=pg_catalog','timezone=utc'] ELSE ARRAY['search_path=pg_catalog'] END
+    IS DISTINCT FROM (CASE WHEN e.utc THEN ARRAY['search_path=pg_catalog','timezone=utc'] ELSE ARRAY['search_path=pg_catalog'] END)
   OR md5(f.prosrc) IS DISTINCT FROM e.digest THEN
    RAISE EXCEPTION 'Installed study helper drift: %',e.signature USING ERRCODE='55000';
   END IF;
