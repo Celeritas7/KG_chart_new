@@ -2135,6 +2135,8 @@
       const { user, signOut } = useAuth();
       const [showAuthModal, setShowAuthModal] = useState(false);
       const [showUserMenu, setShowUserMenu] = useState(false);
+      const [showSettings,setShowSettings] = useState(false);
+      const settingsButton = React.useRef(null);
 
       const views = [
         { id: 'chart', icon: '📊', label: 'Chart' },
@@ -2156,7 +2158,7 @@
                   </div>
                 </div>
 
-                <div className={onlineChart ? "flex flex-wrap items-center gap-2 min-w-0" : "flex items-center gap-3"}>
+                <div className={onlineChart ? "flex flex-wrap items-center gap-3 min-w-0" : "flex items-center gap-3"}>
                   {meaning && !onlineChart && (
                     <button onClick={() => onToggleMeanings(!meaningsInEnglish)}
                       title={meaningsInEnglish ? `Meanings in English (tap for ${meaning.name})` : `Meanings in ${meaning.name} (tap for English)`}
@@ -2175,20 +2177,21 @@
                     ))}
                   </select>}
 
-                  {onlineChart ? (
-                    <div className="flex flex-wrap items-center gap-2">
-                      <button type="button" className="px-3 py-2 bg-white/20 rounded-lg border border-white/30 hover:bg-white/30 text-sm" onClick={onlineChart.onRefresh}>Refresh access</button>
-                      <button type="button" className="px-3 py-2 bg-white/20 rounded-lg border border-white/30 hover:bg-white/30 text-sm" onClick={onlineChart.onSignOut}>Sign out</button>
-                    </div>
-                  ) : user ? (
+                  {user ? (
                     <div className="flex items-center gap-2">
-                      {user.id === ADMIN_USER_ID && (
+                      {onlineChart ? (
+                        <button ref={settingsButton} type="button" aria-label="Settings" title="Settings"
+                          className="w-10 h-10 min-h-11 min-w-11 bg-white/20 rounded-full flex items-center justify-center hover:bg-white/30 transition-all relative"
+                          onClick={()=>{setShowUserMenu(false);setShowSettings(true);}}>
+                          ⚙️{onlineChart.settingsAttention && <span aria-hidden="true" className="absolute top-0 right-0 w-3 h-3 rounded-full bg-amber-400"/>}
+                        </button>
+                      ) : user.id === ADMIN_USER_ID && (
                         <a href="./kg-chart-admin.html" target="_blank" rel="noopener noreferrer"
                           className="w-10 h-10 bg-white/20 rounded-full flex items-center justify-center hover:bg-white/30 transition-all hover:rotate-90 duration-300"
                           title="Admin Panel">⚙️</a>
                       )}
                     <div className="relative">
-                      <button onClick={() => setShowUserMenu(!showUserMenu)}
+                      <button onClick={() => setShowUserMenu(!showUserMenu)} aria-label={onlineChart ? "Account" : undefined} aria-expanded={onlineChart ? showUserMenu : undefined}
                         className="w-10 h-10 bg-white/20 rounded-full flex items-center justify-center hover:bg-white/30">👤</button>
                       {showUserMenu && (
                         <div className="absolute right-0 top-12 w-48 bg-white rounded-xl shadow-xl py-2 z-50">
@@ -2196,8 +2199,10 @@
                             <p className="text-sm text-gray-500">Signed in as</p>
                             <p className="text-sm font-medium text-gray-900 truncate">{user.email}</p>
                           </div>
-                          <button onClick={() => { signOut(); setShowUserMenu(false); }}
-                            className="w-full px-4 py-2 text-left text-sm text-red-600 hover:bg-red-50">Sign Out</button>
+                          {onlineChart && <button type="button" onClick={()=>{setShowUserMenu(false);onlineChart.onRefresh();}}
+                            className="w-full px-4 py-2 text-left text-sm text-gray-700 hover:bg-gray-50">Refresh access</button>}
+                          <button onClick={() => { if(onlineChart)onlineChart.onSignOut();else signOut();setShowUserMenu(false); }}
+                            className="w-full px-4 py-2 text-left text-sm text-red-600 hover:bg-red-50">{onlineChart?'Sign out':'Sign Out'}</button>
                         </div>
                       )}
                     </div>
@@ -2211,18 +2216,19 @@
 
               <div className="flex gap-2 mt-4 overflow-x-auto scrollbar-hide pb-1">
                 {views.map(view => (
-                  <button key={view.id} onClick={() => onViewChange(view.id)}
+                  <button key={view.id} aria-label={onlineChart ? view.label : undefined} onClick={() => onViewChange(view.id)}
                     className={`px-4 py-2 rounded-lg font-medium transition-all flex items-center gap-2 whitespace-nowrap ${
                       activeView === view.id ? 'bg-white text-jade-700 shadow-md' : 'bg-white/20 hover:bg-white/30'
                     }`}>
                     <span>{view.icon}</span>
-                    <span className={onlineChart ? "inline" : "hidden sm:inline"}>{view.label}</span>
+                    <span className="hidden sm:inline">{view.label}</span>
                   </button>
                 ))}
               </div>
             </div>
           </header>
-          {showAuthModal && <AuthModal onClose={() => setShowAuthModal(false)} />}
+          {onlineChart && <OL2PersonalSettings open={showSettings} onClose={()=>{setShowSettings(false);settingsButton.current?.focus();}}>{onlineChart.settings}</OL2PersonalSettings>}
+          {showAuthModal && !onlineChart && <AuthModal onClose={() => setShowAuthModal(false)} />}
         </>
       );
     }
@@ -2300,79 +2306,105 @@
       );
     }
 
-    // Presentation only. Every action and object URL belongs to the current
-    // verified Chart controller; this component never loads legacy media.
-    function OL2ChartWordMedia({ word, colourCode, media, showAudioPrefs, prefPlayback, preferredVoice,
-      onOpen, onClose, onError, onBindAudio, onPreferredPlay, children }) {
-      const pictureAction = React.useRef(null);
-      const picture = media?.image?.word === word ? media.image : null;
-      const audio = media?.audio?.word === word ? media.audio : null;
-      const voiceLabel = voice => voice === 'm' ? 'Male' : 'Female';
-      const voiceButtonClass = 'min-h-11 min-w-0 rounded-lg px-2 py-2 text-xs font-medium flex items-center justify-center gap-1 bg-jade-50 text-jade-700 hover:bg-jade-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-jade-600 disabled:opacity-50';
-      return (
-        <div data-ol2-word-media={word.id} role="group" aria-label={'Picture and pronunciation for ' + word.native_text}>
-          <ChartWordVisual>
-            {colourCode ? <div data-ol2-colour-swatch aria-hidden="true" className="w-full h-full border border-gray-200" style={{backgroundColor:colourCode}} /> :
-              <div className="relative w-full h-full min-w-0 flex items-center justify-center" data-ol2-media-kind="image" data-ol2-media-state={picture?.state || 'idle'}>
-                {!picture ? <button ref={pictureAction} type="button" aria-label="Show picture" onClick={()=>onOpen('image',null)}
-                  className="w-full h-full min-h-11 rounded-lg border border-dashed border-gray-300 text-gray-500 hover:bg-jade-50 hover:text-jade-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-jade-600 flex flex-col items-center justify-center gap-2">
-                  <span aria-hidden="true" className="text-4xl opacity-60">📷</span><span className="text-xs font-medium">Show picture</span>
-                </button> : <>
-                  <button ref={pictureAction} type="button" aria-label="Close picture" title="Close picture" onClick={()=>onClose('image')}
-                    className="absolute top-0 right-0 z-10 min-w-11 min-h-11 rounded-full bg-white/95 shadow-sm text-gray-600 hover:bg-gray-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-jade-600">✕</button>
-                  {picture.state === 'loading' && <p role="status" className="text-sm text-center text-gray-500 px-2">Loading picture…</p>}
-                  {picture.state === 'unavailable' && <div className="w-full pt-9 space-y-1 text-center">
-                    <p role="status" className="text-xs text-gray-500">Picture unavailable.</p>
-                    <button type="button" aria-label="Retry picture" onClick={()=>{onOpen('image',null);pictureAction.current?.focus();}}
-                      className="min-h-11 rounded-lg px-2 text-xs font-medium text-jade-700 hover:bg-jade-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-jade-600">Retry picture</button>
-                  </div>}
-                  {picture.state === 'ready' && <img key={picture.url} src={picture.url} alt={word.english_text}
-                    className="max-w-full max-h-full object-contain" onError={()=>onError(picture)} />}
-                </>}
-              </div>}
-          </ChartWordVisual>
-          {children}
-          <div data-ol2-audio-controls className="border-t border-gray-100 p-3 space-y-2 min-w-0">
-            <div className="grid grid-cols-2 gap-2">
-              {showAudioPrefs ? <>
-                <button type="button" data-ol2-preferred-play className={voiceButtonClass} disabled={!prefPlayback}
-                  onClick={()=>onPreferredPlay(false)}>
-                  <span aria-hidden="true">🔊</span><span>Play pronunciation{preferredVoice?' · '+voiceLabel(preferredVoice):''}</span>
-                </button>
-                <button type="button" data-ol2-other-play className={voiceButtonClass} disabled={!prefPlayback}
-                  onClick={()=>onPreferredPlay(true)}>
-                  <span aria-hidden="true">🔊</span><span>Other voice{preferredVoice?' · '+voiceLabel(preferredVoice==='m'?'f':'m'):''}</span>
-                </button>
-              </> : ['m','f'].map(voice=><button key={voice} type="button" className={voiceButtonClass}
-                aria-label={voiceLabel(voice)+' audio'} aria-pressed={audio?.voice===voice && audio.state==='ready'}
-                onClick={()=>onOpen('audio',voice)}>
-                <span aria-hidden="true">🔊</span><span>{voiceLabel(voice)}</span>
-              </button>)}
-            </div>
-            {audio && <div className="space-y-2 min-w-0" data-ol2-media-kind="audio" data-ol2-media-state={audio.state}>
-              <div className="flex flex-wrap items-center justify-between gap-1">
-                <p className="text-xs text-gray-600">{voiceLabel(audio.voice)} pronunciation</p>
-                <button type="button" aria-label="Stop audio" onClick={()=>onClose('audio')}
-                  className="min-w-11 min-h-11 rounded-lg px-2 text-xs font-medium text-jade-700 hover:bg-jade-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-jade-600">Stop</button>
-              </div>
-              {audio.state === 'loading' && <p role="status" className="text-xs text-gray-500">Loading audio…</p>}
-              {audio.state === 'unavailable' && <p role="status" className="text-xs text-gray-500">Audio unavailable. Tap a voice to retry.</p>}
-              {audio.state === 'ready' && <audio key={audio.url} src={audio.url} controls autoPlay className="max-w-full w-full min-w-0"
-                aria-label={voiceLabel(audio.voice)+' pronunciation for '+word.native_text}
-                ref={element=>onBindAudio(audio,element)} onError={()=>onError(audio)} />}
-            </div>}
-          </div>
+    // Restricted presentation slots use only current-view verified media.
+    function OL2PersonalSettings({open,onClose,children}) {
+      const dialog=React.useRef(null);
+      useEffect(()=>{
+        const node=dialog.current;if(!node)return;
+        if(open&&!node.open)node.showModal();
+        else if(!open&&node.open)node.close();
+      },[open]);
+      return <dialog ref={dialog} onCancel={event=>{event.preventDefault();onClose();}}
+        aria-label="Settings" className="m-auto w-[calc(100%_-_2rem)] max-w-lg max-h-[85vh] overflow-auto rounded-3xl bg-white text-gray-800 p-6 shadow-2xl backdrop:bg-black/60">
+        <div className="flex items-center justify-between gap-3 mb-5">
+          <h2 className="text-xl font-bold">Settings</h2>
+          <button type="button" aria-label="Close settings" onClick={onClose} className="min-h-11 min-w-11 rounded-full bg-gray-100 hover:bg-gray-200">✕</button>
         </div>
-      );
+        <div className="space-y-5">{children}</div>
+      </dialog>;
     }
 
-    function VocabCard({ item, topicId, rating, onRate, onClick, showEnglish, fontClass, flagMode, flagSelected, languageCode }) {
+    function OL2ChartPicture({word,entry,view,automatic,onRequest,onError}) {
+      const anchor=React.useRef(null),request=React.useRef(onRequest);
+      request.current=onRequest;
+      useEffect(()=>{
+        if(!automatic||!anchor.current)return;
+        if(typeof IntersectionObserver!=='function'){request.current(false);return;}
+        const observer=new IntersectionObserver(items=>{
+          if(items.some(item=>item.isIntersecting)){observer.disconnect();request.current(false);}
+        },{rootMargin:'120px'});
+        observer.observe(anchor.current);
+        return ()=>observer.disconnect();
+      },[word,view,automatic]);
+      return <div ref={anchor} className="w-full h-full min-w-0 flex items-center justify-center"
+        data-ol2-media-kind="image" data-ol2-media-state={entry?.state||'idle'}>
+        {entry?.state==='ready' ? <img key={entry.url} src={entry.url} alt={word.english_text}
+          className="max-w-full max-h-full object-contain" onError={()=>onError(entry)}/> :
+          <button type="button" disabled={entry?.state==='loading'} title={entry?.state==='loading'?'Loading picture':entry?.state==='unavailable'?(entry.notice||'Picture unavailable — retry'):'Load picture'}
+            aria-label={entry?.state==='unavailable'?'Retry picture':entry?.state==='loading'?'Loading picture':'Load picture'}
+            onClick={event=>{event.stopPropagation();onRequest(true);}}
+            className="min-w-11 min-h-11 text-5xl opacity-50 hover:opacity-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-jade-600">📷</button>}
+      </div>;
+    }
+
+    function OL2ChartSpeaker({word,audio,enabled,voice,onPlay,onBind,onError,onPlayback,large=false}) {
+      const entry=audio?.word===word?audio:null;
+      const label=entry?.state==='loading'?'Stop loading audio':entry?.playing?'Stop audio':'Play audio';
+      return <>
+        <button type="button" aria-label={label} title={label+(voice?' · '+(voice==='m'?'Male':'Female'):'')}
+          disabled={!enabled} onClick={event=>{event.stopPropagation();onPlay();}}
+          data-ol2-preferred-play
+          className={`inline-flex items-center justify-center rounded-full transition-all bg-jade-50 text-jade-700 hover:bg-jade-100 disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-jade-600 ${large?'w-11 h-11 text-xl':'min-w-11 min-h-11 text-sm'} ${entry?.playing?'!bg-jade-600 !text-white':entry?.state==='loading'?'animate-pulse':''}`}>
+          {entry?.playing||entry?.state==='loading'?'⏹':enabled?'🔊':'🔇'}
+        </button>
+        {!large && entry?.state==='ready' && <audio key={entry.url} src={entry.url} autoPlay
+          aria-label={'Pronunciation for '+word.native_text} className="sr-only"
+          ref={element=>onBind(entry,element)} onError={()=>onError(entry)}
+          onPlay={()=>onPlayback(entry,true)} onPause={()=>onPlayback(entry,false)} onEnded={()=>onPlayback(entry,false)}/>}
+        {!large && entry?.state==='unavailable' && <span className="sr-only" role="status">Audio unavailable. Tap the speaker to retry.</span>}
+      </>;
+    }
+
+    function OL2ChartWordDetail({word,hint,meaning,showEnglish,languageCode,fontClass,colour,picture,speaker,onClose}) {
+      const dialog=React.useRef(null);
+      useEffect(()=>{const node=dialog.current;if(node&&!node.open)node.showModal();return()=>{if(node?.open)node.close();};},[]);
+      return <dialog ref={dialog} aria-label="Word details" onCancel={event=>{event.preventDefault();onClose();}}
+        className="m-auto max-w-lg w-[calc(100%_-_2rem)] max-h-[90vh] overflow-y-auto p-8 rounded-3xl bg-white text-gray-800 shadow-2xl backdrop:bg-black/60">
+        <div className="text-center">
+          <div className="w-36 h-36 mx-auto mb-6 flex items-center justify-center bg-gray-50 rounded-2xl border">
+            {colour?<div className="w-24 h-24 rounded-xl shadow-lg" style={{backgroundColor:colour}}/>:
+              picture?.state==='ready'?<img src={picture.url} alt={word.english_text} className="max-w-full max-h-full object-contain"/>:<span className="text-5xl opacity-50">📷</span>}
+          </div>
+          <h2 lang={languageCode} className={`text-4xl font-bold text-gray-800 mb-2 ${fontClass}`}>{word.native_text}</h2>
+          <div className="mb-3 flex justify-center">{speaker}</div>
+          <div className="mb-3 text-2xl text-blue-600 font-devanagari">{hint}</div>
+          {showEnglish && <div className="text-xl text-gray-600 mb-8">{meaning}</div>}
+          <button type="button" onClick={onClose} className="min-h-11 px-5 py-2 rounded-xl bg-gray-100 hover:bg-gray-200 font-medium">Close</button>
+        </div>
+      </dialog>;
+    }
+
+    function ChartToolbar({children,end}) {
+      return <div className="flex items-center justify-between mb-4 bg-white rounded-xl p-3 shadow-sm">
+        <div className="flex items-center gap-3 flex-wrap">{children}</div>
+        <div className="flex items-center gap-3">{end}</div>
+      </div>;
+    }
+
+    function ChartCardGrid({children,autoplay=false,online=false}) {
+      return <div data-ol2-chart-grid={online?'':undefined} className={`grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3 ${autoplay?'pb-48':''}`}>{children}</div>;
+    }
+
+    function VocabCard({ item, topicId, rating, onRate, onClick, showEnglish, fontClass, flagMode, flagSelected, languageCode, onlineChart = null }) {
       const [imageError, setImageError] = useState(false);
       const currentRating = getRatingById(rating);
       const colorCode = item.extra_data?.colorCode;
+      const CardTag=onlineChart?'article':'div';
 
       return (
-        <div onClick={onClick}
+        <CardTag onClick={onClick} data-ol2-word-media={onlineChart?item.id:undefined}
+          tabIndex={onlineChart?0:undefined} aria-label={onlineChart?item.translation?.native_text:undefined}
+          onKeyDown={onlineChart?e=>{if(e.target===e.currentTarget&&(e.key==='Enter'||e.key===' ')){e.preventDefault();onClick?.();}}:undefined}
           className={`bg-white rounded-xl shadow-md hover:shadow-xl transition-all cursor-pointer group relative overflow-hidden ${
             flagMode ? (flagSelected ? 'border-2 border-red-500 ring-2 ring-red-200' : 'border-2 border-dashed border-gray-300 hover:border-red-400') : 'border border-gray-100'
           }`}>
@@ -2383,19 +2415,21 @@
               {flagSelected ? '✓' : '🚩'}
             </div>
           )}
-          {!flagMode && (
+          {!flagMode && (onlineChart ? (
+            <div className="absolute top-2 left-2 z-10">{onlineChart.speaker}</div>
+          ) : (
             <div className="absolute top-2 left-2 z-10">
               <SpeakButton text={item.translation?.native_text} lang={languageCode} size="sm" resource={{ type: "word_audio", id: item.id, topicId, language: languageCode }} />
             </div>
-          )}
-          {currentRating && !flagMode && (
+          ))}
+          {currentRating && !flagMode && !onlineChart && (
             <div className={`absolute top-2 right-2 w-7 h-7 rounded-full ${currentRating.color} text-white text-sm flex items-center justify-center z-10 shadow-md`}>
               {currentRating.emoji}
             </div>
           )}
 
           <ChartWordVisual>
-            {colorCode ? (
+            {onlineChart ? onlineChart.visual : colorCode ? (
               <div className="w-16 h-16 rounded-xl shadow-inner border-2 border-gray-200" style={{ backgroundColor: colorCode }} />
             ) : imageError || !item.image_filename ? (
               <div className="text-5xl opacity-50">{item.extra_data?.content_type === 'person_name' ? '👤' : '📷'}</div>
@@ -2408,7 +2442,7 @@
           <ChartWordText nativeText={item.translation?.native_text} hint={item.translation?.devanagari}
             meaning={item.display_text} showEnglish={showEnglish} fontClass={fontClass} />
 
-          {!flagMode && (
+          {!flagMode && !onlineChart && (
           <div className="absolute bottom-0 left-0 right-0 bg-white/95 border-t border-gray-200 p-2 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity">
             <div className="flex justify-center gap-1">
               {RATINGS.map((r) => (
@@ -2420,7 +2454,8 @@
             </div>
           </div>
           )}
-        </div>
+          {onlineChart?.children}
+        </CardTag>
       );
     }
 
@@ -3392,8 +3427,13 @@
             </div>
           )}
 
-          <div className="flex items-center justify-between mb-4 bg-white rounded-xl p-3 shadow-sm">
-            <div className="flex items-center gap-3 flex-wrap">
+          <ChartToolbar end={<>
+              <div className="text-sm text-gray-500">{flagMode && flaggedIds.size > 0 ? <span className="text-red-500 font-semibold">{flaggedIds.size} selected · </span> : ''}{vocabulary.length} items</div>
+              {user && user.id === ADMIN_USER_ID && !flagMode && (
+                <button onClick={() => setShowAddWord(true)}
+                  className="w-8 h-8 rounded-lg bg-jade-600 text-white flex items-center justify-center hover:bg-jade-700 transition shadow-sm text-lg font-bold" title="Add new word">+</button>
+              )}
+            </>}>
               <label className="flex items-center gap-2 cursor-pointer">
                 <input type="checkbox" checked={showEnglish} onChange={(e) => onToggleEnglish(e.target.checked)}
                   className="w-5 h-5 rounded border-gray-300 text-jade-600" />
@@ -3419,15 +3459,7 @@
                   <button onClick={deselectAll} className="px-2 py-1 rounded-lg text-xs font-medium bg-gray-100 text-gray-600 hover:bg-gray-200 transition">Deselect All</button>
                 </>
               )}
-            </div>
-            <div className="flex items-center gap-3">
-              <div className="text-sm text-gray-500">{flagMode && flaggedIds.size > 0 ? <span className="text-red-500 font-semibold">{flaggedIds.size} selected · </span> : ''}{vocabulary.length} items</div>
-              {user && user.id === ADMIN_USER_ID && !flagMode && (
-                <button onClick={() => setShowAddWord(true)}
-                  className="w-8 h-8 rounded-lg bg-jade-600 text-white flex items-center justify-center hover:bg-jade-700 transition shadow-sm text-lg font-bold" title="Add new word">+</button>
-              )}
-            </div>
-          </div>
+          </ChartToolbar>
 
           {flagMode && (
             <div className="mb-4 bg-red-50 border border-red-200 rounded-xl p-3 text-sm text-red-700 flex items-center gap-2">
@@ -3436,7 +3468,7 @@
             </div>
           )}
 
-          <div className={`grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3 ${ap.open ? 'pb-48' : ''}`}>
+          <ChartCardGrid autoplay={ap.open}>
             {vocabulary.map((item, i) => (
               <div key={item.id} id={`chart-card-${item.id}`}
                 className={`rounded-xl transition-all ${ap.current?.id === item.id ? 'ring-4 ring-jade-400 ring-offset-2 scale-[1.03]' : ''}`}>
@@ -3445,7 +3477,7 @@
                   showEnglish={showEnglish} fontClass={fontClass} flagMode={flagMode} flagSelected={flaggedIds.has(item.id)} languageCode={languageCode} />
               </div>
             ))}
-          </div>
+          </ChartCardGrid>
 
           {ap.open && !flagMode && (
             <div className="fixed bottom-0 left-0 right-0 bg-white/95 backdrop-blur-sm border-t border-jade-200 shadow-lg z-40 px-4 py-3">
@@ -9371,6 +9403,10 @@
     // OL-2-P1: assigned lesson navigation, not earned progression.
     const KG_OL2_ONLINE_PATH_ENABLED = true;
     const OL2_MEDIA_MAX_BYTES = 5242880;
+    // A deliberate lesson-wide picture request, never automatic prefetch.
+    const OL2_GALLERY_MAX_WORDS = 24;
+    const OL2_GALLERY_MAX_BYTES = 24 * 1024 * 1024;
+    const OL2_GALLERY_WORKERS = 2;
     const ol2MediaUnavailable = () => { throw Error('unavailable'); };
     const ol2MediaDenied = () => { throw Error('denied'); };
     function ol2MediaProof(value, owner, request) {
@@ -9621,26 +9657,15 @@
     // own current frame; refreshing, switching selection, sign-out and auth
     // transitions invalidate all prior work. Nothing is saved to browser storage.
     // Restricted learner presentation helpers.
-    function OL2AudioPreferences({ phase, voice, muted, notice, children }) {
-      const [expanded,setExpanded] = React.useState(false);
-      React.useEffect(() => {
-        if (phase==='error' || phase==='uncertain' || notice) setExpanded(true);
-      },[phase,notice]);
-      const summary = phase==='ready' ? voice+' voice · '+(muted?'Muted':'Sound on') :
-        phase==='saving' ? 'Saving settings…' : phase==='uncertain' ? 'Save not confirmed' :
-        phase==='error' ? 'Audio unavailable' : 'Checking settings…';
-      return <section aria-label="Audio preferences" data-ol2-audio-prefs data-ol2-audio-prefs-state={phase}>
-        <details data-ol2-audio-settings open={expanded} onToggle={event=>setExpanded(event.currentTarget.open)}
-          className="group rounded-xl border border-gray-200 bg-white">
-          <summary data-ol2-audio-summary aria-label="Audio preferences" aria-describedby="ol2-audio-summary-status"
-            className="min-h-[44px] cursor-pointer list-none rounded-xl px-4 py-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-jade-600 focus-visible:ring-offset-2 [&::-webkit-details-marker]:hidden">
-            <span aria-hidden="true" className="text-jade-700">♫</span>
-            <span className="font-semibold text-gray-800">Audio<span className="hidden sm:inline"> preferences</span></span>
-            <span id="ol2-audio-summary-status" data-ol2-audio-summary-current role="status" className="text-gray-500">{summary}</span>
-            <span aria-hidden="true" className="ml-auto text-gray-400 transition-transform group-open:rotate-180">⌄</span>
-          </summary>
-          <div className="border-t border-gray-100 p-4 space-y-3">{children}</div>
-        </details>
+    function OL2AudioPreferences({phase,voice,muted,notice,children}) {
+      const summary=phase==='ready'?voice+' voice · '+(muted?'Muted':'Sound on'):
+        phase==='saving'?'Saving settings…':phase==='uncertain'?'Save not confirmed':
+        phase==='error'?'Audio unavailable':'Checking settings…';
+      return <section aria-label="Audio preferences" data-ol2-audio-prefs data-ol2-audio-prefs-state={phase}
+        className="space-y-3">
+        <h3 className="font-semibold">Audio preferences</h3>
+        <p data-ol2-audio-summary-current role="status" className="text-sm text-gray-500">{summary}</p>
+        {children}
       </section>;
     }
     // End restricted learner presentation helpers.
@@ -9656,8 +9681,11 @@
       const quizResultRef = React.useRef(null);
       const [frame,setFrame] = useState(null);
       const [showEnglish,setShowEnglish] = useState(true);
+      const [tabChoice,setTabChoice]=useState('chart');
+      const [flagChoice,setFlagChoice]=useState(null);
+      const [detailChoice,setDetailChoice]=useState(null);
       const [,setConverterReady] = useState(false);
-      useEffect(() => { setShowEnglish(true); },[owner]);
+      useEffect(() => { setShowEnglish(true);setTabChoice('chart');setFlagChoice(null);setDetailChoice(null); },[owner]);
       useEffect(() => {
         let active=true;
         // Existing converter modules are already loading at app startup.
@@ -9671,7 +9699,7 @@
       const [flagFrame,setFlagFrame] = useState(null);
       const [quizFrame,setQuizFrame] = useState(null);
       React.useLayoutEffect(() => {
-        const c = {view:null,media:{image:null,audio:null},rating:null,audioPrefs:null,flag:null,quiz:null};
+        const c = {view:null,media:{image:null,audio:null},gallery:null,rating:null,audioPrefs:null,flag:null,quiz:null};
         const prefsEnabled=KG_OL2_ONLINE_AUDIO_PREFS_ENABLED && KG_OL2_ONLINE_MEDIA_ENABLED;
         controller.current = c;
         let sequence = 0, disposed = false, catalog = null;
@@ -9692,7 +9720,21 @@
           }
           if (entry.url) { URL.revokeObjectURL(entry.url); entry.url = null; }
         };
+        const releaseGalleryEntry = (gallery,entry) => {
+          if (!entry) return;
+          gallery.bytes -= entry.byteSize || 0;
+          entry.byteSize = 0;
+          releaseMedia(entry);
+        };
+        const clearGallery = () => {
+          const gallery=c.gallery; c.gallery=null;
+          if (!gallery) return;
+          gallery.queue.length=0;
+          for (const entry of gallery.entries.values()) releaseGalleryEntry(gallery,entry);
+          gallery.entries.clear();
+        };
         const clearMedia = () => {
+          clearGallery();
           for (const kind of ['image','audio']) {
             const entry = c.media[kind]; c.media[kind] = null; releaseMedia(entry);
           }
@@ -10243,24 +10285,42 @@
           const preferred=c.audioPrefs.baseline.voice;
           void c.openMedia(view,word,'audio',other?(preferred==='m'?'f':'m'):preferred);
         };
-        // Slots are deliberately bounded: one image and one audio in memory.
+        // Current-lesson pictures load near the viewport with a bounded queue.
+        // Longer lessons retain individual picture access. One independent
+        // audio slot is preserved. Nothing is persisted.
+        const galleryEligible = view => KG_OL2_ONLINE_MEDIA_ENABLED &&
+          actionCurrent(view) && !c.quiz && view.topic!=='colours' &&
+          !!view.lesson?.words.length && view.lesson.words.length<=OL2_GALLERY_MAX_WORDS;
         const mediaCurrent = (view,entry) => KG_OL2_ONLINE_MEDIA_ENABLED &&
           actionCurrent(view) && !c.quiz && view.lesson && entry.view === view &&
-          c.media[entry.kind] === entry && !entry.abort.signal.aborted &&
+          (entry.gallery ? c.gallery===entry.gallery && entry.gallery.entries.get(entry.word.id)===entry :
+            c.media[entry.kind]===entry) && !entry.abort.signal.aborted &&
           (entry.kind!=='audio' || audioPrefsCanPlay(view)) &&
           view.lesson.words.some(w => w.id === entry.word.id && w === entry.word);
         const mediaUpdate = view => {
-          if (actionCurrent(view)) setMediaFrame({view,image:c.media.image,audio:c.media.audio});
+          if (actionCurrent(view)) setMediaFrame({view,image:c.media.image,audio:c.media.audio,
+            gallery:c.gallery ? new Map(c.gallery.entries) : null});
         };
-        c.closeMedia = (view,kind) => {
+        c.closeMedia = (view,kind,word) => {
           if (!KG_OL2_ONLINE_MEDIA_ENABLED || !actionCurrent(view) || !['image','audio'].includes(kind)) return;
-          const entry = c.media[kind]; c.media[kind] = null; releaseMedia(entry);
+          if (kind==='image' && c.gallery) {
+            const gallery=c.gallery,entry=gallery.entries.get(word?.id);
+            if (!entry || entry.word!==word) return;
+            gallery.entries.delete(word.id);
+            gallery.queue=gallery.queue.filter(queued=>queued!==entry);
+            releaseGalleryEntry(gallery,entry);
+          } else {
+            const entry = c.media[kind]; c.media[kind] = null; releaseMedia(entry);
+          }
           mediaUpdate(view);
         };
-        c.mediaError = (view,entry) => {
+        c.mediaError = (view,entry,notice) => {
           if (!mediaCurrent(view,entry)) return;
-          releaseMedia(entry);
-          c.media[entry.kind] = {...entry,abort:new AbortController(),state:'unavailable'};
+          const gallery=entry.gallery;
+          if (gallery) releaseGalleryEntry(gallery,entry); else releaseMedia(entry);
+          const unavailable={...entry,abort:new AbortController(),state:'unavailable',notice};
+          if (gallery) gallery.entries.set(entry.word.id,unavailable);
+          else c.media[entry.kind]=unavailable;
           mediaUpdate(view);
         };
         c.bindAudio = (view,entry,element) => {
@@ -10270,15 +10330,10 @@
           if (!mediaCurrent(view,entry)) { element.pause(); element.removeAttribute('src'); element.load(); return; }
           entry.element = element;
         };
-        c.openMedia = async (view,word,kind,voice) => {
-          if (!KG_OL2_ONLINE_MEDIA_ENABLED || !actionCurrent(view) || c.quiz ||
-              !view.lesson?.words.includes(word) ||
-              word.language_code !== view.language || word.topic_id !== view.topic ||
-              (kind==='audio' && !audioPrefsCanPlay(view)) ||
-              !((kind === 'image' && voice === null) || (kind === 'audio' && ['m','f'].includes(voice)))) return;
-          const old = c.media[kind]; c.media[kind] = null; releaseMedia(old);
-          const entry = {view,word,kind,voice,abort:new AbortController(),state:'loading',url:null,element:null};
-          c.media[kind] = entry; mediaUpdate(view);
+        const makeMediaEntry = (view,word,kind,voice,gallery=null) =>
+          ({view,word,kind,voice,gallery,abort:new AbortController(),state:'loading',url:null,element:null,byteSize:0});
+        const loadMediaEntry = async (view,entry) => {
+          const {word,kind,voice,gallery}=entry;
           const checkMedia = () => { if (!mediaCurrent(view,entry)) ol2MediaUnavailable(); };
           const request = {permission_revision:view.catalog.permission_revision,language_code:view.language,
             topic_id:view.topic,word_id:word.id,kind,voice};
@@ -10286,7 +10341,12 @@
             const blob = await ol2ChartLoadMedia({client:supabase,projectUrl:SUPABASE_URL,anonKey:SUPABASE_ANON_KEY,
               owner,request,signal:entry.abort.signal,check:checkMedia});
             checkMedia();
+            if (gallery && gallery.bytes+blob.size>OL2_GALLERY_MAX_BYTES) {
+              c.mediaError(view,entry,'Picture limit reached for this lesson.');
+              return;
+            }
             entry.url = URL.createObjectURL(blob);
+            if (gallery) { entry.byteSize=blob.size; gallery.bytes+=blob.size; }
             entry.state = 'ready';
             mediaUpdate(view);
           } catch (error) {
@@ -10294,6 +10354,76 @@
             if (error?.message === 'denied') { void refresh(); return; }
             c.mediaError(view,entry);
           }
+        };
+        const pumpGallery = gallery => {
+          if (c.gallery!==gallery || !galleryEligible(gallery.view)) return;
+          while (gallery.running<OL2_GALLERY_WORKERS && gallery.queue.length) {
+            const entry=gallery.queue.shift();
+            if (!mediaCurrent(gallery.view,entry)) continue;
+            ++gallery.running;
+            void loadMediaEntry(gallery.view,entry).finally(()=>{
+              --gallery.running;
+              pumpGallery(gallery);
+            });
+          }
+        };
+        const queuePicture = (view,word,gallery) => {
+          if (gallery!==c.gallery || !galleryEligible(view) || !view.lesson.words.includes(word)) return;
+          const prior=gallery.entries.get(word.id);
+          if (prior && prior.state!=='unavailable') return;
+          releaseGalleryEntry(gallery,prior);
+          const entry=makeMediaEntry(view,word,'image',null,gallery);
+          gallery.entries.set(word.id,entry);
+          gallery.queue.push(entry);
+        };
+        c.requestPicture = (view,word,retry=false) => {
+          if (!galleryEligible(view) || !view.lesson.words.includes(word) ||
+              word.language_code!==view.language || word.topic_id!==view.topic) return;
+          let gallery=c.gallery;
+          if(!gallery){
+            releaseMedia(c.media.image);c.media.image=null;
+            gallery={view,entries:new Map(),queue:[],running:0,bytes:0};c.gallery=gallery;
+          }
+          const prior=gallery.entries.get(word.id);
+          if(prior && (!retry || prior.state!=='unavailable'))return;
+          queuePicture(view,word,gallery);
+          mediaUpdate(view);pumpGallery(gallery);
+        };
+        c.suspendChartMedia = view => {
+          if(!actionCurrent(view))return;
+          clearMedia();mediaUpdate(view);
+        };
+        c.wordAudioPlayback = (view,entry,playing) => {
+          if(!mediaCurrent(view,entry) || entry.kind!=='audio' || !!entry.playing===playing)return;
+          entry.playing=playing;mediaUpdate(view);
+        };
+        c.toggleWordAudio = (view,word) => {
+          if(!actionCurrent(view) || c.quiz || !view.lesson?.words.includes(word) || !audioPrefsCanPlay(view))return;
+          const voice=prefsEnabled?c.audioPrefs.baseline.voice:'f';
+          const entry=c.media.audio;
+          if(entry?.word===word && entry.voice===voice){
+            if(entry.state==='loading'||entry.playing){c.closeMedia(view,'audio',word);return;}
+            if(entry.state==='ready' && entry.element){
+              if(entry.element.ended)entry.element.currentTime=0;
+              void entry.element.play().catch(()=>{});return;
+            }
+          }
+          void c.openMedia(view,word,'audio',voice);
+        };
+        c.openMedia = async (view,word,kind,voice) => {
+          if (!KG_OL2_ONLINE_MEDIA_ENABLED || !actionCurrent(view) || c.quiz ||
+              !view.lesson?.words.includes(word) ||
+              word.language_code !== view.language || word.topic_id !== view.topic ||
+              (kind==='audio' && !audioPrefsCanPlay(view)) ||
+              !((kind === 'image' && voice === null) || (kind === 'audio' && ['m','f'].includes(voice)))) return;
+          if (kind==='image' && c.gallery) {
+            queuePicture(view,word,c.gallery); mediaUpdate(view); pumpGallery(c.gallery);
+            return;
+          }
+          const old = c.media[kind]; c.media[kind] = null; releaseMedia(old);
+          const entry=makeMediaEntry(view,word,kind,voice);
+          c.media[kind] = entry; mediaUpdate(view);
+          await loadMediaEntry(view,entry);
         };
         c.pickLanguage = (view,lang) => {
           if (!actionCurrent(view) || !catalog.languages.some(l => l.code === lang)) return;
@@ -10417,97 +10547,24 @@
       }} : null;
       const assignedNav = choices.map(t=>({id:t.topic_id,icon:topicIcon(t.topic_id),translation:{title_native:t.title_native},locked:false}));
       const colourFor = w => selected?.topic==='colours' && Object.hasOwn(COLOUR_HEX,w.english_text) ? COLOUR_HEX[w.english_text] : null;
-      return (
-        <div data-ol2-online-chart data-ol2-state={view?.state || 'checking'} className="min-h-screen bg-gray-50 text-gray-800">
-          <style>{'body:has([data-ol2-online-chart]) [data-kg-install-prompt]{display:none!important}[data-ol2-assigned-topic-nav] button{min-height:44px}'}</style>
-          <header data-ol2-learner-header className="border-b border-jade-800 bg-jade-800 text-white">
-            <div className="max-w-7xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
-              <div className="flex items-center gap-3">
-                <img src="./icons/kg-brand.svg?v=2" alt="KG Chart mascot with language flags" className="w-11 h-11 rounded-xl bg-white object-contain" />
-                <div>
-                  <h1 className="text-lg font-bold leading-tight">KG Vocabulary Chart</h1>
-                  <p className="text-xs text-jade-200 mt-1">Your language lessons</p>
-                </div>
-              </div>
-              <div className="flex flex-wrap items-center gap-2 min-w-0">
-                {selected && selected.catalog.languages.length > 0 &&
-                  <select id="ol2-chart-language" aria-label="Assigned language" value={selected.language || ''}
-                    onChange={event=>c?.pickLanguage(selected,event.target.value)}
-                    className="min-h-[44px] max-w-full rounded-lg border border-white/30 bg-white/10 px-3 py-2 text-sm font-medium text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white">
-                    {selected.catalog.languages.map(lang=><option key={lang.code} value={lang.code} className="text-gray-900">
-                      {lang.flag_emoji} {lang.name_english}
-                    </option>)}
-                  </select>}
-                <button type="button" onClick={()=>c?.refresh(view)}
-                  className="min-h-[44px] rounded-lg px-3 py-2 text-sm text-jade-100 hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white">Refresh access</button>
-                <button type="button" onClick={()=>{if(isCurrentAuth(owner,authGeneration))logout?.request(owner);}}
-                  className="min-h-[44px] rounded-lg px-3 py-2 text-sm text-jade-100 hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white">Sign out</button>
-              </div>
-            </div>
-          </header>
-          {selected && assignedNav.length > 0 && (
-            <div data-ol2-assigned-topic-nav role="navigation" aria-label="Assigned lessons">
-              <TopicNav topics={assignedNav} activeTopic={selected.topic} showEnglish={showEnglish}
-                onSelect={id=>c?.pickTopic(selected,id)} />
-            </div>
-          )}
-          <main className="max-w-7xl mx-auto px-4 py-4 space-y-3 pb-8">
-            {!view || view.state === 'checking' ? <p role="status">Verifying online Chart access…</p> :
-              view.state === 'blocked' ? <p role="alert" className="bg-white rounded-xl border border-gray-200 p-4">{view.message}</p> :
-              <>
-                {selected.catalog.languages.length === 0 ? <p role="status">No assigned languages are available.</p> :
-                  <div data-ol2-lesson-overview className="rounded-2xl border border-gray-200 bg-white p-4 sm:p-5">
-                    <div className="flex flex-wrap items-center justify-between gap-4">
-                    {lesson && <div className="flex min-w-0 items-center gap-3">
-                      <div aria-hidden="true" className="w-12 h-12 shrink-0 rounded-xl bg-jade-50 flex items-center justify-center text-3xl">{bannerTopic.icon}</div>
-                      <div className="min-w-0 break-words">
-                        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-                          <h2 lang={selected.language} className={'text-2xl font-bold text-gray-900 '+fontClass}>{bannerTopic.translation.title_native}</h2>
-                          {showEnglish && <span className="text-sm text-gray-500">{slugToLabel(selected.topic)}</span>}
-                        </div>
-                        {bannerTopic.translation.title_devanagari && <p className="text-sm text-blue-600 font-devanagari mt-1">{bannerTopic.translation.title_devanagari}</p>}
-                      </div>
-                    </div>}
-                    {/* Native picker remains keyboard/screen-reader accessible; the original horizontal bar is the primary UI. */}
-                    <label htmlFor="ol2-chart-topic" className="sr-only">Assigned topic</label>
-                    <select id="ol2-chart-topic" aria-label="Assigned topic" value={selected.topic || ''}
-                      className="sr-only focus:not-sr-only focus:border focus:rounded-lg focus:p-2"
-                      onChange={e => c.pickTopic(selected,e.target.value)}>
-                      <option value="" disabled>Choose a topic</option>
-                      {choices.map(t => <option key={t.topic_id} value={t.topic_id}>{t.title_native || t.topic_id}</option>)}
-                    </select>
-                    {choices.length === 0 && <p role="status" className="text-sm">No available assigned topics for this language.</p>}
-                    {KG_OL2_ONLINE_PATH_ENABLED && choices.length > 0 &&
-                      <nav data-ol2-learning-path aria-label="Lesson navigation" className="flex flex-wrap items-center gap-x-4 gap-y-2">
-                        <h2 className="sr-only">Lesson navigation</h2>
-                        <p data-ol2-path-position aria-live="polite" className="text-xs font-medium text-gray-500">
-                          {pathIndex < 0 ? choices.length + (choices.length === 1 ? ' assigned lesson' : ' assigned lessons') :
-                            'Selected lesson ' + (pathIndex + 1) + ' of ' + choices.length}
-                        </p>
-                        <p className="sr-only">Choose any assigned lesson or use Previous and Next.</p>
-                        <div className="flex flex-wrap gap-2">
-                          {/* Keep focus on the initiating control during loading and at a boundary.
-                              Unavailable controls leave the tab order; stepTopic also rejects those actions. */}
-                          <button type="button" aria-label="Previous lesson" className="min-h-[44px] min-w-[44px] border border-gray-200 rounded-lg px-3 py-2 text-sm text-gray-600 hover:bg-gray-50 aria-disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-jade-600 focus-visible:ring-offset-2"
-                            aria-disabled={selected.loading || pathIndex <= 0} tabIndex={selected.loading || pathIndex <= 0 ? -1 : 0}
-                            onClick={() => c.stepTopic(selected,-1)}><span aria-hidden="true" className="sm:hidden">←</span><span className="hidden sm:inline">Previous lesson</span></button>
-                          <button type="button" aria-label={pathIndex < 0 ? 'Start first lesson' : 'Next lesson'} className="min-h-[44px] min-w-[44px] border border-jade-200 bg-jade-50 rounded-lg px-3 py-2 text-sm font-medium text-jade-800 hover:bg-jade-100 aria-disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-jade-600 focus-visible:ring-offset-2"
-                            aria-disabled={selected.loading || pathIndex >= choices.length - 1} tabIndex={selected.loading || pathIndex >= choices.length - 1 ? -1 : 0}
-                            onClick={() => c.stepTopic(selected,1)}>
-                            <span aria-hidden="true" className="sm:hidden">{pathIndex < 0 ? 'Start' : '→'}</span><span className="hidden sm:inline">{pathIndex < 0 ? 'Start first lesson' : 'Next lesson'}</span>
-                          </button>
-                        </div>
-                      </nav>}
-                    </div>
-                    {lesson && (bannerTopic.translation.question_display || bannerTopic.translation.question_native) &&
-                      <div data-ol2-lesson-prompt className="mt-3 pt-3 border-t border-gray-100 flex flex-wrap items-baseline gap-x-5 gap-y-1 text-sm">
-                        <p className="font-medium text-gray-700">{bannerTopic.translation.question_display}</p>
-                        <p lang={selected.language} className={'text-jade-800 '+fontClass}>{bannerTopic.translation.question_native}</p>
-                        {bannerTopic.translation.question_devanagari && <p className="text-gray-500 font-devanagari">{bannerTopic.translation.question_devanagari}</p>}
-                      </div>}
-                  </div>}
-                {KG_OL2_ONLINE_RATING_ENABLED && selected.ratingNotice && <p role="status" className="text-sm text-gray-700">{selected.ratingNotice}</p>}
-                {KG_OL2_ONLINE_FLAGS_ENABLED && selected.flagNotice && <p role="status" className="text-sm text-gray-700">{selected.flagNotice}</p>}
+      const activeTab=selected?.quizAllowed && (activeQuiz||tabChoice==='quiz')?'quiz':'chart';
+      const flagMode=KG_OL2_ONLINE_FLAGS_ENABLED && flagChoice===selected && activeTab==='chart';
+      const detail=detailChoice?.view===selected && !flagMode && activeTab==='chart' && lesson?.words.includes(detailChoice.word)?detailChoice.word:null;
+      const automaticPictures=KG_OL2_ONLINE_MEDIA_ENABLED && !!lesson && selected.topic!=='colours' && lesson.words.length<=OL2_GALLERY_MAX_WORDS;
+      const pictureFor=w=>activeMedia?.gallery?.get(w.id) || (activeMedia?.image?.word===w?activeMedia.image:null);
+      const requestPicture=(w,retry)=>automaticPictures?c.requestPicture(selected,w,retry):retry?void c.openMedia(selected,w,'image',null):undefined;
+      const speakerFor=(w,large=false)=><OL2ChartSpeaker word={w} audio={activeMedia?.audio} voice={preferredVoice||'f'}
+        enabled={KG_OL2_ONLINE_MEDIA_ENABLED && (!showAudioPrefs||prefPlayback)} large={large}
+        onPlay={()=>c.toggleWordAudio(selected,w)} onBind={(entry,element)=>c.bindAudio(selected,entry,element)}
+        onError={entry=>c.mediaError(selected,entry)} onPlayback={(entry,playing)=>c.wordAudioPlayback(selected,entry,playing)}/>;
+      const selectTab=next=>{
+        if(!selected||next==='quiz'&&!selected.quizAllowed)return;
+        if(next==='quiz'){c.suspendChartMedia(selected);setDetailChoice(null);}
+        else if(activeQuiz)c.closeQuiz(selected,activeQuiz);
+        setTabChoice(next);
+      };
+      const settings=<>
+        {selected && <>
                 {showAudioPrefs && selected.language && !selected.loading &&
                   <OL2AudioPreferences phase={activePrefs?.phase || 'loading'} voice={audioVoiceLabel(activePrefs?.baseline?.voice)} muted={activePrefs?.baseline?.muted} notice={activePrefs?.notice}>
                     <p className="text-sm text-gray-600">Choose a voice and sound setting, then save to use them across your lessons.</p>
@@ -10544,9 +10601,66 @@
                         </div>}
                     </>}
                   </OL2AudioPreferences>}
+
+                    {KG_OL2_ONLINE_PATH_ENABLED && choices.length > 0 &&
+                      <nav data-ol2-learning-path aria-label="Lesson navigation" className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                        <h2 className="sr-only">Lesson navigation</h2>
+                        <p data-ol2-path-position aria-live="polite" className="text-xs font-medium text-gray-500">
+                          {pathIndex < 0 ? choices.length + (choices.length === 1 ? ' assigned lesson' : ' assigned lessons') :
+                            'Selected lesson ' + (pathIndex + 1) + ' of ' + choices.length}
+                        </p>
+                        <p className="sr-only">Choose any assigned lesson or use Previous and Next.</p>
+                        <div className="flex flex-wrap gap-2">
+                          {/* Keep focus on the initiating control during loading and at a boundary.
+                              Unavailable controls leave the tab order; stepTopic also rejects those actions. */}
+                          <button type="button" aria-label="Previous lesson" className="min-h-[44px] min-w-[44px] border border-gray-200 rounded-lg px-3 py-2 text-sm text-gray-600 hover:bg-gray-50 aria-disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-jade-600 focus-visible:ring-offset-2"
+                            aria-disabled={selected.loading || pathIndex <= 0} tabIndex={selected.loading || pathIndex <= 0 ? -1 : 0}
+                            onClick={() => c.stepTopic(selected,-1)}><span aria-hidden="true" className="sm:hidden">←</span><span className="hidden sm:inline">Previous lesson</span></button>
+                          <button type="button" aria-label={pathIndex < 0 ? 'Start first lesson' : 'Next lesson'} className="min-h-[44px] min-w-[44px] border border-jade-200 bg-jade-50 rounded-lg px-3 py-2 text-sm font-medium text-jade-800 hover:bg-jade-100 aria-disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-jade-600 focus-visible:ring-offset-2"
+                            aria-disabled={selected.loading || pathIndex >= choices.length - 1} tabIndex={selected.loading || pathIndex >= choices.length - 1 ? -1 : 0}
+                            onClick={() => c.stepTopic(selected,1)}>
+                            <span aria-hidden="true" className="sm:hidden">{pathIndex < 0 ? 'Start' : '→'}</span><span className="hidden sm:inline">{pathIndex < 0 ? 'Start first lesson' : 'Next lesson'}</span>
+                          </button>
+                        </div>
+                      </nav>}
+
+        </>}
+        <button type="button" className="min-h-11 border rounded-lg px-3 py-2 text-sm" onClick={()=>c?.refresh(view)}>Refresh access</button>
+      </>;
+      return (
+        <div data-ol2-online-chart data-ol2-state={view?.state || 'checking'} className="min-h-screen bg-gray-50 text-gray-800">
+          <style>{'body:has([data-ol2-online-chart]) [data-kg-install-prompt]{display:none!important}'}</style>
+          <Header currentLanguage={selected?.language||''} languages={selected?.catalog.languages||[]}
+            allowedViews={selected?.quizAllowed?['chart','quiz']:['chart']} activeView={activeTab}
+            onViewChange={selectTab} onLanguageChange={lang=>{if(selected)c?.pickLanguage(selected,lang);}}
+            onlineChart={{settings,settingsAttention:['error','uncertain'].includes(activePrefs?.phase),
+              onRefresh:()=>c?.refresh(view),onSignOut:()=>{if(isCurrentAuth(owner,authGeneration))logout?.request(owner);}}} />
+          {selected && assignedNav.length > 0 && (
+            <div data-ol2-assigned-topic-nav role="navigation" aria-label="Assigned lessons">
+              <TopicNav topics={assignedNav} activeTopic={selected.topic} showEnglish={showEnglish} onSelect={id=>c?.pickTopic(selected,id)} />
+            </div>
+          )}
+          <main className="max-w-7xl mx-auto px-4 py-6">
+            {!view || view.state === 'checking' ? <p role="status">Verifying online Chart access…</p> :
+              view.state === 'blocked' ? <p role="alert" className="bg-white rounded-xl border border-gray-200 p-4">{view.message}</p> :
+              <>
+                {selected.catalog.languages.length===0 && <p role="status">No assigned languages are available.</p>}
+                    {/* Native picker remains keyboard/screen-reader accessible; the original horizontal bar is the primary UI. */}
+                    <label htmlFor="ol2-chart-topic" className="sr-only">Assigned topic</label>
+                    <select id="ol2-chart-topic" aria-label="Assigned topic" value={selected.topic || ''}
+                      className="sr-only focus:not-sr-only focus:border focus:rounded-lg focus:p-2"
+                      onChange={e => c.pickTopic(selected,e.target.value)}>
+                      <option value="" disabled>Choose a topic</option>
+                      {choices.map(t => <option key={t.topic_id} value={t.topic_id}>{t.title_native || t.topic_id}</option>)}
+                    </select>
+                    {choices.length === 0 && <p role="status" className="text-sm">No available assigned topics for this language.</p>}
+
+                {KG_OL2_ONLINE_RATING_ENABLED && selected.ratingNotice && <p role="status" className="text-sm text-gray-700">{selected.ratingNotice}</p>}
+                {KG_OL2_ONLINE_FLAGS_ENABLED && selected.flagNotice && <p role="status" className="text-sm text-gray-700">{selected.flagNotice}</p>}
+
                 {selected.loading && <p role="status">Verifying selected lesson…</p>}
                 {KG_OL2_ONLINE_QUIZ_ENABLED && selected.quizNotice && <p role="status">{selected.quizNotice}</p>}
-                {KG_OL2_ONLINE_QUIZ_ENABLED && selected.quizAllowed && lesson && !selected.loading &&
+                {KG_OL2_ONLINE_QUIZ_ENABLED && selected.quizAllowed && activeTab==='quiz' && lesson && !selected.loading &&
                   <section data-ol2-word-quiz data-ol2-quiz-state={activeQuiz?.phase || 'idle'} aria-label="Online word quiz"
                     className="bg-white rounded-xl border border-gray-200 p-4 space-y-3 break-words">
                     <h2 className="font-semibold">Word quiz · {pictureQuiz ? 'Picture' : 'English'} → {quizLanguage}</h2>
@@ -10605,44 +10719,42 @@
                       {activeQuiz.phase==='saved'?'Done':['saving','uncertain'].includes(activeQuiz.phase)?'Close (may be saved)':'Cancel attempt'}
                     </button>}
                   </section>}
-                {selected && !selected.loading && !lesson && choices.length > 0 && !activeQuiz &&
+
+                {!selected.loading && !lesson && choices.length > 0 &&
                   <div className="flex items-center justify-center h-64"><p className="text-gray-500">Select a topic to view vocabulary</p></div>}
-                {lesson && !activeQuiz && <section data-ol2-chart-lesson className="space-y-4" aria-label="Assigned Chart lesson">
-                  <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
-                    <div className="text-sm text-gray-500"><span className="font-semibold text-gray-700">{lesson.words.length} {lesson.words.length===1?'word':'words'}</span>
-                      {KG_OL2_ONLINE_MEDIA_ENABLED && <span className="hidden sm:inline"> · Tap a picture or voice to practise</span>}
-                    </div>
-                    <label className="flex min-h-[44px] items-center gap-2 cursor-pointer">
+                {lesson && activeTab==='chart' && !activeQuiz && <section data-ol2-chart-lesson aria-label="Assigned Chart lesson">
+                  <ChartTopicBanner topic={bannerTopic} fontClass={fontClass} languageCode={selected.language} topicAudio={false}/>
+                  <ChartToolbar end={<div className="text-sm text-gray-500">{lesson.words.length} items</div>}>
+                    <label className="flex items-center gap-2 cursor-pointer">
                       <input type="checkbox" checked={showEnglish} onChange={e=>setShowEnglish(e.target.checked)}
-                        className="w-5 h-5 rounded border-gray-300 text-jade-600" />
+                        className="w-5 h-5 rounded border-gray-300 text-jade-600"/>
                       <span className="text-sm text-gray-700 font-medium">Show English</span>
                     </label>
-                  </div>
-                  {lesson.words.length === 0 ? <p role="status">No translated words in this assigned lesson.</p> :
-                    <div data-ol2-chart-grid className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3">
-                      {lesson.words.map(w => {
+                    {KG_OL2_ONLINE_FLAGS_ENABLED && <button type="button"
+                      className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium transition-all ${flagMode?'bg-red-500 text-white shadow-md':'bg-gray-100 text-gray-500 hover:bg-red-50 hover:text-red-500'}`}
+                      disabled={flagMode&&['sending','uncertain'].includes(activeFlag?.phase)}
+                      onClick={()=>{if(flagMode){if(activeFlag)c.closeFlag(selected,activeFlag);setFlagChoice(null);}else{c.closeMedia(selected,'audio');setDetailChoice(null);setFlagChoice(selected);}}}>
+                      🚩 {flagMode?'Exit Flag Mode':'Flag Mode'}
+                    </button>}
+                  </ChartToolbar>
+                  {flagMode && <div className="mb-4 bg-red-50 border border-red-200 rounded-xl p-3 text-sm text-red-700">Tap a word to report a problem.</div>}
+                  {lesson.words.length===0?<p role="status">No translated words in this assigned lesson.</p>:
+                    <ChartCardGrid online>
+                      {lesson.words.map(w=>{
                         const shownHint=hint(w.native_text,w.devanagari,w.pinyin);
-                        return <article key={w.id} className={'bg-white rounded-xl shadow-md border border-gray-100 overflow-hidden min-w-0 break-words'+(activeFlag?.word===w?' col-span-2':'')}>
-                        {KG_OL2_ONLINE_MEDIA_ENABLED ? <OL2ChartWordMedia word={w} colourCode={colourFor(w)} media={activeMedia}
-                          showAudioPrefs={showAudioPrefs} prefPlayback={prefPlayback} preferredVoice={preferredVoice}
-                          onOpen={(kind,voice)=>void c.openMedia(selected,w,kind,voice)} onClose={kind=>c.closeMedia(selected,kind)}
-                          onError={entry=>c.mediaError(selected,entry)} onBindAudio={(entry,element)=>c.bindAudio(selected,entry,element)}
-                          onPreferredPlay={other=>c.playWithAudioPrefs(selected,w,other)}>
-                          <ChartWordText nativeText={w.native_text} hint={shownHint}
-                            meaning={w.english_text} showEnglish={showEnglish} fontClass={fontClass} languageCode={selected.language} />
-                        </OL2ChartWordMedia> : <>
-                          {colourFor(w) && <ChartWordVisual>
-                            <div data-ol2-colour-swatch aria-hidden="true" className="w-full h-full border border-gray-200" style={{backgroundColor:colourFor(w)}} />
-                          </ChartWordVisual>}
-                          <ChartWordText nativeText={w.native_text} hint={shownHint}
-                            meaning={w.english_text} showEnglish={showEnglish} fontClass={fontClass} languageCode={selected.language} />
-                        </>}
-                        {KG_OL2_ONLINE_FLAGS_ENABLED &&
-                          <div data-ol2-flag-word={w.id} className="p-3 pt-0 space-y-2">
-                            {activeFlag?.word!==w ?
-                              <button type="button" className="min-h-[44px] border rounded-lg px-3 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 focus-visible:ring-offset-2 disabled:opacity-50"
-                                disabled={['sending','uncertain'].includes(activeFlag?.phase)}
-                                onClick={()=>c.openFlag(selected,w,shownHint)}>Report a problem</button> :
+                        const item={id:w.id,display_text:w.english_text,translation:{native_text:w.native_text,devanagari:shownHint}};
+                        return <div key={w.id} id={'chart-card-'+w.id} className={'rounded-xl transition-all min-w-0 '+(activeFlag?.word===w?'col-span-2':'')}>
+                          <VocabCard item={item} topicId={selected.topic} languageCode={selected.language}
+                            showEnglish={showEnglish} fontClass={fontClass} flagMode={flagMode} flagSelected={activeFlag?.word===w}
+                            onClick={()=>flagMode?c.openFlag(selected,w,shownHint):setDetailChoice({view:selected,word:w})}
+                            onlineChart={{
+                              speaker:KG_OL2_ONLINE_MEDIA_ENABLED?speakerFor(w):null,
+                              visual:colourFor(w)?<div data-ol2-colour-swatch aria-hidden="true" className="w-full h-full border border-gray-200" style={{backgroundColor:colourFor(w)}}/>:
+                                KG_OL2_ONLINE_MEDIA_ENABLED?<OL2ChartPicture word={w} view={selected} entry={pictureFor(w)}
+                                  automatic={automaticPictures} onRequest={retry=>requestPicture(w,retry)} onError={entry=>c.mediaError(selected,entry)}/>:<span className="text-5xl opacity-50">📷</span>,
+                              children:<>
+                        {KG_OL2_ONLINE_FLAGS_ENABLED && activeFlag?.word===w &&
+                          <div data-ol2-flag-word={w.id} className="p-3 pt-0 space-y-2" onClick={event=>event.stopPropagation()}>
                               <section data-ol2-flag-state={activeFlag.phase} aria-label="Word report" className="border rounded-lg p-3 space-y-2">
                                 <h4 className="font-semibold text-sm">Report a problem</h4>
                                 {activeFlag.phase==='draft' && <>
@@ -10677,10 +10789,10 @@
                                 <button type="button" className="block min-h-[44px] px-2 underline text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 focus-visible:ring-offset-2" onClick={()=>c.closeFlag(selected,activeFlag)}>
                                   {activeFlag.phase==='saved'?'Done':['sending','uncertain'].includes(activeFlag.phase)?'Close (may be saved)':'Cancel report'}
                                 </button>
-                              </section>}
+                              </section>
                           </div>}
                         {KG_OL2_ONLINE_RATING_ENABLED && selected.ratingAllowed &&
-                          <div data-ol2-rating-word={w.id} className="mt-3 space-y-2">
+                          <div data-ol2-rating-word={w.id} className="p-3 space-y-2" onClick={event=>event.stopPropagation()}>
                             {activeRating?.word!==w ?
                               <button type="button" className="border rounded-lg px-3 py-2 disabled:opacity-50"
                                 disabled={['saving','uncertain'].includes(activeRating?.phase)} onClick={()=>void c.openRating(selected,w)}>Open rating</button> :
@@ -10716,8 +10828,16 @@
                                 </button>
                               </div>}
                           </div>}
-                      </article>;})}
-                    </div>}
+
+                              </>
+                            }}/>
+                        </div>;
+                      })}
+                    </ChartCardGrid>}
+                  {detail && <OL2ChartWordDetail word={detail} hint={hint(detail.native_text,detail.devanagari,detail.pinyin)}
+                    meaning={detail.english_text} showEnglish={showEnglish} languageCode={selected.language} fontClass={fontClass}
+                    colour={colourFor(detail)} picture={pictureFor(detail)}
+                    speaker={KG_OL2_ONLINE_MEDIA_ENABLED?speakerFor(detail,true):null} onClose={()=>setDetailChoice(null)}/>}
                 </section>}
               </>}
           </main>
