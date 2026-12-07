@@ -10,9 +10,11 @@ import tailwindcss from 'tailwindcss';
 
 const releasedSource=await readFile('index.html','utf8');
 const releaseGate='const KG_OL2_ONLINE_CHART_ENABLED = true;';
-assert.equal(releasedSource.split(releaseGate).length,2);
-// Retain explicit gate-off and gate-on fixtures; the gate-on case reconstructs the released flag.
-const source=releasedSource.replace(releaseGate,releaseGate.replace('true','false'));
+const releaseMediaGate='const KG_OL2_ONLINE_MEDIA_ENABLED = true;';
+for(const anchor of [releaseGate,releaseMediaGate])assert.equal(releasedSource.split(anchor).length,2);
+// Keep independent gate-off scenarios; the media-on case reconstructs the exact released App.
+const source=releasedSource.replace(releaseGate,releaseGate.replace('true','false'))
+  .replace(releaseMediaGate,releaseMediaGate.replace('true','false'));
 const script=source.match(/<script type="text\/babel">([\s\S]*?)<\/script>/)?.[1];
 const gate='const KG_OL2_ONLINE_CHART_ENABLED = false;';
 const mediaGate='const KG_OL2_ONLINE_MEDIA_ENABLED = false;';
@@ -403,6 +405,8 @@ const compiledOff=(await transform(normal,{loader:'jsx',target:'es2022',format:'
 const chartOn=normal.replace(gate,gate.replace('false','true'));
 const compiledOn=(await transform(chartOn,{loader:'jsx',target:'es2022',format:'iife'})).code;
 const mediaOn=chartOn.replace(mediaGate,mediaGate.replace('false','true'));
+assert.equal(mediaOn,releasedSource.match(/<script type="text\/babel">([\s\S]*?)<\/script>/)?.[1]
+  .replace(client,'const supabase = window.__fakeClient;'),'Media-on fixture is the released App with only fictional transport');
 const compiledMedia=(await transform(mediaOn,{loader:'jsx',target:'es2022',format:'iife'})).code;
 const compilePath=async s=>(await transform(s.replace(pathGate,pathGate.replace('false','true')),{loader:'jsx',target:'es2022',format:'iife'})).code;
 const assets=new Map([
