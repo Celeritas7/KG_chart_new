@@ -25,7 +25,7 @@ jobs:
           test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
           python3 tools/check-ol2-managed-replacement-scope.py
           node --check js/kg-ol2-managed-replacement.js
-          node --test tools/tests/ol2-managed-replacement.test.mjs
+          node --test tools/tests/ol2-managed-replacement.test.mjs tools/tests/ol2-cards-admin.test.mjs
           python3 -m py_compile tools/tests/ol2-replacement-concurrency.py
           python3 tools/build-ol1b-candidate.py > /tmp/ol1b.sql
           echo '83b9664fe43dfd26ba02122de5f723edbc7a046cfb96605eba38833afe108a12  /tmp/ol1b.sql' | sha256sum -c -

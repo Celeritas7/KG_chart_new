@@ -17,16 +17,20 @@
  const list=(a,n,pred,keyFn=x=>x)=>Array.isArray(a)&&a.length<=n&&a.every(pred)&&new Set(a.map(keyFn)).size===a.length;
  const groups=(l,t)=>list(l,100,v=>token(v,10))&&list(t,2000,topic,key)&&t.every(x=>l.includes(x.language_code));
  const same=(a,b)=>seteq(a.languages,b.languages)&&seteq(a.topics.map(key),b.topics.map(key))&&seteq(a.features,b.features);
- const supportedFeatures=f=>seteq(f,['chart'])||seteq(f,['chart','quiz.words']);
+ // Source-disabled pending the separately reviewed backend Cards grant release.
+ const KG_OL2_ADMIN_CARDS_ENABLED = false;
+ const selectableFeatures=KG_OL2_ADMIN_CARDS_ENABLED?['chart','quiz.words','cards']:['chart','quiz.words'];
+ const supportedFeatures=f=>seteq(f,['chart'])||seteq(f,['chart','quiz.words'])||
+   (KG_OL2_ADMIN_CARDS_ENABLED&&(seteq(f,['chart','cards'])||seteq(f,['chart','cards','quiz.words'])));
  const availableSelection=(features,available)=>supportedFeatures(features)&&Array.isArray(available)&&features.every(f=>available.includes(f));
  const availability=(b,available)=>available===null&&b.restore_available?['chart']:available;
  async function featureCatalog(sb){
   let timer;
   try{
-   const query=sb.from('kg_chart_access_feature_catalog').select('feature_key,is_active').in('feature_key',['chart','quiz.words']).limit(3);
+   const query=sb.from('kg_chart_access_feature_catalog').select('feature_key,is_active').in('feature_key',selectableFeatures).limit(selectableFeatures.length+1);
    const reply=await Promise.race([Promise.resolve(query),new Promise(resolve=>{timer=root.setTimeout(()=>resolve(null),3000);})]);
-   if(reply?.error||!list(reply?.data,2,r=>exact(r,['feature_key','is_active'])&&['chart','quiz.words'].includes(r.feature_key)&&typeof r.is_active==='boolean',r=>r.feature_key))return null;
-   return ['chart','quiz.words'].filter(f=>reply.data.some(r=>r.feature_key===f&&r.is_active));
+   if(reply?.error||!list(reply?.data,selectableFeatures.length,r=>exact(r,['feature_key','is_active'])&&selectableFeatures.includes(r.feature_key)&&typeof r.is_active==='boolean',r=>r.feature_key))return null;
+   return selectableFeatures.filter(f=>reply.data.some(r=>r.feature_key===f&&r.is_active));
   }catch{return null;}finally{root.clearTimeout(timer);}
  }
  const states=['active','disabled','revoked'];
@@ -61,7 +65,7 @@
  function plan(b,to,languages=null,topics=null,features=to==='active'?b.features:null,availableFeatures=['chart']){
   if(!legal(b.state,to)||!actions(b,availableFeatures).includes(to))throw Error('This lifecycle transition is not available.');
   if(to==='active'){
-   if(!availableSelection(features,availability(b,availableFeatures)))throw Error('Choose Chart and only currently available optional Word quiz access.');
+   if(!availableSelection(features,availability(b,availableFeatures)))throw Error(KG_OL2_ADMIN_CARDS_ENABLED?'Choose Chart and only currently available optional Word quiz and Cards access.':'Choose Chart and only currently available optional Word quiz access.');
    if(!groups(languages,topics)||!languages.length||!topics.length||
     !languages.every(l=>b.available_languages.includes(l)&&topics.some(t=>t.language_code===l))||
     !topics.every(t=>b.available_topics.some(x=>key(x)===key(t))))
@@ -159,11 +163,11 @@
    if(readOnly)return;
    const allowed=actions(b,availableFeatures);
    const eligibleFeatures=availability(b,availableFeatures);
-   if(b.restore_available&&availableFeatures===null)line(result,'Word quiz availability','Could not be verified. You can review a Chart-only restoration.');
+   if(b.restore_available&&availableFeatures===null)line(result,KG_OL2_ADMIN_CARDS_ENABLED?'Optional feature availability':'Word quiz availability','Could not be verified. You can review a Chart-only restoration.');
    else if(b.restore_available&&!availableSelection(['chart'],eligibleFeatures))line(result,'Feature catalog','Chart is unavailable. Restoration is withheld; available disable/revoke actions retain all stored grants and history.');
    if(!allowed.length){status.textContent='Retained state verified. No further lifecycle action available.';return;}
    const warning=document.createElement('p');
-   warning.textContent='Stored grants are not effective private-lesson access. Disable/revoke preserve grants and history. Restore requires an explicit complete selection of Chart and optional Word quiz access. Previously downloaded bytes cannot be recalled.';result.append(warning);
+   warning.textContent='Stored grants are not effective private-lesson access. Disable/revoke preserve grants and history. Restore requires an explicit complete selection of Chart and optional Word quiz'+(KG_OL2_ADMIN_CARDS_ENABLED?' and Cards':'')+' access. Previously downloaded bytes cannot be recalled.';result.append(warning);
    if(b.state!=='active'&&!allowed.includes('active'))line(result,'Restoration','Unavailable for current identity, features, catalog or revision');
    const selectLabel=document.createElement('label'),select=document.createElement('select');selectLabel.textContent='Lifecycle action';select.style.display='block';select.style.width='100%';selectLabel.append(select);result.append(selectLabel);
    for(const [value,label] of [['','Choose an action'],...allowed.map(v=>[v,labels[v]])]){
@@ -184,7 +188,13 @@
     for(const l of b.available_languages)checkbox(langBox,langLabel(l),l,b.languages.includes(l));
     checkbox(featureBox,'Chart (required)','chart',true).disabled=true;
     if(eligibleFeatures.includes('quiz.words'))checkbox(featureBox,'Word quiz (English → Native)','quiz.words',b.features.includes('quiz.words'));
-    else if(b.features.includes('quiz.words'))line(featureBox,'Unavailable stored feature','quiz.words. This reviewed restoration will remove Word quiz access and retain Chart only.');
+    else if(b.features.includes('quiz.words'))line(featureBox,'Unavailable stored feature',KG_OL2_ADMIN_CARDS_ENABLED?
+     'quiz.words. This reviewed restoration will remove Word quiz access. Other explicitly selected features may remain.':
+     'quiz.words. This reviewed restoration will remove Word quiz access and retain Chart only.');
+   if(KG_OL2_ADMIN_CARDS_ENABLED){
+    if(eligibleFeatures.includes('cards'))checkbox(featureBox,'Cards (session-only practice)','cards',b.features.includes('cards'));
+    else if(b.features.includes('cards'))line(featureBox,'Unavailable stored feature','cards. This reviewed restoration will remove Cards access. Other explicitly selected features may remain.');
+   }
     updateTopics(new Set(b.topics.map(key)));
     langBox.addEventListener('change',()=>{if(!live(g)||started)return;updateTopics(new Set(checked(topicBox)));invalidate();});
     topicBox.addEventListener('change',()=>{if(live(g)&&!started)invalidate();});

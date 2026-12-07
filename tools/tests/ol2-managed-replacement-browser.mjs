@@ -104,7 +104,16 @@ const read=p=>panel(p).getByRole('button',{name:'Read current managed grants'});
 const writes=p=>p.evaluate(()=>window.__replace.writes());
 async function scenario(name,run,enabled='publish'){
   const context=await browser.newContext({serviceWorkers:'block',viewport:{width:390,height:844}});
-  await context.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():route.abort('blockedbyclient'));
+  await context.route('**/*',route=>{
+    const u=new URL(route.request().url());
+    if(u.origin!==origin)return route.abort('blockedbyclient');
+    if(enabled==='cards'&&u.pathname==='/js/kg-ol2-managed-replacement.js'){
+      const source=assets.get(u.pathname).toString(),gate='const KG_OL2_ADMIN_CARDS_ENABLED = false;';
+      assert.equal(source.split(gate).length,2);
+      return route.fulfill({contentType:'text/javascript',body:source.replace(gate,gate.replace('false','true'))});
+    }
+    return route.continue();
+  });
   const p=await context.newPage(),errors=[];p.setDefaultTimeout(10000);p.on('pageerror',e=>errors.push(e.message));
   try{
     await p.goto(origin+'/kg-chart-admin.html'+(enabled?'?enabled='+enabled:''));
@@ -118,7 +127,7 @@ async function scenario(name,run,enabled='publish'){
     assert.deepEqual(db.raw,[],'review never uses legacy writes');
     assert.deepEqual(db.mutations,[],'no fallback admin mutations');
     assert.deepEqual(db.history,{answers:['old-answer'],ratings:['old-rating'],completions:['old-completion']});
-    for(const query of await p.evaluate(()=>window.__replace.catalogReads()))assert.deepEqual(query,{table:'kg_chart_access_feature_catalog',columns:'feature_key,is_active',filter:{column:'feature_key',values:['chart','quiz.words']},limit:3});
+    for(const query of await p.evaluate(()=>window.__replace.catalogReads()))assert.deepEqual(query,{table:'kg_chart_access_feature_catalog',columns:'feature_key,is_active',filter:{column:'feature_key',values:enabled==='cards'?['chart','quiz.words','cards']:['chart','quiz.words']},limit:enabled==='cards'?4:3});
     ++passed;console.log('PASS '+name);
   }catch(error){console.error('FAIL '+name+': '+error.message);console.error((await p.locator('body').innerText()).slice(-5500));console.error('Browser errors: '+JSON.stringify(errors));throw error;}finally{await context.close();}
 }
@@ -210,5 +219,25 @@ try{
  await scenario('held feature catalog account A-B-A invalidates result',async p=>{await open(p);await p.evaluate(()=>window.__replace.hold('catalog'));await read(p).click();await waitHeld(p);await p.evaluate(([a,b])=>{window.__admin.actor(b);window.__admin.actor(a);},[admin,other]);await release(p);await outcome(p,'Authentication changed');assert.equal(await result(p).isVisible(),false);assert.deepEqual(await writes(p),[]);});
  await scenario('offline after dispatch invalidates result',async p=>{await prepare(p);await p.evaluate(()=>window.__replace.hold('write'));await explicit(p);await waitHeld(p);await p.evaluate(()=>window.__admin.online(false));await release(p);await outcome(p,'Connection lost after replacement attempt');assert.equal(await result(p).isVisible(),false);assert.equal((await writes(p)).length,1);});
  await scenario('close while dispatched does not restore view',async p=>{await prepare(p);await p.evaluate(()=>window.__replace.hold('write'));await explicit(p);await waitHeld(p);await panel(p).getByRole('button',{name:'Close',exact:true}).click();await release(p);assert.equal(await panel(p).count(),0);assert.equal(await p.evaluate(()=>window.__admin.subscribers()),0);});
+ await scenario('Cards is an independent explicit option in managed replacement',async p=>{
+  await p.evaluate(()=>window.__replace.catalog({data:['chart','quiz.words','cards'].map(feature_key=>({feature_key,is_active:true})),error:null}));
+  await open(p);await loaded(p);
+  const cards=panel(p).getByLabel('Cards (session-only practice)',{exact:true});
+  assert.equal(await cards.isChecked(),false);assert.equal(await quiz(p).isChecked(),false);
+  await cards.check();await review(p).click();assert.match(await result(p).innerText(),/Replace features with: cards, chart/);
+  await confirmation(p).check();await quiz(p).check();assert.equal(await apply(p).count(),0);
+  await review(p).click();assert.match(await result(p).innerText(),/Replace features with: cards, chart, quiz.words/);
+  assert.deepEqual(await writes(p),[]);await explicit(p);await outcome(p,'Replacement confirmed at revision 5');
+  assert.deepEqual((await writes(p))[0].p_features,['cards','chart','quiz.words']);
+ },'cards');
+ await scenario('stored Cards can be removed while retaining quiz',async p=>{
+  await p.evaluate(e=>{window.__replace.patch(e,{features:['cards','chart','quiz.words']});window.__replace.catalog({data:['chart','quiz.words','cards'].map(feature_key=>({feature_key,is_active:true})),error:null});},alice);
+  await open(p);await loaded(p);
+  const cards=panel(p).getByLabel('Cards (session-only practice)',{exact:true});
+  assert.equal(await cards.isChecked(),true);await cards.uncheck();await review(p).click();
+  assert.match(await result(p).innerText(),/Replace features with: chart, quiz.words/);
+  await explicit(p);await outcome(p,'Replacement confirmed at revision 5');
+  assert.deepEqual((await writes(p))[0].p_features,['chart','quiz.words']);
+ },'cards');
  console.log('OL2_MANAGED_REPLACEMENT_BROWSER_PASS '+passed);
 }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
