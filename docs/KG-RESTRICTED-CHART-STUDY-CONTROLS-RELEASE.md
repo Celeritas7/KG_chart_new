@@ -50,7 +50,15 @@ Read-only checks on 7 December 2026 found the existing five-RPC boundary intact.
 
 The three installed RPC bodies match the intended PT409 contracts and are owned by `postgres`, SECURITY DEFINER, with `search_path=pg_catalog`. Preference/report tables retain RLS and their write gates; private versions, write intents and receipts have no API table access. Their history and receipt-immutability triggers are enabled. The helper metadata was separately reviewed against the installed definitions.
 
-This preflight does not grant access. The pull request records the final database qualification, grant execution and exact-head CI results. The new controls become visible only after the normal client merge and deployment; live save/report acceptance follows that deployment using the existing operator.
+### Applied backend checkpoint — 21:42 JST
+
+The actual PostgreSQL 17 qualification passed on candidate `a181bb146e765e33093a279c5ae29ec5b648fc99`. The same forward and inverse SQL then passed against the installed backend inside a transaction that rolled back. A separate read confirmed that the rehearsal left the original five reachable RPCs intact.
+
+At 21:42 JST on 7 December 2026, the reviewed forward grant was applied once. An independent read of the committed state confirmed **eight reachable RPCs, zero role memberships, zero creatable schemas, and zero direct table/column/sequence privileges**. The SQL changed only the three guest EXECUTE entries; it replaced no function, profile, account or record. The existing authenticated helper permissions remain intact.
+
+The applied forward file's SHA-256 is `3e42d1ee0c630e6b0baa31afb2e7eceb7f7bd2932efb799b7d657f9c1000cc9f`. Its tested inverse is `6c86deb5870c764215f904aa7c449b6440ce9f492872c87ad989dcca12050941`. The forward preflight expects five RPCs and must not be rerun on the completed eight-RPC state. The inverse preserves all saved values and history.
+
+The pull request records the final commit's CI results. The new controls become visible only after the normal client merge and deployment; live save/report acceptance follows that deployment using the existing operator.
 
 ## Verification
 
@@ -60,4 +68,6 @@ The new regression cases cover generated Marathi romanisation captured at editor
 
 The database qualification runs PostgreSQL 17 in a disposable network-isolated container. It installs the historical baseline only in that fictional database, then exercises the existing RPCs as the actual guest role, the three-grant increment and its withdrawal. It covers own preference saves and immutable replay, stale/conflicting writes, unsupported progress kinds, assigned and denied report scope, retained administrator resolution, preservation of unrelated preference fields, and exact permission restoration. Hosted data is not copied into the fixture.
 
-The release workflow separately runs this database qualification and the combined browser cases. Existing preference, report, media, navigation, rating and quiz workflows continue to exercise their individual contracts. Local validation and final commit CI are recorded in the PR so this document does not substitute for successful execution evidence.
+The release workflow separately runs this database qualification and the combined browser cases. Existing preference, report, media, navigation, rating and quiz workflows continue to exercise their individual contracts. Historical offline workflows retain their tests and default-off assertions. Their release-specific scope check requires the exact reviewed file set, both hash-pinned SQL additions, unchanged application source outside the OL2 section, and unchanged shared JavaScript, offline and Edge sources. Other release bases retain their historical scope checks.
+
+Local validation and final commit CI are recorded in the PR so this document does not substitute for successful execution evidence.
