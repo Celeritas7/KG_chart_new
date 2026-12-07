@@ -1,0 +1,24 @@
+name: KG Chart OL2 - inactive Cards practice foundation
+on:
+  pull_request:
+    paths:
+      - 'js/kg-ol2-card-practice.mjs'
+      - 'tools/tests/ol2-card-practice.test.mjs'
+      - '.github/workflows/kg-ol2-card-practice.yml'
+      - 'docs/OL2-CARDS-PRACTICE-FOUNDATION.md'
+permissions:
+  contents: read
+jobs:
+  card-practice:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: node --check js/kg-ol2-card-practice.mjs
+      - run: node --test tools/tests/ol2-card-practice.test.mjs
