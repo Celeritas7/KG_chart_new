@@ -9369,7 +9369,7 @@
     // Restricted Chart word pictures and audio use the verified protected-media release.
     const KG_OL2_ONLINE_MEDIA_ENABLED = true;
     // OL-2-P1: assigned lesson navigation, not earned progression.
-    const KG_OL2_ONLINE_PATH_ENABLED = false;
+    const KG_OL2_ONLINE_PATH_ENABLED = true;
     const OL2_MEDIA_MAX_BYTES = 5242880;
     const ol2MediaUnavailable = () => { throw Error('unavailable'); };
     const ol2MediaDenied = () => { throw Error('denied'); };
@@ -10398,18 +10398,22 @@
                     </select>
                     {choices.length === 0 && <p role="status" className="text-sm">No available assigned topics for this language.</p>}
                     {KG_OL2_ONLINE_PATH_ENABLED && choices.length > 0 &&
-                      <nav data-ol2-learning-path aria-label="Assigned learning path" className="mt-4 border-t border-gray-200 pt-4 space-y-2">
-                        <h2 className="text-sm font-semibold">Assigned learning path</h2>
+                      <nav data-ol2-learning-path aria-label="Lesson navigation" className="mt-4 border-t border-gray-200 pt-4 space-y-2">
+                        <h2 className="text-sm font-semibold">Lesson navigation</h2>
                         <p data-ol2-path-position aria-live="polite" className="text-sm font-medium">
                           {pathIndex < 0 ? choices.length + (choices.length === 1 ? ' assigned lesson' : ' assigned lessons') :
                             'Selected lesson ' + (pathIndex + 1) + ' of ' + choices.length}
                         </p>
-                        <p className="text-xs text-gray-600">Study in the assigned catalog order or choose any assigned topic. Position is not saved progress; earned completion and difficulty unlocks are not available.</p>
+                        <p className="text-xs text-gray-600">Choose any assigned lesson or use Previous and Next.</p>
                         <div className="flex flex-wrap gap-2">
-                          <button type="button" className="border rounded-lg px-3 py-2 disabled:opacity-50"
-                            disabled={selected.loading || pathIndex <= 0} onClick={() => c.stepTopic(selected,-1)}>Previous lesson</button>
-                          <button type="button" className="border rounded-lg px-3 py-2 disabled:opacity-50"
-                            disabled={selected.loading || pathIndex >= choices.length - 1} onClick={() => c.stepTopic(selected,1)}>
+                          {/* Keep focus on the initiating control during loading and at a boundary.
+                              Unavailable controls leave the tab order; stepTopic also rejects those actions. */}
+                          <button type="button" className="min-h-[44px] border rounded-lg px-3 py-2 aria-disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 focus-visible:ring-offset-2"
+                            aria-disabled={selected.loading || pathIndex <= 0} tabIndex={selected.loading || pathIndex <= 0 ? -1 : 0}
+                            onClick={() => c.stepTopic(selected,-1)}>Previous lesson</button>
+                          <button type="button" className="min-h-[44px] border rounded-lg px-3 py-2 aria-disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 focus-visible:ring-offset-2"
+                            aria-disabled={selected.loading || pathIndex >= choices.length - 1} tabIndex={selected.loading || pathIndex >= choices.length - 1 ? -1 : 0}
+                            onClick={() => c.stepTopic(selected,1)}>
                             {pathIndex < 0 ? 'Start first lesson' : 'Next lesson'}
                           </button>
                         </div>
