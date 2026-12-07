@@ -46,10 +46,14 @@ SOURCE_BLOBS = {
 require = routine.require
 
 
-def read_pinned(path, expected):
-    raw = path.read_bytes()
-    require(hashlib.sha1(b'blob ' + str(len(raw)).encode() + b'\0' + raw).hexdigest()
-            == expected, 'Reviewed source bytes differ')
+def blob_id(raw):
+    return hashlib.sha1(b'blob ' + str(len(raw)).encode() + b'\0' + raw).hexdigest()
+
+
+def read_pinned(path, expected, *, historical=False):
+    raw = (subprocess.check_output(['git', 'cat-file', 'blob', expected], cwd=ROOT)
+           if historical else path.read_bytes())
+    require(blob_id(raw) == expected, 'Reviewed source bytes differ')
     return raw.decode('utf-8')
 
 
@@ -58,10 +62,13 @@ def replace_once(source, old, new):
     return source.replace(old, new, 1)
 
 
-def stage_html():
+def stage_html(*, historical=False):
     output = {}
     for name, flags in SOURCE_FLAGS.items():
-        original = read_pinned(ROOT / name, SOURCE_BLOBS[name])
+        # The inactive-installation rehearsal predates the approved trial and
+        # UI merges. Rehearse its exact archived bytes; hosted capture must
+        # still reject working files that differ from those reviewed pins.
+        original = read_pinned(ROOT / name, SOURCE_BLOBS[name], historical=historical)
         changed = original
         for flag in flags:
             changed = replace_once(changed, 'const ' + flag + ' = false;',
@@ -73,6 +80,20 @@ def stage_html():
         require(restored == original, 'Unexpected HTML change')
         output[name] = changed.encode('utf-8')
     return output
+
+
+def check_html_sources():
+    historical = stage_html(historical=True)
+    current_matches = all(blob_id((ROOT / name).read_bytes()) == expected
+                          for name, expected in SOURCE_BLOBS.items())
+    try:
+        current = stage_html()
+    except ValueError:
+        require(not current_matches, 'Exact pinned working HTML was refused')
+    else:
+        require(current_matches and current == historical,
+                'Inactive capture accepted active or unreviewed working HTML')
+    print('FASTTRACK_HISTORICAL_HTML_AND_CURRENT_CAPTURE_FENCE_PASS')
 
 
 def default_query(*, fixture=False):
@@ -387,7 +408,7 @@ def rehearse(local):
     execute(inverse,commit=True)
     require(state()==(before,defaults),'Combined inverse did not exactly restore baseline')
     local.pg('BEGIN;\n'+'\n'.join('DROP FUNCTION '+r['signature']+';' for r in before['routines'])+'\nCOMMIT;')
-    require(len(stage_html())==2,'Review web candidate missing')
+    require(len(stage_html(historical=True))==2,'Review web candidate missing')
     print('FASTTRACK_COMBINED_INACTIVE_FORWARD_INVERSE_AND_FUTURE_DEFAULTS_PASS')
 
 
@@ -400,7 +421,10 @@ def main():
     try:
         routine.source_check()
         read_pinned(ROLE_FIXTURE,ROLE_FIXTURE_BLOB)
-        stage_html()
+        if args.capture is not None:
+            stage_html()
+        else:
+            check_html_sources()
         print('FASTTRACK_COMBINED_SOURCE_PASS')
         if args.capture is not None:
             run_private_capture(args.capture)
