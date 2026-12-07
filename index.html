@@ -9628,6 +9628,8 @@
     const KG_OL2_ONLINE_QUIZ_ENABLED = true;
     // S4B: independently gated Picture → Native mode; no other image mode.
     const KG_OL2_ONLINE_PICTURE_QUIZ_ENABLED = false;
+    // Inactive until the independently reviewed Cards grant and release are approved.
+    const KG_OL2_ONLINE_CARDS_ENABLED = false;
     const ol2PictureQuizEnabled = KG_OL2_ONLINE_QUIZ_ENABLED && KG_OL2_ONLINE_MEDIA_ENABLED && KG_OL2_ONLINE_PICTURE_QUIZ_ENABLED;
     function ol2QuizPool(lesson) {
       const rows=(lesson?.words || []).filter(w=>[w.english_text,w.native_text].every(t=>
@@ -9668,6 +9670,85 @@
         {children}
       </section>;
     }
+    // P6B: the restricted Cards tab uses only a current parsed lesson.
+    function OL2LessonCards({view,canPractice,fontClass}) {
+      const [direction,setDirection]=useState('native-to-english');
+      const [display,setDisplay]=useState(null);
+      const session=React.useRef(null);
+      React.useLayoutEffect(()=>{
+        let live=true;
+        let practice=null;
+        session.current=null;
+        setDisplay(null);
+        const valid=target=>live&&target===view&&canPractice(target);
+        if(valid(view)){
+          // The module is lazy: gate-off, Chart-only and original routes never load it.
+          import(new URL('./js/kg-ol2-card-practice.mjs',document.baseURI).href).then(({createLessonPractice})=>{
+            if(!valid(view))return;
+            practice=createLessonPractice(view,valid,direction);
+            if(!practice){setDisplay({view,direction,unavailable:true});return;}
+            session.current=practice;
+            const card=practice.read();
+            if(valid(view))setDisplay({view,direction,card});
+          }).catch(()=>{
+            if(valid(view))setDisplay({view,direction,unavailable:true});
+          });
+        }
+        return ()=>{
+          live=false;
+          practice?.close();
+          if(session.current===practice)session.current=null;
+        };
+      },[view,canPractice,direction]);
+      const current=canPractice(view)&&display?.view===view&&display.direction===direction?display:null;
+      const card=current?.card;
+      const change=(action,...args)=>{
+        const active=session.current;
+        if(!current||!card||!active||!canPractice(view))return;
+        const updated=active[action](...args);
+        if(canPractice(view)&&active===session.current)setDisplay({view,direction,card:updated});
+      };
+      const chooseDirection=next=>{
+        if(!canPractice(view)||next===direction||!['native-to-english','english-to-native'].includes(next))return;
+        session.current?.close();
+        session.current=null;
+        setDisplay(null);
+        setDirection(next);
+      };
+      return <section data-ol2-lesson-cards aria-label="Lesson flashcards" className="max-w-2xl mx-auto p-4">
+        <div className="bg-white rounded-2xl shadow-lg p-4 mb-4 space-y-3">
+          <h2 className="font-semibold text-gray-800">Cards</h2>
+          <label className="block text-sm font-medium">Practice direction
+            <select aria-label="Practice direction" value={direction} onChange={e=>chooseDirection(e.target.value)}
+              className="block w-full min-h-[44px] px-4 py-2 border rounded-xl">
+              <option value="native-to-english">Selected language → English</option>
+              <option value="english-to-native">English → selected language</option>
+            </select>
+          </label>
+          <p className="text-sm text-gray-500">Practise this assigned lesson. Nothing is rated or saved.</p>
+        </div>
+        {current?.unavailable ? <p role="alert">Cards are unavailable. Return to Chart and try again.</p>:
+          !card ? <p role="status">Preparing lesson cards…</p>:
+          card.kind==='empty'?<p role="status" className="bg-white rounded-3xl shadow p-10 text-center">No complete translated words in this lesson.</p>:
+          <>
+            <p role="status" data-ol2-card-position className="text-center text-sm text-gray-600 mb-3">Card {card.position} of {card.count}</p>
+            <button type="button" data-ol2-card-face aria-label={card.flipped?'Show prompt':'Reveal answer'}
+              onClick={()=>change('flip')} className={'block w-full min-h-[300px] rounded-3xl shadow-xl p-8 text-center break-words focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-jade-600 '+(card.flipped?'bg-gradient-to-br from-jade-50 to-white':'bg-white')}>
+              <span className={'block text-4xl font-bold text-gray-800 mb-4 '+(card.face==='native'?fontClass:'font-body')}>{card.text}</span>
+              {card.hint && <span className="block text-2xl text-blue-600 font-devanagari mb-4">{card.hint}</span>}
+              <span className="block text-sm text-gray-500">{card.flipped?'Tap to show prompt':'Tap to reveal answer'}</span>
+            </button>
+            <div className="flex justify-center flex-wrap items-center gap-3 mt-4">
+              <button type="button" disabled={!card.hasPrevious} onClick={()=>change('move',-1)}
+                className="min-h-[44px] px-4 py-2 border bg-white rounded-full disabled:opacity-40">Previous card</button>
+              <button type="button" onClick={()=>change('restart')}
+                className="min-h-[44px] px-4 py-2 border bg-white rounded-full">Restart cards</button>
+              <button type="button" disabled={!card.hasNext} onClick={()=>change('move',1)}
+                className="min-h-[44px] px-4 py-2 bg-jade-600 text-white rounded-full disabled:opacity-40">Next card</button>
+            </div>
+          </>}
+      </section>;
+    }
     // End restricted learner presentation helpers.
 
     function OL2OnlineChartRoute() {
@@ -9705,7 +9786,7 @@
         let sequence = 0, disposed = false, catalog = null;
         let language = null, topic = null, mode = null;
         let ratingGrant=false, ratingNotice=null, audioPrefNotice=null, flagNotice=null;
-        let quizGrant=false, quizNotice=null, suspendedQuiz=null;
+        let quizGrant=false, cardsGrant=false, quizNotice=null, suspendedQuiz=null;
         const authCurrent = () => !disposed && !logout?.blocked() && controller.current === c && isCurrentAuth(owner,authGeneration);
         const reachable = () => navigator.onLine !== false && !document.hidden;
         const current = ticket => authCurrent() && reachable() && ticket === sequence;
@@ -9817,7 +9898,8 @@
         const hasTopic = (cat,lang,id) => cat.topics.some(t => t.language_code === lang && t.topic_id === id);
         const ready = (loading=false,lesson=null) => publish({state:'ready',catalog,language,topic,loading,lesson,
           ratingAllowed:KG_OL2_ONLINE_RATING_ENABLED && ratingGrant,ratingNotice,flagNotice,
-          quizAllowed:KG_OL2_ONLINE_QUIZ_ENABLED && quizGrant,quizNotice});
+          quizAllowed:KG_OL2_ONLINE_QUIZ_ENABLED && quizGrant,quizNotice,
+          cardsAllowed:KG_OL2_ONLINE_CARDS_ENABLED && cardsGrant});
         const failed = ticket => {
           if (!current(ticket)) return;
           invalidate('Chart access could not be verified. Refresh access to try again.');
@@ -9842,7 +9924,7 @@
           const uncertain=['saving','uncertain'].includes(previousQuiz?.phase);
           const ticket = ++sequence;
           ratingGrant=false; ratingNotice=notice; audioPrefNotice=prefNotice; flagNotice=reportNotice;
-          quizGrant=false; quizNotice=quizNoticeArg || (uncertain?'Quiz save was not confirmed; it may already have been saved.':
+          cardsGrant=false; quizGrant=false; quizNotice=quizNoticeArg || (uncertain?'Quiz save was not confirmed; it may already have been saved.':
             ['answering','review'].includes(previousQuiz?.phase)?'Unsaved quiz attempt was not retained. Access or lesson changed.':null);
           catalog = null;
           mode = null;
@@ -9873,6 +9955,7 @@
             catalog = next;
             ratingGrant=policy.features.includes('progress');
             quizGrant=policy.features.includes('quiz.words');
+            cardsGrant=policy.features.includes('cards');
             if (!next.languages.some(l => l.code === language)) {
               language = next.languages[0]?.code ?? null;
               topic = null;
@@ -9897,6 +9980,8 @@
         }
         const actionCurrent = view => authCurrent() && reachable() && c.view === view &&
           view.state === 'ready' && view.catalog === catalog;
+        c.canPracticeCards = view => KG_OL2_ONLINE_CARDS_ENABLED && cardsGrant &&
+          actionCurrent(view) && view.cardsAllowed===true && !view.loading && !!view.lesson;
         // Only exact current, positively authorized lesson data can enter this
         // quiz. No legacy quiz engine or persistence is mounted here.
         const quizCurrent = (view,entry) => KG_OL2_ONLINE_QUIZ_ENABLED &&
@@ -10519,6 +10604,9 @@
           request.kind==='result' && activeQuiz.phase!=='answering' ? quizResultRef.current : null;
         target?.focus();
       },[selected,activeQuiz?.id,activeQuiz?.phase,quizIndex]);
+      useEffect(()=>{
+        if(selected && !selected.cardsAllowed && tabChoice==='flashcard')setTabChoice('chart');
+      },[selected,tabChoice]);
       if (view?.state === 'legacy') return <AppContent />;
       const showAudioPrefs=KG_OL2_ONLINE_AUDIO_PREFS_ENABLED && KG_OL2_ONLINE_MEDIA_ENABLED;
       const activePrefs=showAudioPrefs && audioPrefFrame?.view===selected ? audioPrefFrame.entry : null;
@@ -10547,7 +10635,8 @@
       }} : null;
       const assignedNav = choices.map(t=>({id:t.topic_id,icon:topicIcon(t.topic_id),translation:{title_native:t.title_native},locked:false}));
       const colourFor = w => selected?.topic==='colours' && Object.hasOwn(COLOUR_HEX,w.english_text) ? COLOUR_HEX[w.english_text] : null;
-      const activeTab=selected?.quizAllowed && (activeQuiz||tabChoice==='quiz')?'quiz':'chart';
+      const activeTab=selected?.quizAllowed && (activeQuiz||tabChoice==='quiz')?'quiz':
+        selected?.cardsAllowed && tabChoice==='flashcard'?'flashcard':'chart';
       const flagMode=KG_OL2_ONLINE_FLAGS_ENABLED && flagChoice===selected && activeTab==='chart';
       const detail=detailChoice?.view===selected && !flagMode && activeTab==='chart' && lesson?.words.includes(detailChoice.word)?detailChoice.word:null;
       const automaticPictures=KG_OL2_ONLINE_MEDIA_ENABLED && !!lesson && selected.topic!=='colours' && lesson.words.length<=OL2_GALLERY_MAX_WORDS;
@@ -10558,9 +10647,10 @@
         onPlay={()=>c.toggleWordAudio(selected,w)} onBind={(entry,element)=>c.bindAudio(selected,entry,element)}
         onError={entry=>c.mediaError(selected,entry)} onPlayback={(entry,playing)=>c.wordAudioPlayback(selected,entry,playing)}/>;
       const selectTab=next=>{
-        if(!selected||next==='quiz'&&!selected.quizAllowed)return;
-        if(next==='quiz'){c.suspendChartMedia(selected);setDetailChoice(null);}
-        else if(activeQuiz)c.closeQuiz(selected,activeQuiz);
+        if(!selected||!['chart','quiz','flashcard'].includes(next)||
+            next==='quiz'&&!selected.quizAllowed||next==='flashcard'&&!selected.cardsAllowed)return;
+        if(next==='quiz'||next==='flashcard'){c.suspendChartMedia(selected);setDetailChoice(null);}
+        if(next!=='quiz'&&activeQuiz)c.closeQuiz(selected,activeQuiz);
         setTabChoice(next);
       };
       const settings=<>
@@ -10631,7 +10721,7 @@
         <div data-ol2-online-chart data-ol2-state={view?.state || 'checking'} className="min-h-screen bg-gray-50 text-gray-800">
           <style>{'body:has([data-ol2-online-chart]) [data-kg-install-prompt]{display:none!important}'}</style>
           <Header currentLanguage={selected?.language||''} languages={selected?.catalog.languages||[]}
-            allowedViews={selected?.quizAllowed?['chart','quiz']:['chart']} activeView={activeTab}
+            allowedViews={['chart',...(selected?.quizAllowed?['quiz']:[]),...(selected?.cardsAllowed?['flashcard']:[])]} activeView={activeTab}
             onViewChange={selectTab} onLanguageChange={lang=>{if(selected)c?.pickLanguage(selected,lang);}}
             onlineChart={{settings,settingsAttention:['error','uncertain'].includes(activePrefs?.phase),
               onRefresh:()=>c?.refresh(view),onSignOut:()=>{if(isCurrentAuth(owner,authGeneration))logout?.request(owner);}}} />
@@ -10720,6 +10810,8 @@
                     </button>}
                   </section>}
 
+                {selected.cardsAllowed && activeTab==='flashcard' && lesson && !selected.loading &&
+                  <OL2LessonCards view={selected} canPractice={c.canPracticeCards} fontClass={fontClass}/>}
                 {!selected.loading && !lesson && choices.length > 0 &&
                   <div className="flex items-center justify-center h-64"><p className="text-gray-500">Select a topic to view vocabulary</p></div>}
                 {lesson && activeTab==='chart' && !activeQuiz && <section data-ol2-chart-lesson aria-label="Assigned Chart lesson">

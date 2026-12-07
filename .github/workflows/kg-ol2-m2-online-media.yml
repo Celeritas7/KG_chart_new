@@ -25,6 +25,8 @@ jobs:
           test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
           python3 tools/check-ol2-m2-scope.py
           python3 tools/check-restricted-shared-ui-scope.py
+          node --test tools/tests/ol2-card-practice.test.mjs
+          node --check tools/tests/kg-restricted-cards-ui-browser.mjs
       - run: npm ci
       - name: Actual learner App, fictional Auth/RPC/binary responses, isolated Chromium
         run: |

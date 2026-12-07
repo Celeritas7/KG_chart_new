@@ -69,6 +69,7 @@ function extend(){
   if(window.__ol2Initial?.colours)accounts[a].topics=[['ja','colours'],['ja','food']];
   if(window.__ol2Initial?.noChart)accounts[a].features=['quiz.words'];
   if(window.__ol2Initial?.noQuiz)accounts[a].features=['chart'];
+  if(window.__ol2Initial?.cardsGrant)accounts[a].features.push('cards');
   if(window.__ol2Initial?.empty){accounts[a].languages=[];accounts[a].topics=[];}
   if(window.__ol2Initial?.offlineAdapter)window.KGOffline={};
   if(window.__ol2Initial?.ratingGrant)for(const p of Object.values(accounts))p.features.push('progress');
@@ -517,7 +518,12 @@ if(sharedUiTests){
   assert.equal(actualScript.split(client).length,2);
   assert.ok(!actualScript.includes('Your language lessons'),'Actual production source no longer contains the separate learner header');
   assert.ok(actualScript.includes('<Header currentLanguage={selected?.language')&&actualScript.includes('<VocabCard item={item} topicId={selected.topic}'));
-  assets.set('/app-shared-ui.js',(await transform(actualScript.replace(client,'const supabase = window.__fakeClient;'),{loader:'jsx',target:'es2022',format:'iife'})).code);
+  const sharedScript=actualScript.replace(client,'const supabase = window.__fakeClient;');
+  assets.set('/app-shared-ui.js',(await transform(sharedScript,{loader:'jsx',target:'es2022',format:'iife'})).code);
+  const cardsGate='const KG_OL2_ONLINE_CARDS_ENABLED = false;';
+  assert.equal(sharedScript.split(cardsGate).length,2);
+  assets.set('/app-cards-ui.js',(await transform(sharedScript.replace(cardsGate,cardsGate.replace('false','true')),{loader:'jsx',target:'es2022',format:'iife'})).code);
+  assets.set('/js/kg-ol2-card-practice.mjs',await readFile('js/kg-ol2-card-practice.mjs'));
 }
 for(const name of ['kg-shared.js','kg-learner-access.js','kg-sentence-access.js','kg-quiz-save.js','kg-pronunciation.js'])
   assets.set('/'+name,await readFile('js/'+name));
@@ -525,7 +531,7 @@ assets.set('/icons/kg-brand.svg',await readFile('icons/kg-brand.svg'));
 const server=createServer((req,res)=>{
   const url=new URL(req.url,'http://localhost');
   const html='<!doctype html><html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="/app.css"></head><body><div id="root"></div>'+
-    ['/react.js','/react-dom.js','/fixture.js','/kg-shared.js','/kg-learner-access.js','/kg-sentence-access.js','/kg-quiz-save.js','/kg-pronunciation.js',url.searchParams.has('sharedUi')?'/app-shared-ui.js':url.searchParams.has('studyControls')?'/app-study-controls.js':url.searchParams.has('pictureQuiz')?(url.searchParams.has('enabled')?(url.searchParams.has('quiz')?(url.searchParams.has('media')?'/app-picture-quiz.js':'/app-picture-media-off.js'):'/app-picture-quiz-off.js'):'/app-picture-chart-off.js'):url.searchParams.has('quiz')?(url.searchParams.has('enabled')?(url.searchParams.has('media')?'/app-quiz-all.js':'/app-quiz.js'):'/app-quiz-chart-off.js'):url.searchParams.has('flags')?(url.searchParams.has('enabled')?(url.searchParams.has('media')?'/app-flags-all.js':'/app-flags.js'):'/app-flags-chart-off.js'):url.searchParams.has('audioPrefs')?(url.searchParams.has('enabled')?(url.searchParams.has('media')?(url.searchParams.has('rating')?'/app-audio-pref-all.js':'/app-audio-pref.js'):'/app-audio-pref-media-off.js'):'/app-audio-pref-chart-off.js'):url.searchParams.has('rating')?(url.searchParams.has('enabled')?(url.searchParams.has('media')?'/app-rating-all.js':'/app-rating.js'):'/app-rating-chart-off.js'):url.searchParams.has('path')?(url.searchParams.has('enabled')?(url.searchParams.has('media')?'/app-path-media.js':'/app-path.js'):'/app-path-chart-off.js'):url.searchParams.has('media')?'/app-media.js':url.searchParams.has('enabled')?'/app-on.js':'/app-off.js','/js/install.js']
+    ['/react.js','/react-dom.js','/fixture.js','/kg-shared.js','/kg-learner-access.js','/kg-sentence-access.js','/kg-quiz-save.js','/kg-pronunciation.js',url.searchParams.has('cardsUi')?'/app-cards-ui.js':url.searchParams.has('sharedUi')?'/app-shared-ui.js':url.searchParams.has('studyControls')?'/app-study-controls.js':url.searchParams.has('pictureQuiz')?(url.searchParams.has('enabled')?(url.searchParams.has('quiz')?(url.searchParams.has('media')?'/app-picture-quiz.js':'/app-picture-media-off.js'):'/app-picture-quiz-off.js'):'/app-picture-chart-off.js'):url.searchParams.has('quiz')?(url.searchParams.has('enabled')?(url.searchParams.has('media')?'/app-quiz-all.js':'/app-quiz.js'):'/app-quiz-chart-off.js'):url.searchParams.has('flags')?(url.searchParams.has('enabled')?(url.searchParams.has('media')?'/app-flags-all.js':'/app-flags.js'):'/app-flags-chart-off.js'):url.searchParams.has('audioPrefs')?(url.searchParams.has('enabled')?(url.searchParams.has('media')?(url.searchParams.has('rating')?'/app-audio-pref-all.js':'/app-audio-pref.js'):'/app-audio-pref-media-off.js'):'/app-audio-pref-chart-off.js'):url.searchParams.has('rating')?(url.searchParams.has('enabled')?(url.searchParams.has('media')?'/app-rating-all.js':'/app-rating.js'):'/app-rating-chart-off.js'):url.searchParams.has('path')?(url.searchParams.has('enabled')?(url.searchParams.has('media')?'/app-path-media.js':'/app-path.js'):'/app-path-chart-off.js'):url.searchParams.has('media')?'/app-media.js':url.searchParams.has('enabled')?'/app-on.js':'/app-off.js','/js/install.js']
       .map(path=>'<script src="'+path+'"></script>').join('')+'</body></html>';
   const body=url.pathname==='/'?html:assets.get(url.pathname);
   if(body===undefined){res.writeHead(404);res.end();return;}
@@ -548,7 +554,7 @@ async function hold(p,kind){await p.evaluate(k=>window.__ol2.hold(k),kind);}
 async function held(p,kind){const v=await p.waitForFunction(k=>window.__ol2.waiting().find(x=>x.kind===k),kind);return v.jsonValue();}
 async function release(p,row){await p.evaluate(id=>window.__ol2.release(id),row.id);await p.evaluate(()=>new Promise(resolve=>setTimeout(resolve,0)));}
 async function open(p,id='food'){await topic(p).selectOption(id);await lesson(p).waitFor();}
-async function scenario(name,run,{enabled=true,media=true,path=false,rating=false,audioPrefs=false,flags=false,quiz=false,pictureQuiz=false,studyControls=false,sharedUi=false,initial={},legacy=false,viewport={width:390,height:844}}={}){
+async function scenario(name,run,{enabled=true,media=true,path=false,rating=false,audioPrefs=false,flags=false,quiz=false,pictureQuiz=false,studyControls=false,sharedUi=false,cardsUi=false,initial={},legacy=false,viewport={width:390,height:844}}={}){
   const context=await browser.newContext({serviceWorkers:'block',viewport});
   await context.addInitScript(value=>{
     window.__ol2Initial=value;
@@ -560,7 +566,7 @@ async function scenario(name,run,{enabled=true,media=true,path=false,rating=fals
   await context.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():route.abort('blockedbyclient'));
   const p=await context.newPage(),errors=[];p.setDefaultTimeout(12000);p.on('pageerror',e=>errors.push(e.message));
   try{
-    await p.goto(origin+'/?kind=auth'+(enabled?'&enabled=1':'')+(enabled&&media?'&media=1':'')+(path?'&path=1':'')+(rating?'&rating=1':'')+(audioPrefs?'&audioPrefs=1':'')+(flags?'&flags=1':'')+(quiz?'&quiz=1':'')+(pictureQuiz?'&pictureQuiz=1':'')+(studyControls?'&studyControls=1':'')+(sharedUi?'&sharedUi=1':''));
+    await p.goto(origin+'/?kind=auth'+(enabled?'&enabled=1':'')+(enabled&&media?'&media=1':'')+(path?'&path=1':'')+(rating?'&rating=1':'')+(audioPrefs?'&audioPrefs=1':'')+(flags?'&flags=1':'')+(quiz?'&quiz=1':'')+(pictureQuiz?'&pictureQuiz=1':'')+(studyControls?'&studyControls=1':'')+(sharedUi?'&sharedUi=1':'')+(cardsUi?'&cardsUi=1':''));
     await run(p);
     assert.deepEqual(errors,[],'No uncaught actual App errors');
     if(!legacy){
@@ -715,6 +721,8 @@ try {
   if(sharedUiTests){
     const {runSharedChartUiTests}=await import('./kg-restricted-shared-ui-browser.mjs');
     await runSharedChartUiTests({scenario,route,lesson,lang,topic,waitReady,waitBlocked,waitChecking,open,hold,held,release,urls,proofs,fetches,fault});
+    const {runRestrictedCardsUiTests}=await import('./kg-restricted-cards-ui-browser.mjs');
+    await runRestrictedCardsUiTests({scenario,route,lesson,lang,topic,waitReady,waitBlocked,open,urls,fetches,fault});
   }
   if(pictureQuizTests){
     const {runPictureQuizTests}=await import('./ol2-s4b-picture-quiz-browser.mjs');
