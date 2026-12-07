@@ -16,16 +16,20 @@
  const list=(a,n,pred,keyFn=x=>x)=>Array.isArray(a)&&a.length<=n&&a.every(pred)&&new Set(a.map(keyFn)).size===a.length;
  const groups=(l,t)=>list(l,100,v=>token(v,10))&&list(t,2000,topic,key)&&t.every(x=>l.includes(x.language_code));
  const same=(a,b)=>seteq(a.languages,b.languages)&&seteq(a.topics.map(key),b.topics.map(key))&&seteq(a.features,b.features);
- const supportedFeatures=f=>seteq(f,['chart'])||seteq(f,['chart','quiz.words']);
+ // Source-disabled pending the separately reviewed backend Cards grant release.
+ const KG_OL2_ADMIN_CARDS_ENABLED = false;
+ const selectableFeatures=KG_OL2_ADMIN_CARDS_ENABLED?['chart','quiz.words','cards']:['chart','quiz.words'];
+ const supportedFeatures=f=>seteq(f,['chart'])||seteq(f,['chart','quiz.words'])||
+   (KG_OL2_ADMIN_CARDS_ENABLED&&(seteq(f,['chart','cards'])||seteq(f,['chart','cards','quiz.words'])));
  const availableSelection=(features,available)=>supportedFeatures(features)&&Array.isArray(available)&&features.every(f=>available.includes(f));
  const availability=(b,available)=>available===null&&b.chart_available?['chart']:available;
  async function featureCatalog(sb){
   let timer;
   try{
-   const query=sb.from('kg_chart_access_feature_catalog').select('feature_key,is_active').in('feature_key',['chart','quiz.words']).limit(3);
+   const query=sb.from('kg_chart_access_feature_catalog').select('feature_key,is_active').in('feature_key',selectableFeatures).limit(selectableFeatures.length+1);
    const reply=await Promise.race([Promise.resolve(query),new Promise(resolve=>{timer=root.setTimeout(()=>resolve(null),3000);})]);
-   if(reply?.error||!list(reply?.data,2,r=>exact(r,['feature_key','is_active'])&&['chart','quiz.words'].includes(r.feature_key)&&typeof r.is_active==='boolean',r=>r.feature_key))return null;
-   return ['chart','quiz.words'].filter(f=>reply.data.some(r=>r.feature_key===f&&r.is_active));
+   if(reply?.error||!list(reply?.data,selectableFeatures.length,r=>exact(r,['feature_key','is_active'])&&selectableFeatures.includes(r.feature_key)&&typeof r.is_active==='boolean',r=>r.feature_key))return null;
+   return selectableFeatures.filter(f=>reply.data.some(r=>r.feature_key===f&&r.is_active));
   }catch{return null;}finally{root.clearTimeout(timer);}
  }
  function snapshot(data,target,actorId){
@@ -39,8 +43,8 @@
   return JSON.parse(JSON.stringify(data));
  }
  function selection(b,languages,topics,features=b.features,availableFeatures=['chart']){
-  if(!b.chart_available||!supportedFeatures(b.features))throw Error('Existing features are outside this Chart and Word quiz replacement phase.');
-  if(!availableSelection(features,availability(b,availableFeatures)))throw Error('Choose Chart and only currently available optional Word quiz access.');
+  if(!b.chart_available||!supportedFeatures(b.features))throw Error(KG_OL2_ADMIN_CARDS_ENABLED?'Existing features are outside this Chart, Word quiz and Cards replacement phase.':'Existing features are outside this Chart and Word quiz replacement phase.');
+  if(!availableSelection(features,availability(b,availableFeatures)))throw Error(KG_OL2_ADMIN_CARDS_ENABLED?'Choose Chart and only currently available optional Word quiz and Cards access.':'Choose Chart and only currently available optional Word quiz access.');
   if(b.revision>=MAX)throw Error('Permission revision exhausted.');
   if(!groups(languages,topics)||!languages.length||!topics.length||
     !languages.every(l=>b.available_languages.includes(l)&&topics.some(t=>t.language_code===l))||
@@ -136,9 +140,15 @@
    }
    for(const l of b.available_languages)checkbox(langBox,langLabel(l),l,b.languages.includes(l));
    checkbox(featureBox,'Chart (required)','chart',true).disabled=true;
-   if(availableFeatures===null)line(featureBox,'Word quiz availability','Could not be verified. You can review a Chart-only replacement.');
+   if(availableFeatures===null)line(featureBox,KG_OL2_ADMIN_CARDS_ENABLED?'Optional feature availability':'Word quiz availability','Could not be verified. You can review a Chart-only replacement.');
    if(eligibleFeatures.includes('quiz.words'))checkbox(featureBox,'Word quiz (English → Native)','quiz.words',b.features.includes('quiz.words'));
-   else if(b.features.includes('quiz.words'))line(featureBox,'Unavailable stored feature','quiz.words. This reviewed replacement will remove Word quiz access and retain Chart only.');
+   else if(b.features.includes('quiz.words'))line(featureBox,'Unavailable stored feature',KG_OL2_ADMIN_CARDS_ENABLED?
+     'quiz.words. This reviewed replacement will remove Word quiz access. Other explicitly selected features may remain.':
+     'quiz.words. This reviewed replacement will remove Word quiz access and retain Chart only.');
+   if(KG_OL2_ADMIN_CARDS_ENABLED){
+    if(eligibleFeatures.includes('cards'))checkbox(featureBox,'Cards (session-only practice)','cards',b.features.includes('cards'));
+    else if(b.features.includes('cards'))line(featureBox,'Unavailable stored feature','cards. This reviewed replacement will remove Cards access. Other explicitly selected features may remain.');
+   }
    let reviewed=null;
    function invalidate(){reviewed=null;reviewBox.replaceChildren();status.textContent='Selection changed. Review the entire replacement before submitting.';}
    function updateTopics(keep){topicBox.querySelectorAll('label').forEach(l=>l.remove());for(const t of b.available_topics.filter(t=>checked(langBox).includes(t.language_code)))checkbox(topicBox,topicLabel(t),key(t),keep.has(key(t)));}
