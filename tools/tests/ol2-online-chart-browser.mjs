@@ -14,7 +14,8 @@ const releaseGates=[releaseGate,
   'const KG_OL2_ONLINE_MEDIA_ENABLED = true;',
   'const KG_OL2_ONLINE_PATH_ENABLED = true;',
   'const KG_OL2_ONLINE_AUDIO_PREFS_ENABLED = true;',
-  'const KG_OL2_ONLINE_FLAGS_ENABLED = true;'];
+  'const KG_OL2_ONLINE_FLAGS_ENABLED = true;',
+  'const KG_OL2_ONLINE_QUIZ_ENABLED = true;'];
 for(const anchor of releaseGates)assert.equal(releasedSource.split(anchor).length,2);
 // Keep this reader-only fixture independent of optional feature releases. The
 // shared media fixture separately verifies the exact released combination.

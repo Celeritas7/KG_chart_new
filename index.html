@@ -9589,7 +9589,7 @@
 
     // OL-2-S4A: one current-lesson text-only word quiz. This does not
     // authorize any other quiz mode, earned progress, or historical reads.
-    const KG_OL2_ONLINE_QUIZ_ENABLED = false;
+    const KG_OL2_ONLINE_QUIZ_ENABLED = true;
     // S4B: independently gated Picture → Native mode; no other image mode.
     const KG_OL2_ONLINE_PICTURE_QUIZ_ENABLED = false;
     const ol2PictureQuizEnabled = KG_OL2_ONLINE_QUIZ_ENABLED && KG_OL2_ONLINE_MEDIA_ENABLED && KG_OL2_ONLINE_PICTURE_QUIZ_ENABLED;
@@ -9625,6 +9625,10 @@
       const logout = useContext(OL2LogoutContext);
       const owner = user?.id;
       const controller = React.useRef(null);
+      const quizFocusRequest = React.useRef(null);
+      const quizStartRef = React.useRef(null);
+      const quizQuestionRef = React.useRef(null);
+      const quizResultRef = React.useRef(null);
       const [frame,setFrame] = useState(null);
       const [showEnglish,setShowEnglish] = useState(true);
       const [,setConverterReady] = useState(false);
@@ -9696,6 +9700,7 @@
         };
         const clearQuiz = () => {
           const entry=c.quiz; c.quiz=null;
+          quizFocusRequest.current=null;
           clearQuizPicture(entry);
           entry?.abort.abort();
         };
@@ -9908,6 +9913,7 @@
           clearMedia();
           if (KG_OL2_ONLINE_MEDIA_ENABLED) setMediaFrame(null);
           window.KGAudio.stop();
+          quizFocusRequest.current={view,id:entry.id,kind:'question',index:0};
           c.quiz=entry; quizUpdate(view,entry);
           if (quizType==='image_to_native') void loadQuizPicture(view,entry);
         };
@@ -9932,6 +9938,7 @@
               p_payload:Object.freeze({session,answers:Object.freeze(entry.answers.slice())})});
             entry.phase='review';
           }
+          quizFocusRequest.current={view,id:entry.id,kind:entry.phase==='answering'?'question':'result',index:entry.answers.length};
           quizUpdate(view,entry);
           if (entry.quizType==='image_to_native' && entry.phase==='answering') void loadQuizPicture(view,entry);
         };
@@ -9939,6 +9946,7 @@
           if (!quizCurrent(view,entry) || !entry.request ||
               entry.phase!==(retry?'uncertain':'review')) return;
           const request=entry.request;
+          quizFocusRequest.current={view,id:entry.id,kind:'result'};
           entry.phase='saving'; quizUpdate(view,entry);
           try {
             const ack=await ol2RatingRpc({client:supabase,projectUrl:SUPABASE_URL,anonKey:SUPABASE_ANON_KEY,
@@ -9962,7 +9970,9 @@
             quizNotice='Previous quiz save was not confirmed; it may already have been saved.';
             view.quizNotice=quizNotice;
           }
-          clearQuiz(); setQuizFrame(null);
+          clearQuiz();
+          quizFocusRequest.current={view,kind:'start'};
+          setQuizFrame(null);
         };
         // The OL1B flag endpoint authorizes content, not a separate flag
         // grant. This UI only authorizes the current positive Chart lesson.
@@ -10329,7 +10339,6 @@
       const c = controller.current;
       const view = frame && frame === c?.view && frame.owner === owner &&
         frame.generation === authGeneration && isCurrentAuth(owner,authGeneration) ? frame : null;
-      if (view?.state === 'legacy') return <AppContent />;
       const selected = view?.state === 'ready' ? view : null;
       const choices = selected?.catalog.topics.filter(t => t.language_code === selected.language) || [];
       const pathIndex = KG_OL2_ONLINE_PATH_ENABLED ? choices.findIndex(t => t.topic_id === selected?.topic) : -1;
@@ -10343,6 +10352,19 @@
       const pictureQuiz=activeQuiz?.quizType==='image_to_native';
       const quizPicture=pictureQuiz ? activeQuiz.picture : null;
       const quizScore=activeQuiz?.answers.filter(a=>a.is_correct).length ?? 0;
+      const quizLanguage=selected?.catalog.languages.find(l=>l.code===selected.language)?.name_english || 'assigned language';
+      React.useLayoutEffect(() => {
+        const request=quizFocusRequest.current;
+        if (!request) return;
+        quizFocusRequest.current=null;
+        if (request.view!==selected || !selected?.quizAllowed) return;
+        const target=request.kind==='start' && !activeQuiz ? quizStartRef.current :
+          activeQuiz?.id!==request.id ? null : request.kind==='question' &&
+          activeQuiz.phase==='answering' && quizIndex===request.index ? quizQuestionRef.current :
+          request.kind==='result' && activeQuiz.phase!=='answering' ? quizResultRef.current : null;
+        target?.focus();
+      },[selected,activeQuiz?.id,activeQuiz?.phase,quizIndex]);
+      if (view?.state === 'legacy') return <AppContent />;
       const showAudioPrefs=KG_OL2_ONLINE_AUDIO_PREFS_ENABLED && KG_OL2_ONLINE_MEDIA_ENABLED;
       const activePrefs=showAudioPrefs && audioPrefFrame?.view===selected ? audioPrefFrame.entry : null;
       const prefPlayback=activePrefs?.phase==='ready' && activePrefs.baseline.muted===false;
@@ -10384,7 +10406,7 @@
             </div>
           )}
           <main className="max-w-7xl mx-auto px-4 py-4 space-y-4 pb-8">
-            <p className="text-sm text-gray-600">{KG_OL2_ONLINE_QUIZ_ENABLED ? 'Study assigned lessons online. Where granted, take a supported word quiz; quiz results do not unlock difficulty or completion. Downloads remain unavailable.' : KG_OL2_ONLINE_MEDIA_ENABLED ? 'Tap a picture or voice to study the words in your assigned lesson.' : 'Online Chart · Assigned lessons only. Pictures, audio, quizzes, progress and downloads are not enabled.'}</p>
+            <p className="text-sm text-gray-600">{selected?.quizAllowed ? 'Study your assigned lessons, then practise their words.' : KG_OL2_ONLINE_MEDIA_ENABLED ? 'Tap a picture or voice to study the words in your assigned lesson.' : 'Online Chart · Assigned lessons only. Pictures, audio, quizzes, progress and downloads are not enabled.'}</p>
             {!view || view.state === 'checking' ? <p role="status">Verifying online Chart access…</p> :
               view.state === 'blocked' ? <p role="alert" className="bg-white rounded-xl border border-gray-200 p-4">{view.message}</p> :
               <>
@@ -10466,20 +10488,25 @@
                 {KG_OL2_ONLINE_QUIZ_ENABLED && selected.quizAllowed && lesson && !selected.loading &&
                   <section data-ol2-word-quiz data-ol2-quiz-state={activeQuiz?.phase || 'idle'} aria-label="Online word quiz"
                     className="bg-white rounded-xl border border-gray-200 p-4 space-y-3 break-words">
-                    <h2 className="font-semibold">{pictureQuiz ? 'Word quiz · Picture → Native' : 'Word quiz · English → Native'}</h2>
+                    <h2 className="font-semibold">Word quiz · {pictureQuiz ? 'Picture' : 'English'} → {quizLanguage}</h2>
                     {!activeQuiz && <>
-                      <p className="text-sm">Practice this assigned lesson. Up to 10 questions; at least two distinct words are needed. Each saved attempt is separate.</p>
-                      <button type="button" data-ol2-start-quiz className="border rounded-lg px-3 py-2 disabled:opacity-50"
+                      <p className="text-sm">Choose the {quizLanguage} word for each English prompt. Practise up to 10 words from this lesson. Each saved attempt is separate.</p>
+                      {ol2QuizPool(lesson).length<2 && <p role="status" className="text-sm">This lesson needs at least two distinct words for a quiz.</p>}
+                      <button type="button" ref={quizStartRef} data-ol2-start-quiz className="min-h-[44px] border rounded-lg px-3 py-2 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 focus-visible:ring-offset-2"
                         disabled={ol2QuizPool(lesson).length<2} onClick={()=>c.startQuiz(selected)}>Start word quiz</button>
                       {ol2PictureQuizEnabled && <div className="border-t pt-3 space-y-2">
                         <h3 className="text-sm font-semibold">Picture → Native</h3>
                         <p className="text-sm">Choose the native word for the picture. If a picture is unavailable, retry it or cancel the unsaved attempt.</p>
-                        <button type="button" className="border rounded-lg px-3 py-2 disabled:opacity-50"
+                        <button type="button" className="min-h-[44px] border rounded-lg px-3 py-2 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 focus-visible:ring-offset-2"
                           disabled={ol2QuizPool(lesson).length<2} onClick={()=>c.startQuiz(selected,'image_to_native')}>Start picture quiz</button>
                       </div>}
                     </>}
                     {activeQuiz?.phase==='answering' && quizQuestion && <>
-                      <p data-ol2-quiz-position className="text-sm">Question {quizIndex+1} of {activeQuiz.questions.length}</p>
+                      <p id="ol2-quiz-position" data-ol2-quiz-position aria-live="polite" aria-atomic="true" className="text-sm">Question {quizIndex+1} of {activeQuiz.questions.length}</p>
+                      <h3 ref={quizQuestionRef} data-ol2-quiz-question-heading tabIndex={-1} aria-describedby="ol2-quiz-position"
+                        className="text-xl font-semibold rounded focus:outline-none focus:ring-2 focus:ring-amber-500 focus:ring-offset-2">
+                        {pictureQuiz ? 'Choose the word for the picture' : <span data-ol2-quiz-prompt>{quizQuestion.prompt}</span>}
+                      </h3>
                       {pictureQuiz ? <div data-ol2-quiz-picture-state={quizPicture?.state || 'loading'} className="space-y-2">
                         {(!quizPicture || ['loading','decoding'].includes(quizPicture.state)) && <p role="status">Verifying question picture…</p>}
                         {quizPicture?.url && ['decoding','ready'].includes(quizPicture.state) &&
@@ -10490,30 +10517,30 @@
                             onError={()=>c.quizPictureError(selected,activeQuiz,quizPicture)}/>}
                         {quizPicture?.state==='unavailable' && <>
                           <p role="alert">Question picture unavailable. No answer has been recorded for this question.</p>
-                          <button type="button" className="border rounded-lg px-3 py-2"
+                          <button type="button" className="min-h-[44px] border rounded-lg px-3 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 focus-visible:ring-offset-2"
                             onClick={()=>c.retryQuizPicture(selected,activeQuiz)}>Retry question picture</button>
                         </>}
-                      </div> : <p data-ol2-quiz-prompt className="text-xl font-semibold">{quizQuestion.prompt}</p>}
+                      </div> : null}
                       {(!pictureQuiz || quizPicture?.state==='ready') && <div className="grid gap-2">{quizQuestion.choices.map(choice=>
-                        <button type="button" key={choice.id} data-ol2-quiz-choice={choice.id} lang={selected.language}
-                          className={'border rounded-lg px-3 py-2 text-left '+fontClass}
+                        <button type="button" key={quizQuestion.wordId+':'+choice.id} data-ol2-quiz-choice={choice.id} lang={selected.language}
+                          className={'min-h-[44px] border rounded-lg px-3 py-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 focus-visible:ring-offset-2 '+fontClass}
                           onClick={()=>c.answerQuiz(selected,activeQuiz,quizIndex,quizQuestion.wordId,choice.id)}>{choice.text}</button>)}</div>}
                     </>}
                     {activeQuiz && activeQuiz.phase!=='answering' && <>
-                      <p data-ol2-quiz-score className="font-semibold">Result: {quizScore} / {activeQuiz.questions.length}</p>
-                      <p className="text-xs">Reported practice result only; no earned completion or difficulty unlock.</p>
+                      <h3 ref={quizResultRef} data-ol2-quiz-score tabIndex={-1} className="font-semibold rounded focus:outline-none focus:ring-2 focus:ring-amber-500 focus:ring-offset-2">Result: {quizScore} / {activeQuiz.questions.length}</h3>
+                      <p className="text-xs">Saved attempts are practice records; they do not complete or unlock lessons.</p>
                     </>}
                     {activeQuiz?.phase==='review' && <>
                       <p role="status">Attempt complete. Not yet saved.</p>
-                      <button type="button" className="border rounded-lg px-3 py-2" onClick={()=>void c.saveQuiz(selected,activeQuiz)}>Save attempt</button>
+                      <button type="button" className="min-h-[44px] border rounded-lg px-3 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 focus-visible:ring-offset-2" onClick={()=>void c.saveQuiz(selected,activeQuiz)}>Save attempt</button>
                     </>}
                     {activeQuiz?.phase==='saving' && <p role="status">Confirming saved attempt…</p>}
                     {activeQuiz?.phase==='uncertain' && <>
-                      <p role="alert">Save not confirmed. The attempt may already be saved. Retry exactly this attempt; closing abandons the retry, not the server record.</p>
-                      <button type="button" className="border rounded-lg px-3 py-2" onClick={()=>void c.saveQuiz(selected,activeQuiz,true)}>Retry exact attempt</button>
+                      <p role="alert">Save not confirmed. It may already be saved. Retry this attempt to confirm it. Closing ends the retry and keeps any saved attempt.</p>
+                      <button type="button" className="min-h-[44px] border rounded-lg px-3 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 focus-visible:ring-offset-2" onClick={()=>void c.saveQuiz(selected,activeQuiz,true)}>Retry exact attempt</button>
                     </>}
-                    {activeQuiz?.phase==='saved' && <p role="status">Attempt saved. A new attempt will create separate history.</p>}
-                    {activeQuiz && <button type="button" className="block underline text-sm" onClick={()=>c.closeQuiz(selected,activeQuiz)}>
+                    {activeQuiz?.phase==='saved' && <p role="status">Attempt saved. Each new attempt is saved separately.</p>}
+                    {activeQuiz && <button type="button" className="block min-h-[44px] border rounded-lg px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 focus-visible:ring-offset-2" onClick={()=>c.closeQuiz(selected,activeQuiz)}>
                       {activeQuiz.phase==='saved'?'Done':['saving','uncertain'].includes(activeQuiz.phase)?'Close (may be saved)':'Cancel attempt'}
                     </button>}
                   </section>}

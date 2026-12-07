@@ -14,6 +14,7 @@ const restored={...active,revision:7,languages:['my'],topics:[my],last_transitio
 const terminal={...revoked,revision:9007199254740991,available_languages:[],available_topics:[],restore_available:false,last_transition:transition('disabled','revoked',9007199254740990)};
 const aDisable=plan(active,'disabled'),aRevoke=plan(disabled,'revoked'),aRestore=plan(revoked,'active',['my'],[my]);
 const ack=(a)=>({uid:a.p_uid,mode:'restricted',state:a.p_to_state,revision:a.p_expected_revision+1});
+const allFeatures=['chart','quiz.words'],catalogRows=allFeatures.map(feature_key=>({feature_key,is_active:true}));
 test('all retained states use exact UID/email and audit',()=>{
  for(const b of [active,disabled,revoked,restored,terminal])assert.deepEqual(snapshot(b,target,actor),b);
  assert.deepEqual(actions(active),['disabled','revoked']);assert.deepEqual(actions(disabled),['revoked','active']);
@@ -55,14 +56,18 @@ for(const [name,b,to,l,t] of [
 test('false restoration eligibility cannot expose catalog or held feature restore',()=>{
  for(const b of [{...revoked,identity_verified:false},{...revoked,features:['chart','progress']},{...revoked,restore_available:false},{...revoked,revision:9007199254740990}])assert.throws(()=>snapshot(b,target,actor));
 });
-function fixture({baseline=active,args=aDisable,reply={data:ack(args),error:null},projection={data:disabled,error:null},auth=[actor,actor,actor],onWrite,onRead}={}){
- const calls=[];let generation=true,i=0;
+function fixture({baseline=active,args=aDisable,availableFeatures=allFeatures,reply={data:ack(args),error:null},projection={data:disabled,error:null},catalog={data:catalogRows,error:null},auth=[actor,actor,actor],onWrite,onRead,onCatalog}={}){
+ const calls=[],catalogCalls=[];let generation=true,i=0;
  const sb={auth:{getUser:async()=>({data:{user:{id:auth[i++]??null}},error:null})},
+  from:table=>{const query={table};return {select(columns){query.columns=columns;return this;},in(column,values){query.filter={column,values};return this;},limit(count){query.limit=count;return this;},then(resolve,reject){catalogCalls.push(query);onCatalog?.(()=>generation=false);return (catalog instanceof Error?Promise.reject(catalog):Promise.resolve(catalog)).then(resolve,reject);}};},
   rpc:async(name,body)=>{calls.push([name,body]);if(name==='kg_chart_ol1b_learner_lifecycle'){onWrite?.(()=>generation=false);if(reply instanceof Error)throw reply;return reply;}
    if(name==='kg_chart_ol2_admin_lifecycle_state'){onRead?.(()=>generation=false);return projection;}throw Error('Unexpected RPC');}};
- return {calls,run:(a=args)=>apply({sb,actorId:actor,current:()=>generation,baseline,args:a}),read:()=>read({sb,actorId:actor,current:()=>generation,target})};
+ return {calls,catalogCalls,run:(a=args)=>apply({sb,actorId:actor,current:()=>generation,baseline,args:a,availableFeatures}),read:()=>read({sb,actorId:actor,current:()=>generation,target})};
 }
-test('read current revoked identity without roster',async()=>{const x=fixture({projection:{data:revoked,error:null}});assert.deepEqual(await x.read(),{kind:'read',data:revoked});assert.deepEqual(x.calls,[['kg_chart_ol2_admin_lifecycle_state',target]]);});
+test('read current revoked identity and bounded feature catalog without roster',async()=>{
+ const x=fixture({projection:{data:revoked,error:null}});assert.deepEqual(await x.read(),{kind:'read',data:revoked,availableFeatures:allFeatures});assert.deepEqual(x.calls,[['kg_chart_ol2_admin_lifecycle_state',target]]);
+ assert.deepEqual(x.catalogCalls,[{table:'kg_chart_access_feature_catalog',columns:'feature_key,is_active',filter:{column:'feature_key',values:allFeatures},limit:3}]);
+});
 for(const [name,baseline,args,after] of [['disable',active,aDisable,disabled],['revoke',disabled,aRevoke,revoked],['restore',revoked,aRestore,restored]])test('one atomic '+name+' and exact state/audit readback',async()=>{
  const x=fixture({baseline,args,projection:{data:after,error:null}});assert.deepEqual(await x.run(),{kind:'confirmed',data:after});
  assert.deepEqual(x.calls,[['kg_chart_ol1b_learner_lifecycle',args],['kg_chart_ol2_admin_lifecycle_state',target]]);
@@ -93,4 +98,80 @@ for(const [name,opts,kind] of [
  if(name==='lost acknowledgement')assert.equal(result.matchingCurrent,true);
  if(name==='wrong audit actor')assert.equal(result.matchingCurrent,false);
  if(name==='newer revision')assert.equal(result.newer,true);
+});
+test('initial restorable catalog read is fenced by actor and generation checks',async()=>{
+ for(const opts of [{onCatalog:stop=>stop()},{auth:[actor,uid]}]){
+  const x=fixture({projection:{data:revoked,error:null},...opts});assert.equal((await x.read()).kind,'actor-unverified');
+  assert.equal(x.catalogCalls.length,1);assert.equal(x.calls.filter(c=>c[0]==='kg_chart_ol1b_learner_lifecycle').length,0);
+ }
+});
+test('restore retains available prior quiz or explicitly selects Chart-only',()=>{
+ const quiz={...revoked,features:allFeatures};assert.deepEqual(snapshot(quiz,target,actor),quiz);
+ const retained=plan(quiz,'active',['ja'],[ja],quiz.features,allFeatures);
+ assert.deepEqual(retained.p_features,allFeatures);
+ assert.deepEqual(plan(quiz,'active',['ja'],[ja],['chart'],allFeatures).p_features,['chart']);
+ assert.throws(()=>plan(quiz,'active',['ja'],[ja]),'default cannot silently discard an unavailable prior quiz grant');
+ assert.throws(()=>plan(quiz,'active',['ja'],[ja],allFeatures,['chart']));
+ assert.deepEqual(plan(quiz,'active',['ja'],[ja],['chart'],['chart']).p_features,['chart']);
+ assert.deepEqual(plan(revoked,'active',['ja'],[ja],['quiz.words','chart'],allFeatures).p_features,allFeatures);
+ for(const features of [[],['quiz.words'],['chart','progress'],['chart','quiz.words','offline.pack']])assert.throws(()=>plan(quiz,'active',['ja'],[ja],features,allFeatures));
+});
+test('catalog failure withholds quiz restore while emergency closure preserves any stored features',async()=>{
+ assert.deepEqual(actions(revoked,null),['active']);assert.deepEqual(actions(disabled,null),['revoked','active']);assert.deepEqual(actions(active,null),['disabled','revoked']);
+ assert.deepEqual(actions(revoked,[]),[],'successful catalog without Chart cannot use projection fallback');
+ const quiz={...revoked,features:allFeatures},requested=plan(quiz,'active',['ja'],[ja],allFeatures,allFeatures);
+ const blocked=fixture({baseline:quiz,args:requested,availableFeatures:null});assert.equal((await blocked.run()).kind,'not-sent');assert.deepEqual(blocked.calls,[]);
+ for(const features of [allFeatures,['chart','progress','offline.pack']]){
+  const b={...active,features},after={...disabled,features,restore_available:false,available_languages:[],available_topics:[]};
+  const x=fixture({baseline:b,projection:{data:after,error:null},availableFeatures:null,catalog:{data:null,error:{code:'42501'}}});
+  assert.equal((await x.run()).kind,'confirmed');assert.deepEqual(x.calls[0][1],aDisable);
+  assert.deepEqual(after.features,features);assert.ok(readbackMatches(after,b,aDisable,actor));
+ }
+});
+test('catalog failure permits explicitly reviewed Chart-only restoration',async()=>{
+ const quiz={...revoked,features:allFeatures},args=plan(quiz,'active',['my'],[my],['chart'],null);
+ const x=fixture({baseline:quiz,args,availableFeatures:null,catalog:{data:null,error:{code:'42501'}},projection:{data:restored,error:null}});
+ assert.equal((await x.run()).kind,'confirmed');assert.deepEqual(x.calls[0][1].p_features,['chart']);
+});
+for(const [name,catalog] of [
+ ['refusal',{data:null,error:{code:'42501'}}],['network',Error('catalog unavailable')],
+ ['duplicate',{data:[catalogRows[0],catalogRows[0]],error:null}],
+ ['unknown feature',{data:[{feature_key:'progress',is_active:true}],error:null}],
+ ['unbounded',{data:[...catalogRows,catalogRows[0]],error:null}],
+ ['extra field',{data:[{...catalogRows[0],label:'Chart'}],error:null}]
+])test('catalog '+name+' retains readable lifecycle state',async()=>{
+ const x=fixture({projection:{data:revoked,error:null},catalog});assert.deepEqual(await x.read(),{kind:'read',data:revoked,availableFeatures:null});
+});
+test('inactive optional quiz can only be explicitly narrowed during restore',async()=>{
+ const quiz={...revoked,features:allFeatures},catalog={data:[catalogRows[0],{feature_key:'quiz.words',is_active:false}],error:null};
+ const x=fixture({projection:{data:quiz,error:null},catalog});assert.deepEqual((await x.read()).availableFeatures,['chart']);
+ assert.deepEqual(actions(quiz,['chart']),['active']);assert.throws(()=>plan(quiz,'active',['my'],[my],allFeatures,['chart']));
+ const args=plan(quiz,'active',['my'],[my],['chart'],['chart']);
+ assert.equal((await fixture({baseline:quiz,args,availableFeatures:['chart'],catalog,projection:{data:restored,error:null}}).run()).kind,'confirmed');
+});
+test('quiz restore confirms only exact saved feature set and audit',async()=>{
+ const quiz={...revoked,features:allFeatures},args=plan(quiz,'active',['my'],[my],allFeatures,allFeatures),saved={...restored,features:allFeatures};
+ assert.equal((await fixture({baseline:quiz,args,projection:{data:saved,error:null}}).run()).kind,'confirmed');
+ const x=fixture({baseline:quiz,args,projection:{data:restored,error:null}}),out=await x.run();
+ assert.equal(out.kind,'unknown');assert.equal(out.matchingCurrent,false);assert.equal(x.calls.filter(c=>c[0]==='kg_chart_ol1b_learner_lifecycle').length,1);
+ assert.equal((await fixture({baseline:quiz,args,projection:{data:saved,error:null},catalog:{data:null,error:{code:'42501'}}}).run()).kind,'confirmed');
+});
+test('active and non-restorable reads never request or wait for optional catalog',{timeout:1000},async()=>{
+ for(const data of [active,terminal,{...disabled,features:['chart','progress'],restore_available:false,available_languages:[],available_topics:[]}]){
+  const x=fixture({projection:{data,error:null},catalog:new Promise(()=>{})});assert.deepEqual(await x.read(),{kind:'read',data,availableFeatures:null});assert.deepEqual(x.catalogCalls,[]);
+ }
+});
+test('lifecycle readback never waits for catalog, including disabled to revoked',{timeout:1000},async()=>{
+ for(const [baseline,args,data] of [[active,aDisable,disabled],[disabled,aRevoke,revoked],[revoked,aRestore,restored]]){
+  const x=fixture({baseline,args,projection:{data,error:null},catalog:new Promise(()=>{})});assert.deepEqual(await x.run(),{kind:'confirmed',data});assert.deepEqual(x.catalogCalls,[]);
+ }
+});
+test('pending restoration catalog times out to reviewed Chart-only selection and ignores late reply',{timeout:6000},async()=>{
+ let release;const catalog=new Promise(resolve=>{release=resolve;}),quiz={...revoked,features:allFeatures};
+ const x=fixture({projection:{data:quiz,error:null},catalog}),out=await x.read();
+ assert.deepEqual(out,{kind:'read',data:quiz,availableFeatures:null});assert.equal(x.catalogCalls.length,1);
+ assert.throws(()=>plan(out.data,'active',['ja'],[ja],allFeatures,out.availableFeatures));
+ assert.deepEqual(plan(out.data,'active',['ja'],[ja],['chart'],out.availableFeatures).p_features,['chart']);
+ release({data:catalogRows,error:null});await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(out.availableFeatures,null);assert.equal(x.calls.filter(c=>c[0]==='kg_chart_ol1b_learner_lifecycle').length,0);
 });

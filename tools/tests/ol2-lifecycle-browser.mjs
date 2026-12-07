@@ -32,11 +32,12 @@ function extendFixture(){
   languages:['ja'],topics:[ja],features:['chart'],available_languages:[],available_topics:[],identity_verified:true,restore_available:false,last_transition:transition('unbound','active',0,2)};
  const records={[alice]:active,[bob]:{...active,email:bob,uid:b,features:['chart','progress'],state:'disabled',revision:5,last_transition:transition('active','disabled',4)},
   [revokedEmail]:{...active,email:revokedEmail,uid:c,state:'revoked',revision:6,last_transition:transition('disabled','revoked',5)}};
- const clone=v=>JSON.parse(JSON.stringify(v)),writes=[],reads=[],pending=[];
- let fault='',held='',wrongUser=false;
+ const clone=v=>JSON.parse(JSON.stringify(v)),writes=[],reads=[],catalogReads=[],pending=[];
+ let fault='',held='',wrongUser=false,catalog={data:[{feature_key:'chart',is_active:true},{feature_key:'quiz.words',is_active:true}],error:null};
+ const supportedFeatures=f=>JSON.stringify(f)==='["chart"]'||JSON.stringify(f)==='["chart","quiz.words"]';
  const projection=row=>{
   const d=clone(row);
-  d.restore_available=d.state!=='active'&&d.identity_verified&&d.revision<9007199254740990&&JSON.stringify(d.features)==='["chart"]';
+  d.restore_available=d.state!=='active'&&d.identity_verified&&d.revision<9007199254740990&&supportedFeatures(d.features);
   d.available_languages=d.restore_available?['ja','my']:[];
   d.available_topics=d.restore_available?[ja,my]:[];
   return d;
@@ -45,12 +46,22 @@ function extendFixture(){
   kg_chart_languages:[{code:'ja',name_english:'Japanese',is_active:true,sort_order:1},{code:'my',name_english:'Burmese',is_active:true,sort_order:2},{code:'xx',name_english:'Inactive',is_active:false}],
   kg_chart_topics:[{id:'food',icon:'🍎',is_hidden:false},{id:'animals',icon:'🐈',is_hidden:false},{id:'hidden',is_hidden:true}],
   kg_chart_topic_translations:[{topic_id:'food',language_code:'ja',title_native:'Food'},{topic_id:'animals',language_code:'my',title_native:'Animals'},{topic_id:'hidden',language_code:'ja',title_native:'Hidden'}],
-  kg_chart_access_feature_catalog:[{feature_key:'chart',family:'navigation',label:'Chart',is_active:true,sort_order:1}]
+  kg_chart_access_feature_catalog:[{feature_key:'chart',family:'navigation',label:'Chart',is_active:true,sort_order:1},{feature_key:'quiz.words',family:'quiz',label:'Word quiz',is_active:true,sort_order:2}]
  });
  const create=window.supabase.createClient;
  window.supabase.createClient=()=>{
-  const client=create(),rpc=client.rpc,getUser=client.auth.getUser;
+  const client=create(),rpc=client.rpc,getUser=client.auth.getUser,from=client.from;
   client.auth.getUser=()=>{if(wrongUser){wrongUser=false;return Promise.resolve({data:{user:{id:b}},error:null});}return getUser();};
+  client.from=table=>{
+   const chain=from(table);if(table!=='kg_chart_access_feature_catalog')return chain;
+   const select=chain.select;chain.select=function(columns){
+    if(columns!=='feature_key,is_active')return select.call(this,columns);
+    const query={table,columns};return {in(column,values){query.filter={column,values};return this;},limit(count){query.limit=count;return this;},then(resolve,reject){
+     catalogReads.push(clone(query));const state=window.__admin.snapshot(),reply=state.isAdmin&&state.actor===actor?clone(catalog):{data:null,error:{code:'42501'}};
+     const promise=held==='catalog'?(held='',new Promise(done=>pending.push(()=>done(reply)))):Promise.resolve(reply);return promise.then(resolve,reject);
+    }};
+   };return chain;
+  };
   client.rpc=async(name,args={})=>{
    if(!['kg_chart_ol2_admin_lifecycle_state','kg_chart_ol1b_learner_lifecycle'].includes(name))return rpc(name,args);
    const state=window.__admin.snapshot(),row=records[args.p_email],denied=code=>({data:null,error:{code}});
@@ -62,10 +73,11 @@ function extendFixture(){
     if(fault==='wrong-read'){fault='';response.data.uid=b;}
     if(fault==='readback-fail'&&writes.length){fault='';response=denied('42501');}
     if(fault==='wrong-audit'&&writes.length){fault='';response.data.last_transition.actor_id=b;}
+    if(fault==='wrong-features'&&writes.length){fault='';response.data.features=['chart'];}
    }else{
     const from=row.state,to=args.p_to_state,prev=row.revision;
     const legal=(from==='active'&&['disabled','revoked'].includes(to))||(from==='disabled'&&['active','revoked'].includes(to))||(from==='revoked'&&to==='active');
-    const grants=to==='active'?projection(row).restore_available&&Array.isArray(args.p_languages)&&args.p_languages.length&&Array.isArray(args.p_topics)&&args.p_topics.length&&JSON.stringify(args.p_features)==='["chart"]':
+    const grants=to==='active'?projection(row).restore_available&&Array.isArray(args.p_languages)&&args.p_languages.length&&Array.isArray(args.p_topics)&&args.p_topics.length&&supportedFeatures(args.p_features):
      args.p_languages===null&&args.p_topics===null&&args.p_features===null;
     if(fault==='stale'||prev!==args.p_expected_revision){fault='';response=denied('40001');}
     else if(!legal||!grants||prev>=9007199254740991)response=denied('42501');
@@ -84,7 +96,7 @@ function extendFixture(){
   };
   return client;
  };
- window.__life={reads:()=>clone(reads),writes:()=>clone(writes),fault:x=>{fault=x;},hold:x=>{held=x;},wrongUser:()=>{wrongUser=true;},waiting:()=>pending.length,release:()=>pending.shift()?.(),patch:(e,p)=>Object.assign(records[e],clone(p))};
+ window.__life={reads:()=>clone(reads),writes:()=>clone(writes),catalogReads:()=>clone(catalogReads),catalog:x=>{catalog=clone(x);},fault:x=>{fault=x;},hold:x=>{held=x;},wrongUser:()=>{wrongUser=true;},waiting:()=>pending.length,release:()=>pending.shift()?.(),patch:(e,p)=>Object.assign(records[e],clone(p))};
 }
 const assets=new Map([['/fixture.js',older.slice(start,end)+'\ninstallFixture();\n('+extendFixture.toString()+')();']]);
 for(const name of ['kg-shared.js','kg-admin-access-core.js','kg-admin-access-ui.js','kg-admin-path-controls.js','kg-admin-path-ui.js','kg-ol2-publication-review.js','kg-ol2-initial-publication.js','kg-ol2-managed-replacement.js','kg-ol2-lifecycle.js'])
@@ -123,6 +135,7 @@ async function scenario(name,run,enabled='publish'){
     assert.deepEqual(db.raw,[],'review never uses legacy writes');
     assert.deepEqual(db.mutations,[],'no fallback admin mutations');
     assert.deepEqual(db.history,{answers:['old-answer'],ratings:['old-rating'],completions:['old-completion']});
+    for(const query of await p.evaluate(()=>window.__life.catalogReads()))assert.deepEqual(query,{table:'kg_chart_access_feature_catalog',columns:'feature_key,is_active',filter:{column:'feature_key',values:['chart','quiz.words']},limit:3});
     ++passed;console.log('PASS '+name);
   }catch(error){console.error('FAIL '+name+': '+error.message);console.error((await p.locator('body').innerText()).slice(-5500));console.error('Browser errors: '+JSON.stringify(errors));throw error;}finally{await context.close();}
 }
@@ -132,6 +145,7 @@ const action=p=>panel(p).getByRole('combobox',{name:/^Lifecycle action/});
 const review=p=>panel(p).getByRole('button',{name:'Review lifecycle action',exact:true});
 const apply=p=>panel(p).getByRole('button',{name:'Apply reviewed lifecycle action',exact:true});
 const confirmation=p=>panel(p).getByLabel('I confirm this exact learner lifecycle action.',{exact:true});
+const quiz=p=>panel(p).getByLabel('Word quiz (English → Native)',{exact:true});
 const revokedEmail='revoked@example.invalid',revokedUid='22000000-0000-4000-8000-000000000003';
 async function open(p,target=alice,owner=uid){
  await p.getByRole('button',{name:'Manage learner access',exact:true}).click();
@@ -194,11 +208,68 @@ try{
   await prepare(p,'active',revokedEmail,revokedUid);await confirmation(p).check();await panel(p).getByLabel('Burmese (my)',{exact:true}).check();
   assert.equal(await apply(p).count(),0);await review(p).click();await outcome(p,'Select at least one available translated lesson');assert.deepEqual(await writes(p),[]);
  });
+ await scenario('disable then restore retains explicitly reviewed quiz and history',async p=>{
+  await p.evaluate(e=>window.__life.patch(e,{features:['chart','quiz.words']}),alice);await prepare(p);await explicit(p);await outcome(p,'Lifecycle transition confirmed: disabled at revision 5');
+  assert.match(await result(p).innerText(),/Stored features: chart, quiz.words/);assert.equal((await writes(p))[0].p_features,null);
+  await panel(p).getByRole('button',{name:'Close',exact:true}).click();await prepare(p,'active');assert.equal(await quiz(p).isChecked(),true);assert.match(await result(p).innerText(),/Restore features: chart, quiz.words/);
+  assert.equal((await writes(p)).length,1);await explicit(p);await outcome(p,'Lifecycle transition confirmed: active at revision 6');assert.deepEqual((await writes(p))[1].p_features,['chart','quiz.words']);
+  assert.match(await result(p).innerText(),/Stored features: chart, quiz.words/);
+ });
+ await scenario('restoration optional quiz is never added by default',async p=>{
+  await prepare(p,'active',revokedEmail,revokedUid);assert.equal(await quiz(p).isChecked(),false);assert.match(await result(p).innerText(),/Restore features: chart\n/);
+  await quiz(p).check();assert.equal(await apply(p).count(),0);await review(p).click();assert.match(await result(p).innerText(),/Restore features: chart, quiz.words/);
+  assert.equal(await apply(p).isDisabled(),true);assert.deepEqual(await writes(p),[]);await explicit(p);await outcome(p,'Lifecycle transition confirmed: active at revision 7');assert.deepEqual((await writes(p))[0].p_features,['chart','quiz.words']);
+ });
+ await scenario('reviewed quiz retention can be explicitly changed to Chart-only',async p=>{
+  await p.evaluate(e=>window.__life.patch(e,{features:['chart','quiz.words']}),revokedEmail);await prepare(p,'active',revokedEmail,revokedUid);await confirmation(p).check();await quiz(p).uncheck();
+  assert.equal(await apply(p).count(),0);assert.deepEqual(await writes(p),[]);await review(p).click();assert.equal(await confirmation(p).isChecked(),false);assert.match(await result(p).innerText(),/Restore features: chart\n/);
+  await explicit(p);await outcome(p,'Lifecycle transition confirmed: active at revision 7');assert.deepEqual((await writes(p))[0].p_features,['chart']);
+ });
+ for(const [name,catalog] of [
+  ['inactive optional quiz',{data:[{feature_key:'chart',is_active:true},{feature_key:'quiz.words',is_active:false}],error:null}],
+  ['failed optional catalog',{data:null,error:{code:'42501'}}]
+ ])await scenario(name+' permits only reviewed Chart-only restoration',async p=>{
+  await p.evaluate(([e,c])=>{window.__life.patch(e,{features:['chart','quiz.words']});window.__life.catalog(c);},[revokedEmail,catalog]);await prepare(p,'active',revokedEmail,revokedUid);
+  assert.match(await result(p).innerText(),/Stored features: chart, quiz.words/);assert.equal(await quiz(p).count(),0);assert.match(await result(p).innerText(),/will remove Word quiz access and retain Chart only/);
+  assert.match(await result(p).innerText(),/Restore features: chart\n/);assert.equal(await apply(p).isDisabled(),true);assert.deepEqual(await writes(p),[]);
+  await explicit(p);await outcome(p,'Lifecycle transition confirmed: active at revision 7');assert.deepEqual((await writes(p))[0].p_features,['chart']);
+ });
+ for(const to of ['disabled','revoked'])await scenario('catalog failure preserves quiz grants on '+to,async p=>{
+  await p.evaluate(e=>{window.__life.patch(e,{features:['chart','quiz.words']});window.__life.catalog({data:null,error:{code:'42501'}});},alice);
+  await prepare(p,to);assert.match(await result(p).innerText(),/Stored grants and learner history: Retain; no replacement/);await explicit(p);await outcome(p,'Lifecycle transition confirmed: '+to+' at revision 5');
+  assert.equal((await writes(p))[0].p_features,null);assert.match(await result(p).innerText(),/Stored features: chart, quiz.words/);
+ });
+ await scenario('successful catalog denying Chart withholds restore',async p=>{
+  await p.evaluate(()=>window.__life.catalog({data:[{feature_key:'chart',is_active:false},{feature_key:'quiz.words',is_active:true}],error:null}));await open(p,revokedEmail,revokedUid);await loaded(p);
+  await outcome(p,'No further lifecycle action available');assert.match(await result(p).innerText(),/Chart is unavailable/);assert.equal(await review(p).count(),0);assert.deepEqual(await writes(p),[]);
+ });
+ await scenario('quiz restore feature mismatch cannot confirm success',async p=>{
+  await p.evaluate(e=>window.__life.patch(e,{features:['chart','quiz.words']}),revokedEmail);await prepare(p,'active',revokedEmail,revokedUid);await p.evaluate(()=>window.__life.fault('wrong-features'));await explicit(p);
+  await outcome(p,'Lifecycle outcome unconfirmed');assert.equal((await writes(p)).length,1);assert.equal(await apply(p).isDisabled(),true);
+ });
+ await scenario('active closure and its confirmation never request optional catalog',async p=>{
+  await p.evaluate(e=>{window.__life.patch(e,{features:['chart','quiz.words']});window.__life.hold('catalog');},alice);await prepare(p);await explicit(p);await outcome(p,'Lifecycle transition confirmed: disabled at revision 5');
+  assert.equal(await p.evaluate(()=>window.__life.catalogReads().length),0);assert.equal(await p.evaluate(()=>window.__life.waiting()),0);assert.match(await result(p).innerText(),/Stored features: chart, quiz.words/);
+ });
+ await scenario('pending restoration catalog times out and late reply cannot re-add quiz',async p=>{
+  await p.evaluate(e=>{window.__life.patch(e,{features:['chart','quiz.words']});window.__life.hold('catalog');},revokedEmail);await open(p,revokedEmail,revokedUid);await read(p).click();await waitHeld(p);
+  await result(p).getByText('Retained learner state',{exact:true}).waitFor();assert.match(await result(p).innerText(),/Could not be verified/);await action(p).selectOption('active');
+  assert.equal(await quiz(p).count(),0);assert.match(await result(p).innerText(),/Stored features: chart, quiz.words/);await review(p).click();assert.match(await result(p).innerText(),/Restore features: chart\n/);assert.equal(await apply(p).isDisabled(),true);
+  await release(p);assert.equal(await quiz(p).count(),0);assert.equal(await confirmation(p).isChecked(),false);assert.deepEqual(await writes(p),[]);
+  await explicit(p);await outcome(p,'Lifecycle transition confirmed: active at revision 7');assert.deepEqual((await writes(p))[0].p_features,['chart']);assert.equal(await p.evaluate(()=>window.__life.catalogReads().length),1);
+ });
+ await scenario('disabled can revoke after catalog timeout without awaiting pending reply',async p=>{
+  await p.evaluate(([e,a])=>{window.__life.patch(e,{state:'disabled',revision:5,features:['chart','quiz.words'],last_transition:{actor_id:a,revision:5,previous_revision:4,from_state:'active',to_state:'disabled'}});window.__life.hold('catalog');},[alice,admin]);
+  await open(p);await read(p).click();await waitHeld(p);await result(p).getByText('Retained learner state',{exact:true}).waitFor();await action(p).selectOption('revoked');await review(p).click();await explicit(p);
+  await outcome(p,'Lifecycle transition confirmed: revoked at revision 6');assert.equal(await p.evaluate(()=>window.__life.catalogReads().length),1);assert.equal(await p.evaluate(()=>window.__life.waiting()),1);
+  assert.equal((await writes(p))[0].p_features,null);assert.match(await result(p).innerText(),/Stored features: chart, quiz.words/);await release(p);assert.equal(await apply(p).count(),0);await outcome(p,'Lifecycle transition confirmed: revoked at revision 6');
+ });
  for(const [fault,message] of [['stale','Server rejected'],['lost','Current state and audit match, but exact acknowledgement is unconfirmed'],['wrong-ack','Current state and audit match, but exact acknowledgement is unconfirmed'],['wrong-audit','Lifecycle outcome unconfirmed'],['newer','newer revision exists'],['readback-fail','Lifecycle outcome unconfirmed']])
   await scenario(fault+' cannot report success',async p=>{await prepare(p);await p.evaluate(f=>window.__life.fault(f),fault);await explicit(p);await outcome(p,message);assert.equal((await writes(p)).length,1);assert.equal(await apply(p).isDisabled(),true);});
  await scenario('silent Auth mismatch before dispatch clears target',async p=>{await prepare(p);await p.evaluate(()=>window.__life.wrongUser());await explicit(p);await outcome(p,'verification failed before dispatch');assert.deepEqual(await writes(p),[]);assert.equal(await result(p).isVisible(),false);});
  await scenario('silent Auth mismatch after dispatch clears target',async p=>{await prepare(p);await p.evaluate(()=>window.__life.fault('wrong-actor'));await explicit(p);await outcome(p,'verification failed after dispatch');assert.equal(await result(p).isVisible(),false);assert.equal((await writes(p)).length,1);});
  await scenario('held read account A-B-A invalidates result',async p=>{await open(p);await p.evaluate(()=>window.__life.hold('read'));await read(p).click();await waitHeld(p);await p.evaluate(([a,b])=>{window.__admin.actor(b);window.__admin.actor(a);},[admin,other]);await release(p);await outcome(p,'Authentication changed');assert.equal(await result(p).isVisible(),false);});
+ await scenario('held feature catalog account A-B-A invalidates result',async p=>{await open(p,revokedEmail,revokedUid);await p.evaluate(()=>window.__life.hold('catalog'));await read(p).click();await waitHeld(p);await p.evaluate(([a,b])=>{window.__admin.actor(b);window.__admin.actor(a);},[admin,other]);await release(p);await outcome(p,'Authentication changed');assert.equal(await result(p).isVisible(),false);assert.deepEqual(await writes(p),[]);});
  await scenario('offline after dispatch invalidates result',async p=>{await prepare(p);await p.evaluate(()=>window.__life.hold('write'));await explicit(p);await waitHeld(p);await p.evaluate(()=>window.__admin.online(false));await release(p);await outcome(p,'Connection lost after lifecycle attempt');assert.equal(await result(p).isVisible(),false);assert.equal((await writes(p)).length,1);});
  await scenario('close while dispatched cannot revive view',async p=>{await prepare(p);await p.evaluate(()=>window.__life.hold('write'));await explicit(p);await waitHeld(p);await panel(p).getByRole('button',{name:'Close',exact:true}).click();await release(p);assert.equal(await panel(p).count(),0);assert.equal(await p.evaluate(()=>window.__admin.subscribers()),0);});
  console.log('OL2_LIFECYCLE_BROWSER_PASS '+passed);

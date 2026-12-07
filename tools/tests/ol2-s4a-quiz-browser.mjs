@@ -34,10 +34,15 @@ export async function runOnlineQuizTests(h){
   },{enabled:false,legacy:true});
   await test('no positive Chart access',async p=>{await waitBlocked(p);assert.equal(await quiz(p).count(),0);},{initial:{noChart:true}});
   for(const initial of [{quizWords:false},{ambiguousQuiz:true}]){
-    await test('insufficient distinct choices',async p=>{await waitReady(p);await open(p);assert.equal(await start(p).isDisabled(),true);assert.deepEqual(await calls(p),[]);},{initial});
+    await test('insufficient distinct choices',async p=>{
+      await waitReady(p);await open(p);assert.equal(await start(p).isDisabled(),true);
+      assert.equal(await quiz(p).getByRole('status').filter({hasText:'This lesson needs at least two distinct words for a quiz.'}).count(),1);
+      assert.deepEqual(await calls(p),[]);
+    },{initial});
   }
   await test('current lesson only; explicit atomic save and separate attempts',async p=>{
     await enter(p);assert.equal(await lesson(p).count(),0);assert.equal(await choices(p).count(),2);
+    assert.equal(await quiz(p).getByRole('heading',{name:'Word quiz · English → Japanese',exact:true}).count(),1);
     assert.ok((await choices(p).allTextContents()).every(t=>t.endsWith('ja food')));
     await complete(p);assert.deepEqual(await calls(p),[]);assert.match(await quiz(p).innerText(),/Result: 1 \/ 2/);
     await save(p).click();await state(p,'saved');
@@ -73,6 +78,7 @@ export async function runOnlineQuizTests(h){
   });
   await test('fresh exact access refresh preserves unfinished attempt',async p=>{
     await enter(p);await answer(p);await refresh(p).click();await p.locator('[data-ol2-quiz-position]').filter({hasText:'Question 2 of 2'}).waitFor();
+    assert.equal(await refresh(p).evaluate(el=>el===document.activeElement),true,'Revalidation does not steal focus back into the quiz');
     await answer(p,false);await state(p,'review');await save(p).click();await state(p,'saved');assert.equal((await rows(p)).length,1);
   });
   await test('refresh after committed lost response retains exact capture',async p=>{
