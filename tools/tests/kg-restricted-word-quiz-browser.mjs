@@ -36,7 +36,13 @@ export async function runRestrictedWordQuizTests(h){
       'Only non-timed English-to-target-language practice is saved');
     assert.ok((await rows(p)).every(r=>r.ack.progression_evidence===false),'Saved attempts confer no progression evidence');
   }
-  async function ready(p){await waitReady(p);await open(p);await voice(p).waitFor();}
+  const prefsReady=p=>route(p).locator('[data-ol2-audio-prefs-state="ready"]').waitFor();
+  async function expandPrefs(p){
+    const disclosure=route(p).locator('[data-ol2-audio-settings]');
+    if(!await disclosure.evaluate(el=>el.open))await route(p).locator('[data-ol2-audio-summary]').click();
+    await voice(p).waitFor();
+  }
+  async function ready(p){await waitReady(p);await open(p);await prefsReady(p);}
   async function enter(p){await ready(p);await start(p).click();await state(p,'answering');}
   async function complete(p){
     for(let i=0;i<2;++i){await choices(p).first().click();}
@@ -54,7 +60,7 @@ export async function runRestrictedWordQuizTests(h){
       await ready(p);
       assert.equal(await quiz(p).getByRole('heading',{name:'Word quiz · English → Marathi',exact:true}).count(),1);
       await target(start(p),'Start quiz');
-      await voice(p).selectOption('m');
+      await expandPrefs(p);await voice(p).selectOption('m');
       await prefs(p).getByRole('button',{name:'Save audio preferences',exact:true}).click();
       await prefs(p).getByRole('status').filter({hasText:'Audio preferences saved'}).waitFor();
       const savedPreferences=await preferenceRecord(p);
@@ -110,7 +116,9 @@ export async function runRestrictedWordQuizTests(h){
 
   await test('Chart-only profile retains study controls without quiz access',async p=>{
     await ready(p);assert.equal(await quiz(p).count(),0);assert.equal(await start(p).count(),0);
-    assert.ok(await reportButton(p).isVisible());assert.ok(await voice(p).isVisible());
+    assert.ok(await reportButton(p).isVisible());
+    assert.ok(await route(p).locator('[data-ol2-audio-summary]').isVisible());
+    await expandPrefs(p);assert.ok(await voice(p).isVisible());
     assert.equal(await route(p).getByRole('navigation',{name:'Lesson navigation',exact:true}).count(),1);
     assert.deepEqual(await calls(p),[]);await forbidden(p);
   },{initial:{noQuiz:true}});
@@ -154,7 +162,7 @@ export async function runRestrictedWordQuizTests(h){
   await test('withdrawing quiz.words preserves Chart and drops the unsaved attempt',async p=>{
     await enter(p);await choices(p).first().click();
     await p.evaluate(()=>window.__ol2.change(window.__ol2.a,{features:['chart'],revision:18}));
-    await refresh(p).click();await lesson(p).waitFor();await voice(p).waitFor();
+    await refresh(p).click();await lesson(p).waitFor();await prefsReady(p);
     assert.equal(await quiz(p).count(),0);assert.equal(await save(p).count(),0);
     assert.ok(await reportButton(p).isVisible());assert.deepEqual(await calls(p),[]);await forbidden(p);
   });

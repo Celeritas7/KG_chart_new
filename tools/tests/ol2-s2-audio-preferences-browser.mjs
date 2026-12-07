@@ -4,7 +4,7 @@ export async function runAudioPrefTests(h){
   const {scenario,route,lesson,lang,topic,refresh,waitReady,waitBlocked,waitChecking,open,hold,held,release,
     show,loadAudio,audio,img,urls,proofs,fetches}=h;
   const panel=p=>route(p).locator('[data-ol2-audio-prefs]');
-  const current=p=>panel(p).locator('[data-ol2-audio-prefs-current]');
+  const current=p=>panel(p).locator('[data-ol2-audio-summary-current]');
   const voice=p=>panel(p).locator('[data-ol2-preferred-voice]');
   const muted=p=>panel(p).locator('[data-ol2-audio-muted]');
   const save=p=>panel(p).getByRole('button',{name:'Save audio preferences',exact:true});
@@ -21,9 +21,14 @@ export async function runAudioPrefTests(h){
   const typing={ja:{food:7},my:{animals:4}};
   let count=0;
   async function test(name,fn,opts={}){await scenario('S2 '+name,fn,{audioPrefs:true,...opts});++count;}
-  async function enter(p){await waitReady(p);await state(p,'ready');await open(p);await state(p,'ready');}
+  async function expandPrefs(p){
+    const disclosure=route(p).locator('[data-ol2-audio-settings]');
+    if(!await disclosure.evaluate(el=>el.open))await route(p).locator('[data-ol2-audio-summary]').click();
+    await p.waitForFunction(()=>document.querySelector('[data-ol2-audio-settings]')?.open===true);
+  }
+  async function enter(p){await waitReady(p);await state(p,'ready');await open(p);await state(p,'ready');await expandPrefs(p);}
   async function saved(p){await panel(p).getByRole('status').filter({hasText:/Audio preferences saved|Save confirmed/}).waitFor();await state(p,'ready');}
-  async function change(p,v,m){await voice(p).selectOption(v);await muted(p).setChecked(m);await save(p).click();}
+  async function change(p,v,m){await expandPrefs(p);await voice(p).selectOption(v);await muted(p).setChecked(m);await save(p).click();}
   async function audioReady(p,button=play){await loadAudio(p,button);}
   const audioFetches=async p=>(await fetches(p)).filter(x=>x.body.kind==='audio');
   await test('S2 gate OFF retains the two original voice buttons and no preference requests',async p=>{

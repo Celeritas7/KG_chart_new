@@ -9620,6 +9620,31 @@
     // One owner/generation-bound controller. A request can only publish into its
     // own current frame; refreshing, switching selection, sign-out and auth
     // transitions invalidate all prior work. Nothing is saved to browser storage.
+    // Restricted learner presentation helpers.
+    function OL2AudioPreferences({ phase, voice, muted, notice, children }) {
+      const [expanded,setExpanded] = React.useState(false);
+      React.useEffect(() => {
+        if (phase==='error' || phase==='uncertain' || notice) setExpanded(true);
+      },[phase,notice]);
+      const summary = phase==='ready' ? voice+' voice · '+(muted?'Muted':'Sound on') :
+        phase==='saving' ? 'Saving settings…' : phase==='uncertain' ? 'Save not confirmed' :
+        phase==='error' ? 'Audio unavailable' : 'Checking settings…';
+      return <section aria-label="Audio preferences" data-ol2-audio-prefs data-ol2-audio-prefs-state={phase}>
+        <details data-ol2-audio-settings open={expanded} onToggle={event=>setExpanded(event.currentTarget.open)}
+          className="group rounded-xl border border-gray-200 bg-white">
+          <summary data-ol2-audio-summary aria-label="Audio preferences" aria-describedby="ol2-audio-summary-status"
+            className="min-h-[44px] cursor-pointer list-none rounded-xl px-4 py-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-jade-600 focus-visible:ring-offset-2 [&::-webkit-details-marker]:hidden">
+            <span aria-hidden="true" className="text-jade-700">♫</span>
+            <span className="font-semibold text-gray-800">Audio<span className="hidden sm:inline"> preferences</span></span>
+            <span id="ol2-audio-summary-status" data-ol2-audio-summary-current role="status" className="text-gray-500">{summary}</span>
+            <span aria-hidden="true" className="ml-auto text-gray-400 transition-transform group-open:rotate-180">⌄</span>
+          </summary>
+          <div className="border-t border-gray-100 p-4 space-y-3">{children}</div>
+        </details>
+      </section>;
+    }
+    // End restricted learner presentation helpers.
+
     function OL2OnlineChartRoute() {
       const { user, authGeneration, isCurrentAuth } = useAuth();
       const logout = useContext(OL2LogoutContext);
@@ -10394,24 +10419,55 @@
       const colourFor = w => selected?.topic==='colours' && Object.hasOwn(COLOUR_HEX,w.english_text) ? COLOUR_HEX[w.english_text] : null;
       return (
         <div data-ol2-online-chart data-ol2-state={view?.state || 'checking'} className="min-h-screen bg-gray-50 text-gray-800">
-          <style>{'body:has([data-ol2-online-chart]) [data-kg-install-prompt]{display:none!important}'}</style>
-          <Header currentLanguage={selected?.language || ''} languages={selected?.catalog.languages || []}
-            allowedViews={selected ? ['chart'] : []} activeView="chart" onViewChange={()=>{}}
-            onLanguageChange={lang=>{if(selected)c?.pickLanguage(selected,lang);}}
-            onlineChart={{onRefresh:()=>c?.refresh(view),onSignOut:()=>{if(isCurrentAuth(owner,authGeneration))logout?.request(owner);}}} />
+          <style>{'body:has([data-ol2-online-chart]) [data-kg-install-prompt]{display:none!important}[data-ol2-assigned-topic-nav] button{min-height:44px}'}</style>
+          <header data-ol2-learner-header className="border-b border-jade-800 bg-jade-800 text-white">
+            <div className="max-w-7xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
+              <div className="flex items-center gap-3">
+                <img src="./icons/kg-brand.svg?v=2" alt="KG Chart mascot with language flags" className="w-11 h-11 rounded-xl bg-white object-contain" />
+                <div>
+                  <h1 className="text-lg font-bold leading-tight">KG Vocabulary Chart</h1>
+                  <p className="text-xs text-jade-200 mt-1">Your language lessons</p>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 min-w-0">
+                {selected && selected.catalog.languages.length > 0 &&
+                  <select id="ol2-chart-language" aria-label="Assigned language" value={selected.language || ''}
+                    onChange={event=>c?.pickLanguage(selected,event.target.value)}
+                    className="min-h-[44px] max-w-full rounded-lg border border-white/30 bg-white/10 px-3 py-2 text-sm font-medium text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white">
+                    {selected.catalog.languages.map(lang=><option key={lang.code} value={lang.code} className="text-gray-900">
+                      {lang.flag_emoji} {lang.name_english}
+                    </option>)}
+                  </select>}
+                <button type="button" onClick={()=>c?.refresh(view)}
+                  className="min-h-[44px] rounded-lg px-3 py-2 text-sm text-jade-100 hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white">Refresh access</button>
+                <button type="button" onClick={()=>{if(isCurrentAuth(owner,authGeneration))logout?.request(owner);}}
+                  className="min-h-[44px] rounded-lg px-3 py-2 text-sm text-jade-100 hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white">Sign out</button>
+              </div>
+            </div>
+          </header>
           {selected && assignedNav.length > 0 && (
             <div data-ol2-assigned-topic-nav role="navigation" aria-label="Assigned lessons">
               <TopicNav topics={assignedNav} activeTopic={selected.topic} showEnglish={showEnglish}
                 onSelect={id=>c?.pickTopic(selected,id)} />
             </div>
           )}
-          <main className="max-w-7xl mx-auto px-4 py-4 space-y-4 pb-8">
-            <p className="text-sm text-gray-600">{selected?.quizAllowed ? 'Study your assigned lessons, then practise their words.' : KG_OL2_ONLINE_MEDIA_ENABLED ? 'Tap a picture or voice to study the words in your assigned lesson.' : 'Online Chart · Assigned lessons only. Pictures, audio, quizzes, progress and downloads are not enabled.'}</p>
+          <main className="max-w-7xl mx-auto px-4 py-4 space-y-3 pb-8">
             {!view || view.state === 'checking' ? <p role="status">Verifying online Chart access…</p> :
               view.state === 'blocked' ? <p role="alert" className="bg-white rounded-xl border border-gray-200 p-4">{view.message}</p> :
               <>
                 {selected.catalog.languages.length === 0 ? <p role="status">No assigned languages are available.</p> :
-                  <div>
+                  <div data-ol2-lesson-overview className="rounded-2xl border border-gray-200 bg-white p-4 sm:p-5">
+                    <div className="flex flex-wrap items-center justify-between gap-4">
+                    {lesson && <div className="flex min-w-0 items-center gap-3">
+                      <div aria-hidden="true" className="w-12 h-12 shrink-0 rounded-xl bg-jade-50 flex items-center justify-center text-3xl">{bannerTopic.icon}</div>
+                      <div className="min-w-0 break-words">
+                        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                          <h2 lang={selected.language} className={'text-2xl font-bold text-gray-900 '+fontClass}>{bannerTopic.translation.title_native}</h2>
+                          {showEnglish && <span className="text-sm text-gray-500">{slugToLabel(selected.topic)}</span>}
+                        </div>
+                        {bannerTopic.translation.title_devanagari && <p className="text-sm text-blue-600 font-devanagari mt-1">{bannerTopic.translation.title_devanagari}</p>}
+                      </div>
+                    </div>}
                     {/* Native picker remains keyboard/screen-reader accessible; the original horizontal bar is the primary UI. */}
                     <label htmlFor="ol2-chart-topic" className="sr-only">Assigned topic</label>
                     <select id="ol2-chart-topic" aria-label="Assigned topic" value={selected.topic || ''}
@@ -10422,34 +10478,39 @@
                     </select>
                     {choices.length === 0 && <p role="status" className="text-sm">No available assigned topics for this language.</p>}
                     {KG_OL2_ONLINE_PATH_ENABLED && choices.length > 0 &&
-                      <nav data-ol2-learning-path aria-label="Lesson navigation" className="mt-4 border-t border-gray-200 pt-4 space-y-2">
-                        <h2 className="text-sm font-semibold">Lesson navigation</h2>
-                        <p data-ol2-path-position aria-live="polite" className="text-sm font-medium">
+                      <nav data-ol2-learning-path aria-label="Lesson navigation" className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                        <h2 className="sr-only">Lesson navigation</h2>
+                        <p data-ol2-path-position aria-live="polite" className="text-xs font-medium text-gray-500">
                           {pathIndex < 0 ? choices.length + (choices.length === 1 ? ' assigned lesson' : ' assigned lessons') :
                             'Selected lesson ' + (pathIndex + 1) + ' of ' + choices.length}
                         </p>
-                        <p className="text-xs text-gray-600">Choose any assigned lesson or use Previous and Next.</p>
+                        <p className="sr-only">Choose any assigned lesson or use Previous and Next.</p>
                         <div className="flex flex-wrap gap-2">
                           {/* Keep focus on the initiating control during loading and at a boundary.
                               Unavailable controls leave the tab order; stepTopic also rejects those actions. */}
-                          <button type="button" className="min-h-[44px] border rounded-lg px-3 py-2 aria-disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 focus-visible:ring-offset-2"
+                          <button type="button" aria-label="Previous lesson" className="min-h-[44px] min-w-[44px] border border-gray-200 rounded-lg px-3 py-2 text-sm text-gray-600 hover:bg-gray-50 aria-disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-jade-600 focus-visible:ring-offset-2"
                             aria-disabled={selected.loading || pathIndex <= 0} tabIndex={selected.loading || pathIndex <= 0 ? -1 : 0}
-                            onClick={() => c.stepTopic(selected,-1)}>Previous lesson</button>
-                          <button type="button" className="min-h-[44px] border rounded-lg px-3 py-2 aria-disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 focus-visible:ring-offset-2"
+                            onClick={() => c.stepTopic(selected,-1)}><span aria-hidden="true" className="sm:hidden">←</span><span className="hidden sm:inline">Previous lesson</span></button>
+                          <button type="button" aria-label={pathIndex < 0 ? 'Start first lesson' : 'Next lesson'} className="min-h-[44px] min-w-[44px] border border-jade-200 bg-jade-50 rounded-lg px-3 py-2 text-sm font-medium text-jade-800 hover:bg-jade-100 aria-disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-jade-600 focus-visible:ring-offset-2"
                             aria-disabled={selected.loading || pathIndex >= choices.length - 1} tabIndex={selected.loading || pathIndex >= choices.length - 1 ? -1 : 0}
                             onClick={() => c.stepTopic(selected,1)}>
-                            {pathIndex < 0 ? 'Start first lesson' : 'Next lesson'}
+                            <span aria-hidden="true" className="sm:hidden">{pathIndex < 0 ? 'Start' : '→'}</span><span className="hidden sm:inline">{pathIndex < 0 ? 'Start first lesson' : 'Next lesson'}</span>
                           </button>
                         </div>
                       </nav>}
+                    </div>
+                    {lesson && (bannerTopic.translation.question_display || bannerTopic.translation.question_native) &&
+                      <div data-ol2-lesson-prompt className="mt-3 pt-3 border-t border-gray-100 flex flex-wrap items-baseline gap-x-5 gap-y-1 text-sm">
+                        <p className="font-medium text-gray-700">{bannerTopic.translation.question_display}</p>
+                        <p lang={selected.language} className={'text-jade-800 '+fontClass}>{bannerTopic.translation.question_native}</p>
+                        {bannerTopic.translation.question_devanagari && <p className="text-gray-500 font-devanagari">{bannerTopic.translation.question_devanagari}</p>}
+                      </div>}
                   </div>}
                 {KG_OL2_ONLINE_RATING_ENABLED && selected.ratingNotice && <p role="status" className="text-sm text-gray-700">{selected.ratingNotice}</p>}
                 {KG_OL2_ONLINE_FLAGS_ENABLED && selected.flagNotice && <p role="status" className="text-sm text-gray-700">{selected.flagNotice}</p>}
                 {showAudioPrefs && selected.language && !selected.loading &&
-                  <section aria-label="Audio preferences" data-ol2-audio-prefs data-ol2-audio-prefs-state={activePrefs?.phase || 'loading'}
-                    className="bg-white rounded-xl border border-gray-200 p-4 space-y-2">
-                    <h2 className="font-semibold">Audio preferences</h2>
-                    <p className="text-sm text-gray-600">Choose your usual voice and whether pronunciation is muted. Save changes to use them across your lessons.</p>
+                  <OL2AudioPreferences phase={activePrefs?.phase || 'loading'} voice={audioVoiceLabel(activePrefs?.baseline?.voice)} muted={activePrefs?.baseline?.muted} notice={activePrefs?.notice}>
+                    <p className="text-sm text-gray-600">Choose a voice and sound setting, then save to use them across your lessons.</p>
                     {activePrefs?.notice && <p role="status" className="text-sm">{activePrefs.notice}</p>}
                     {(!activePrefs || activePrefs.phase==='loading') && <p role="status">Verifying audio preferences…</p>}
                     {activePrefs?.phase==='error' && <>
@@ -10466,9 +10527,9 @@
                       <p data-ol2-audio-prefs-current className="text-sm">Saved: {audioVoiceLabel(activePrefs.baseline.voice)} voice · {activePrefs.baseline.muted?'Muted':'Sound on'}</p>
                       {activePrefs.baseline.version>=OL2_CHART_MAX_REVISION ?
                         <p role="status">Audio preference version limit reached. Changes are unavailable.</p> :
-                        <>
-                          <label className="block text-sm">Preferred voice
-                            <select data-ol2-preferred-voice className="block w-full min-h-[44px] border rounded-lg p-2 mt-1"
+                        <div className="flex flex-wrap items-end gap-x-5 gap-y-3">
+                          <label className="block text-sm w-full sm:w-48">Preferred voice
+                            <select data-ol2-preferred-voice className="block w-full min-h-[44px] border border-gray-300 rounded-lg p-2 mt-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-jade-600"
                               value={activePrefs.draft.voice} onChange={e=>c.chooseAudioPrefs(selected,activePrefs,'voice',e.target.value)}>
                               <option value="m">Male</option><option value="f">Female</option>
                             </select>
@@ -10477,12 +10538,12 @@
                             <input type="checkbox" className="h-5 w-5" data-ol2-audio-muted checked={activePrefs.draft.muted}
                               onChange={e=>c.chooseAudioPrefs(selected,activePrefs,'muted',e.target.checked)} /> Mute pronunciation
                           </label>
-                          <button type="button" className="min-h-[44px] border rounded-lg px-3 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 focus-visible:ring-offset-2 disabled:opacity-50"
+                          <button type="button" className="min-h-[44px] border border-jade-700 bg-jade-700 text-white rounded-lg px-4 py-2 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-jade-600 focus-visible:ring-offset-2 disabled:opacity-40"
                             disabled={activePrefs.draft.voice===activePrefs.baseline.voice && activePrefs.draft.muted===activePrefs.baseline.muted}
                             onClick={()=>void c.saveAudioPrefs(selected,activePrefs)}>Save audio preferences</button>
-                        </>}
+                        </div>}
                     </>}
-                  </section>}
+                  </OL2AudioPreferences>}
                 {selected.loading && <p role="status">Verifying selected lesson…</p>}
                 {KG_OL2_ONLINE_QUIZ_ENABLED && selected.quizNotice && <p role="status">{selected.quizNotice}</p>}
                 {KG_OL2_ONLINE_QUIZ_ENABLED && selected.quizAllowed && lesson && !selected.loading &&
@@ -10547,14 +10608,15 @@
                 {selected && !selected.loading && !lesson && choices.length > 0 && !activeQuiz &&
                   <div className="flex items-center justify-center h-64"><p className="text-gray-500">Select a topic to view vocabulary</p></div>}
                 {lesson && !activeQuiz && <section data-ol2-chart-lesson className="space-y-4" aria-label="Assigned Chart lesson">
-                  <ChartTopicBanner topic={bannerTopic} fontClass={fontClass} languageCode={selected.language} topicAudio={false} />
-                  <div className="flex items-center justify-between mb-4 bg-white rounded-xl p-3 shadow-sm">
-                    <label className="flex items-center gap-2 cursor-pointer">
+                  <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
+                    <div className="text-sm text-gray-500"><span className="font-semibold text-gray-700">{lesson.words.length} {lesson.words.length===1?'word':'words'}</span>
+                      {KG_OL2_ONLINE_MEDIA_ENABLED && <span className="hidden sm:inline"> · Tap a picture or voice to practise</span>}
+                    </div>
+                    <label className="flex min-h-[44px] items-center gap-2 cursor-pointer">
                       <input type="checkbox" checked={showEnglish} onChange={e=>setShowEnglish(e.target.checked)}
                         className="w-5 h-5 rounded border-gray-300 text-jade-600" />
                       <span className="text-sm text-gray-700 font-medium">Show English</span>
                     </label>
-                    <div className="text-sm text-gray-500">{lesson.words.length} items</div>
                   </div>
                   {lesson.words.length === 0 ? <p role="status">No translated words in this assigned lesson.</p> :
                     <div data-ol2-chart-grid className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3">

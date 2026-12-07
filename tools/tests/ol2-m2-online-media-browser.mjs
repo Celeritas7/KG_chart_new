@@ -35,6 +35,7 @@ const audioPrefGate='const KG_OL2_ONLINE_AUDIO_PREFS_ENABLED = false;';
 const flagTests=process.env.KG_OL2_FLAG_TEST==='1';
 const flagGate='const KG_OL2_ONLINE_FLAGS_ENABLED = false;';
 const studyControlTests=process.env.KG_RESTRICTED_STUDY_CONTROLS_TEST==='1';
+const learnerLayoutTests=process.env.KG_RESTRICTED_LEARNER_LAYOUT_TEST==='1';
 const restrictedWordQuizTests=process.env.KG_RESTRICTED_WORD_QUIZ_TEST==='1';
 const quizTests=process.env.KG_OL2_QUIZ_TEST==='1';
 const quizGate='const KG_OL2_ONLINE_QUIZ_ENABLED = false;';
@@ -72,6 +73,10 @@ function extend(){
     accounts[a].languages=['mr'];accounts[a].topics=[['mr','food'],['mr','animals']];
     window.__ol2HintText='shabda';
   }
+  if(window.__ol2Initial?.learnerLayout){
+    accounts[a].languages=['mr'];
+    accounts[a].topics=['colours','animals','food','vegetables','fruits','family'].map(t=>['mr',t]);
+  }
   let online=true,hidden=false,fault=null,serial=0,promptCalls=0;
   const holds=[],waiting=new Map(),calls=[],raw=[],userCalls=[];
   Object.defineProperty(navigator,'onLine',{configurable:true,get:()=>online});
@@ -92,8 +97,11 @@ function extend(){
       english_text:'Fixture meaning '+number+' '+lang+' '+topic,
       native_text:'Fixture word '+number+' '+lang+' '+topic,devanagari:null,pinyin:null};
   });
+  const layoutTitles={colours:['रंग','rang'],animals:['प्राणी','prani'],food:['खाद्यपदार्थ','khadyapadarth'],
+    vegetables:['भाज्या','bhajya'],fruits:['फळे','phale'],family:['कुटुंब','kutumb']};
   const summarize=(lang,id)=>({language_code:lang,topic_id:id,
-    title_native:languageName(lang)+' '+id,title_devanagari:null,pinyin:null});
+    title_native:window.__ol2Initial?.learnerLayout?layoutTitles[id][0]:languageName(lang)+' '+id,
+    title_devanagari:window.__ol2Initial?.learnerLayout?layoutTitles[id][1]:null,pinyin:null});
   const envelope=(id,p)=>({contract:1,mode:'restricted',server_enforced:true,owner_id:id,permission_revision:p.revision});
   window.__fakeClient={
     ...base,
@@ -141,6 +149,12 @@ function extend(){
           if(window.__ol2Initial?.ambiguousQuiz)data.words[1].native_text=data.words[0].native_text;
         }
         if(window.__ol2Initial?.largeQuiz)data.words=largeQuizWords(lang,topic);
+        if(window.__ol2Initial?.learnerLayout){
+          Object.assign(data.topic,{question_english:'What is this?',question_native:'हे काय आहे?',question_devanagari:'he kay ahe?'});
+          data.words=Array.from({length:10},(_,i)=>({...data.words[0],
+            id:'22000000-0000-4000-8000-'+String(i+1).padStart(12,'0'),
+            english_text:'Practice word '+(i+1),native_text:'सराव शब्द '+(i+1),devanagari:'sarav shabda '+(i+1)}));
+        }
         if(f==='wrong-language')data.words[0].language_code=lang==='ja'?'my':'ja';
         if(f==='raw-media')data.words[0].audio_url='https://example.invalid/forbidden';
         if(f==='empty')data.words=[];
@@ -494,7 +508,7 @@ if(pathTests){
   assets.set('/app-path-media.js',await compilePath(mediaOn));
   assets.set('/app-path-chart-off.js',await compilePath(normal));
 }
-if(studyControlTests||restrictedWordQuizTests)assets.set('/app-study-controls.js',(await transform(studyControlsOn,{loader:'jsx',target:'es2022',format:'iife'})).code);
+if(studyControlTests||restrictedWordQuizTests||learnerLayoutTests)assets.set('/app-study-controls.js',(await transform(studyControlsOn,{loader:'jsx',target:'es2022',format:'iife'})).code);
 for(const name of ['kg-shared.js','kg-learner-access.js','kg-sentence-access.js','kg-quiz-save.js','kg-pronunciation.js'])
   assets.set('/'+name,await readFile('js/'+name));
 assets.set('/icons/kg-brand.svg',await readFile('icons/kg-brand.svg'));
@@ -720,6 +734,10 @@ try {
     const {runRestrictedStudyControlsTests}=await import('./kg-restricted-study-controls-browser.mjs');
     await runRestrictedStudyControlsTests({scenario,route,lesson,lang,topic,refresh,calls,waitReady,waitBlocked,waitChecking,
       open,hold,held,release,show,loadAudio,audio,img,urls,proofs,fetches});
+  }
+  if(learnerLayoutTests){
+    const {runRestrictedLearnerLayoutTests}=await import('./kg-restricted-learner-layout-browser.mjs');
+    await runRestrictedLearnerLayoutTests({scenario,route,lesson,lang,topic,refresh,waitReady,open,hold,held,release,fetches});
   }
   if(restrictedWordQuizTests){
     const {runRestrictedWordQuizTests}=await import('./kg-restricted-word-quiz-browser.mjs');

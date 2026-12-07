@@ -4,7 +4,12 @@ import assert from 'node:assert/strict';
 export async function runRestrictedStudyControlsTests(h){
   const {scenario,route,lesson,refresh,waitReady,open,show,loadAudio,audio,img,urls,fetches}=h;
   const panel=p=>route(p).getByRole('region',{name:'Audio preferences',exact:true});
-  const prefsReady=p=>panel(p).locator('[data-ol2-preferred-voice]').waitFor();
+  const prefsReady=p=>route(p).locator('[data-ol2-audio-prefs-state="ready"]').waitFor();
+  async function expandPrefs(p){
+    const disclosure=route(p).locator('[data-ol2-audio-settings]');
+    if(!await disclosure.evaluate(el=>el.open))await route(p).locator('[data-ol2-audio-summary]').click();
+    await panel(p).locator('[data-ol2-preferred-voice]').waitFor();
+  }
   const voice=p=>panel(p).getByRole('combobox',{name:/^Preferred voice/});
   const mute=p=>panel(p).getByRole('checkbox',{name:'Mute pronunciation',exact:true});
   const save=p=>panel(p).getByRole('button',{name:'Save audio preferences',exact:true});
@@ -26,7 +31,7 @@ export async function runRestrictedStudyControlsTests(h){
   let count=0;
   for(const viewport of [{width:390,height:844},{width:1360,height:900}]){
     await scenario('released study controls work together at '+viewport.width+'px',async p=>{
-      await waitReady(p);await prefsReady(p);await open(p);await prefsReady(p);
+      await waitReady(p);await prefsReady(p);await open(p);await prefsReady(p);await expandPrefs(p);
       assert.equal(await route(p).getByRole('navigation',{name:'Lesson navigation',exact:true}).count(),1);
       assert.equal(await route(p).getByRole('button',{name:'Open rating',exact:true}).count(),0);
       assert.equal(await route(p).locator('[data-ol2-word-quiz]').count(),0);
@@ -76,7 +81,7 @@ export async function runRestrictedStudyControlsTests(h){
       assert.equal(await oldAudio.evaluate(el=>el.paused&&!el.hasAttribute('src')),true);
       assert.equal(await audio(p).count(),0);assert.equal(await img(p).count(),0);assert.equal((await urls(p)).live.length,0);
       assert.equal((await reportCalls(p)).length,1,'Leaving an unsent report creates no record');
-      await refresh(p).click();await lesson(p).waitFor();await prefsReady(p);
+      await refresh(p).click();await lesson(p).waitFor();await prefsReady(p);await expandPrefs(p);
       assert.deepEqual(await record(p),{...original,version:2,voice:'m',muted:false});
       assert.equal(await voice(p).inputValue(),'m');assert.equal(await mute(p).isChecked(),false);
       assert.equal(await p.evaluate(()=>window.__ol2Ratings.receiptCount()),0);
