@@ -7,7 +7,7 @@ def git(*args):
  return subprocess.check_output(['git',*args],text=True)
 src=Path('index.html').read_text()
 for flag in ('KG_OL2_ONLINE_CHART_ENABLED','KG_OL2_ONLINE_MEDIA_ENABLED','KG_OL2_ONLINE_PATH_ENABLED','KG_OL2_ONLINE_RATING_ENABLED','KG_OL2_ONLINE_AUDIO_PREFS_ENABLED','KG_OL2_ONLINE_FLAGS_ENABLED','U3C1_SCOPED_UI_ENABLED'):
- assert f'const {flag} = {str(flag in ("KG_OL2_ONLINE_CHART_ENABLED", "KG_OL2_ONLINE_MEDIA_ENABLED", "KG_OL2_ONLINE_PATH_ENABLED")).lower()};' in src
+ assert f'const {flag} = {str(flag in ("KG_OL2_ONLINE_CHART_ENABLED", "KG_OL2_ONLINE_MEDIA_ENABLED", "KG_OL2_ONLINE_PATH_ENABLED", "KG_OL2_ONLINE_AUDIO_PREFS_ENABLED", "KG_OL2_ONLINE_FLAGS_ENABLED")).lower()};' in src
 assert 'const U3D1_OFFLINE_ACCESS_ENABLED = false;' in Path('offline/runtime.js').read_text()
 if git('merge-base','origin/main','HEAD').strip()==BASE:
  changes=git('diff','--name-status',BASE,'HEAD').splitlines()

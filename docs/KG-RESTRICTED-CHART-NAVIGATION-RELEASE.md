@@ -1,6 +1,8 @@
 # Restricted Marathi Chart: lesson navigation
 
-## Release candidate — 7 December 2026 JST
+## Released and accepted — 7 December 2026 JST
+
+[PR #205](https://github.com/Celeritas7/KG_chart_new/pull/205) merged at 21:09 JST on 7 December 2026 as `fa9f951f2d18415cad00116e9b83c2f53b8e557a`, after all 32 checks passed on its final head. The existing restricted operator then completed the live browser acceptance below. The candidate scope and validation record follow for traceability.
 
 Pictures and both pronunciation voices are live following [PR #204](https://github.com/Celeritas7/KG_chart_new/pull/204). This next increment enables the existing `KG_OL2_ONLINE_PATH_ENABLED` controller so the learner can move through the four assigned Marathi lessons with **Previous lesson** and **Next lesson**. The original topic tabs remain available for direct selection.
 
@@ -30,7 +32,11 @@ Twelve current-source checks and the hosted-check unit test now require exactly 
 
 Local validation passed: 218 distinct shared media/feature browser scenarios (including all 17 navigation cases), 32 separate Chart browser scenarios, 13 scope checks, ten hosted-check unit tests, 108 offline tests, four generated-artifact tests, and all three edition builds. Independent review identified and closed the keyboard focus issue above. Final-commit CI and native browser acceptance belong to the pull request evidence.
 
-**This candidate document does not claim that navigation has been deployed or accepted in the live browser.** Native acceptance after the normal protected merge should confirm the four-lesson order, Previous/Next boundaries, direct selection, refresh and media cleanup using the existing restricted account.
+### Live browser acceptance
+
+After reloading the deployed app, the existing restricted operator saw only Marathi and the four assigned topics. **Start first lesson** opened Colours at position 1 of 4 with Previous unavailable. Next followed **Colours → Animals → Food → Vegetables**; at position 4 of 4, Next was unavailable. Previous returned to Food, direct selection opened Animals at position 2 of 4, and **Refresh access** retained Animals and the same four-topic scope.
+
+In Animals, a Dog picture and male pronunciation loaded successfully; the audio used a private `blob:` URL with no media error. Navigating to Food removed the prior picture and audio elements. Acceptance required no preference, report, progress or account writes. Navigation is accepted in the live trial.
 
 ## Following work
 

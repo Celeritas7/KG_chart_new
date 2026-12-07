@@ -12,11 +12,15 @@ const releasedSource=await readFile('index.html','utf8');
 const releaseGate='const KG_OL2_ONLINE_CHART_ENABLED = true;';
 const releaseMediaGate='const KG_OL2_ONLINE_MEDIA_ENABLED = true;';
 const releasePathGate='const KG_OL2_ONLINE_PATH_ENABLED = true;';
-for(const anchor of [releaseGate,releaseMediaGate,releasePathGate])assert.equal(releasedSource.split(anchor).length,2);
-// Keep independent gate-off scenarios; Chart+media+path reconstructs the exact released App.
+const releaseAudioPrefGate='const KG_OL2_ONLINE_AUDIO_PREFS_ENABLED = true;';
+const releaseFlagGate='const KG_OL2_ONLINE_FLAGS_ENABLED = true;';
+for(const anchor of [releaseGate,releaseMediaGate,releasePathGate,releaseAudioPrefGate,releaseFlagGate])assert.equal(releasedSource.split(anchor).length,2);
+// Keep independent gate-off scenarios; study controls reconstruct the exact released App.
 const source=releasedSource.replace(releaseGate,releaseGate.replace('true','false'))
   .replace(releaseMediaGate,releaseMediaGate.replace('true','false'))
-  .replace(releasePathGate,releasePathGate.replace('true','false'));
+  .replace(releasePathGate,releasePathGate.replace('true','false'))
+  .replace(releaseAudioPrefGate,releaseAudioPrefGate.replace('true','false'))
+  .replace(releaseFlagGate,releaseFlagGate.replace('true','false'));
 const script=source.match(/<script type="text\/babel">([\s\S]*?)<\/script>/)?.[1];
 const gate='const KG_OL2_ONLINE_CHART_ENABLED = false;';
 const mediaGate='const KG_OL2_ONLINE_MEDIA_ENABLED = false;';
@@ -28,12 +32,13 @@ const audioPrefTests=process.env.KG_OL2_AUDIO_PREF_TEST==='1';
 const audioPrefGate='const KG_OL2_ONLINE_AUDIO_PREFS_ENABLED = false;';
 const flagTests=process.env.KG_OL2_FLAG_TEST==='1';
 const flagGate='const KG_OL2_ONLINE_FLAGS_ENABLED = false;';
+const studyControlTests=process.env.KG_RESTRICTED_STUDY_CONTROLS_TEST==='1';
 const quizTests=process.env.KG_OL2_QUIZ_TEST==='1';
 const quizGate='const KG_OL2_ONLINE_QUIZ_ENABLED = false;';
 const pictureQuizTests=process.env.KG_OL2_PICTURE_QUIZ_TEST==='1';
 const pictureQuizGate='const KG_OL2_ONLINE_PICTURE_QUIZ_ENABLED = false;';
 const client='const supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);';
-for(const anchor of [gate,mediaGate,pathGate,client])assert.equal(script.split(anchor).length,2);
+for(const anchor of [gate,mediaGate,pathGate,audioPrefGate,flagGate,client])assert.equal(script.split(anchor).length,2);
 const config=source.match(/<script>\s*(tailwind\.config\s*=[\s\S]*?)<\/script>/)?.[1];
 const tailwind={};runInNewContext(config,{tailwind});
 const styles=(await postcss([tailwindcss({...tailwind.config,content:[{raw:source,extension:'html'}]})])
@@ -60,6 +65,10 @@ function extend(){
   if(window.__ol2Initial?.empty){accounts[a].languages=[];accounts[a].topics=[];}
   if(window.__ol2Initial?.offlineAdapter)window.KGOffline={};
   if(window.__ol2Initial?.ratingGrant)for(const p of Object.values(accounts))p.features.push('progress');
+  if(window.__ol2Initial?.reportHint==='generated'){
+    accounts[a].languages=['mr'];accounts[a].topics=[['mr','food'],['mr','animals']];
+    window.__ol2HintText='shabda';
+  }
   let online=true,hidden=false,fault=null,serial=0,promptCalls=0;
   const holds=[],waiting=new Map(),calls=[],raw=[],userCalls=[];
   Object.defineProperty(navigator,'onLine',{configurable:true,get:()=>online});
@@ -73,8 +82,9 @@ function extend(){
   const owner=()=>window.__kgF1.snapshot().owner;
   const response=data=>({data,error:null});
   const denied=()=>({data:null,error:{code:'42501',message:'fictional denial'}});
+  const languageName=lang=>({ja:'Japanese',my:'Burmese',mr:'Marathi'})[lang];
   const summarize=(lang,id)=>({language_code:lang,topic_id:id,
-    title_native:(lang==='ja'?'Japanese':'Burmese')+' '+id,title_devanagari:null,pinyin:null});
+    title_native:languageName(lang)+' '+id,title_devanagari:null,pinyin:null});
   const envelope=(id,p)=>({contract:1,mode:'restricted',server_enforced:true,owner_id:id,permission_revision:p.revision});
   window.__fakeClient={
     ...base,
@@ -102,7 +112,7 @@ function extend(){
         if(f==='bad-legacy'){data.mode='legacy';data.server_enforced=true;}
       }else if(kind==='catalog'){
         if(p.mode!=='restricted'||!p.features.includes('chart'))return boundary(kind,denied());
-        data={...envelope(id,p),languages:p.languages.map(code=>({code,name_english:code==='ja'?'Japanese':'Burmese',
+        data={...envelope(id,p),languages:p.languages.map(code=>({code,name_english:languageName(code),
           name_native:null,flag_emoji:null})),topics:p.topics.map(([l,t])=>summarize(l,t))};
         if(f==='extra-language')data.languages.push({code:'th',name_english:'Denied language',name_native:null,flag_emoji:null});
         if(f==='extra-topic')data.topics.push(summarize(p.languages[0],'private'));
@@ -114,6 +124,8 @@ function extend(){
           question_english:null,question_native:null,question_devanagari:null,question_pinyin:null},
           words:[{id:'22000000-0000-4000-8000-000000000001',topic_id:topic,language_code:lang,
             english_text:topic==='colours'?'Red':'Meaning '+lang+' '+topic,native_text:'Word '+lang+' '+topic,devanagari:'शब्द',pinyin:null}]};
+        if(window.__ol2Initial?.reportHint==='generated')Object.assign(data.words[0],{native_text:'शब्द',devanagari:null});
+        if(window.__ol2Initial?.reportHint==='duplicate-hidden')data.words[0].devanagari=data.words[0].native_text;
         if(window.__ol2Initial?.quizWords){
           data.words.push({id:'22000000-0000-4000-8000-000000000002',topic_id:topic,language_code:lang,
             english_text:'Second '+lang+' '+topic,native_text:'Second word '+lang+' '+topic,devanagari:null,pinyin:null});
@@ -362,6 +374,8 @@ function extend(){
   window.__ol2Quiz={calls:()=>clone(quizCalls),rows:()=>clone([...quizReceipts.values()]),fault:t=>{quizFault=t;}};
   const originalFetch=window.fetch.bind(window);
   window.fetch=async(url,init)=>{
+    if(window.__ol2Initial?.reportHint==='generated' && String(url)==='https://celeritas7.github.io/language-utils/marathi.js')
+      return new Response('export function toRoman(){return window.__ol2HintText;} export function toDev(text){return text;}',{status:200});
     if(String(url).endsWith('/rest/v1/rpc/kg_chart_ol1b_save_quiz'))return quizFetch(url,init);
     if(String(url).endsWith('/rest/v1/rpc/kg_chart_ol1b_submit_flags'))return flagFetch(url,init);
     if(String(url).endsWith('/rest/v1/rpc/kg_chart_ol1b_progress_state')||String(url).endsWith('/rest/v1/rpc/kg_chart_ol1b_save_progress')){
@@ -407,8 +421,10 @@ const compiledOff=(await transform(normal,{loader:'jsx',target:'es2022',format:'
 const chartOn=normal.replace(gate,gate.replace('false','true'));
 const compiledOn=(await transform(chartOn,{loader:'jsx',target:'es2022',format:'iife'})).code;
 const mediaOn=chartOn.replace(mediaGate,mediaGate.replace('false','true'));
-assert.equal(mediaOn.replace(pathGate,pathGate.replace('false','true')),releasedSource.match(/<script type="text\/babel">([\s\S]*?)<\/script>/)?.[1]
-  .replace(client,'const supabase = window.__fakeClient;'),'Chart+media+path fixture is the released App with only fictional transport');
+const studyControlsOn=mediaOn.replace(pathGate,pathGate.replace('false','true'))
+  .replace(audioPrefGate,audioPrefGate.replace('false','true')).replace(flagGate,flagGate.replace('false','true'));
+assert.equal(studyControlsOn,releasedSource.match(/<script type="text\/babel">([\s\S]*?)<\/script>/)?.[1]
+  .replace(client,'const supabase = window.__fakeClient;'),'Study controls fixture is the released App with only fictional transport');
 const compiledMedia=(await transform(mediaOn,{loader:'jsx',target:'es2022',format:'iife'})).code;
 const compilePath=async s=>(await transform(s.replace(pathGate,pathGate.replace('false','true')),{loader:'jsx',target:'es2022',format:'iife'})).code;
 const assets=new Map([
@@ -465,13 +481,14 @@ if(pathTests){
   assets.set('/app-path-media.js',await compilePath(mediaOn));
   assets.set('/app-path-chart-off.js',await compilePath(normal));
 }
+if(studyControlTests)assets.set('/app-study-controls.js',(await transform(studyControlsOn,{loader:'jsx',target:'es2022',format:'iife'})).code);
 for(const name of ['kg-shared.js','kg-learner-access.js','kg-sentence-access.js','kg-quiz-save.js','kg-pronunciation.js'])
   assets.set('/'+name,await readFile('js/'+name));
 assets.set('/icons/kg-brand.svg',await readFile('icons/kg-brand.svg'));
 const server=createServer((req,res)=>{
   const url=new URL(req.url,'http://localhost');
   const html='<!doctype html><html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="/app.css"></head><body><div id="root"></div>'+
-    ['/react.js','/react-dom.js','/fixture.js','/kg-shared.js','/kg-learner-access.js','/kg-sentence-access.js','/kg-quiz-save.js','/kg-pronunciation.js',url.searchParams.has('pictureQuiz')?(url.searchParams.has('enabled')?(url.searchParams.has('quiz')?(url.searchParams.has('media')?'/app-picture-quiz.js':'/app-picture-media-off.js'):'/app-picture-quiz-off.js'):'/app-picture-chart-off.js'):url.searchParams.has('quiz')?(url.searchParams.has('enabled')?(url.searchParams.has('media')?'/app-quiz-all.js':'/app-quiz.js'):'/app-quiz-chart-off.js'):url.searchParams.has('flags')?(url.searchParams.has('enabled')?(url.searchParams.has('media')?'/app-flags-all.js':'/app-flags.js'):'/app-flags-chart-off.js'):url.searchParams.has('audioPrefs')?(url.searchParams.has('enabled')?(url.searchParams.has('media')?(url.searchParams.has('rating')?'/app-audio-pref-all.js':'/app-audio-pref.js'):'/app-audio-pref-media-off.js'):'/app-audio-pref-chart-off.js'):url.searchParams.has('rating')?(url.searchParams.has('enabled')?(url.searchParams.has('media')?'/app-rating-all.js':'/app-rating.js'):'/app-rating-chart-off.js'):url.searchParams.has('path')?(url.searchParams.has('enabled')?(url.searchParams.has('media')?'/app-path-media.js':'/app-path.js'):'/app-path-chart-off.js'):url.searchParams.has('media')?'/app-media.js':url.searchParams.has('enabled')?'/app-on.js':'/app-off.js','/js/install.js']
+    ['/react.js','/react-dom.js','/fixture.js','/kg-shared.js','/kg-learner-access.js','/kg-sentence-access.js','/kg-quiz-save.js','/kg-pronunciation.js',url.searchParams.has('studyControls')?'/app-study-controls.js':url.searchParams.has('pictureQuiz')?(url.searchParams.has('enabled')?(url.searchParams.has('quiz')?(url.searchParams.has('media')?'/app-picture-quiz.js':'/app-picture-media-off.js'):'/app-picture-quiz-off.js'):'/app-picture-chart-off.js'):url.searchParams.has('quiz')?(url.searchParams.has('enabled')?(url.searchParams.has('media')?'/app-quiz-all.js':'/app-quiz.js'):'/app-quiz-chart-off.js'):url.searchParams.has('flags')?(url.searchParams.has('enabled')?(url.searchParams.has('media')?'/app-flags-all.js':'/app-flags.js'):'/app-flags-chart-off.js'):url.searchParams.has('audioPrefs')?(url.searchParams.has('enabled')?(url.searchParams.has('media')?(url.searchParams.has('rating')?'/app-audio-pref-all.js':'/app-audio-pref.js'):'/app-audio-pref-media-off.js'):'/app-audio-pref-chart-off.js'):url.searchParams.has('rating')?(url.searchParams.has('enabled')?(url.searchParams.has('media')?'/app-rating-all.js':'/app-rating.js'):'/app-rating-chart-off.js'):url.searchParams.has('path')?(url.searchParams.has('enabled')?(url.searchParams.has('media')?'/app-path-media.js':'/app-path.js'):'/app-path-chart-off.js'):url.searchParams.has('media')?'/app-media.js':url.searchParams.has('enabled')?'/app-on.js':'/app-off.js','/js/install.js']
       .map(path=>'<script src="'+path+'"></script>').join('')+'</body></html>';
   const body=url.pathname==='/'?html:assets.get(url.pathname);
   if(body===undefined){res.writeHead(404);res.end();return;}
@@ -494,7 +511,7 @@ async function hold(p,kind){await p.evaluate(k=>window.__ol2.hold(k),kind);}
 async function held(p,kind){const v=await p.waitForFunction(k=>window.__ol2.waiting().find(x=>x.kind===k),kind);return v.jsonValue();}
 async function release(p,row){await p.evaluate(id=>window.__ol2.release(id),row.id);await p.evaluate(()=>new Promise(resolve=>setTimeout(resolve,0)));}
 async function open(p,id='food'){await topic(p).selectOption(id);await lesson(p).waitFor();}
-async function scenario(name,run,{enabled=true,media=true,path=false,rating=false,audioPrefs=false,flags=false,quiz=false,pictureQuiz=false,initial={},legacy=false,viewport={width:390,height:844}}={}){
+async function scenario(name,run,{enabled=true,media=true,path=false,rating=false,audioPrefs=false,flags=false,quiz=false,pictureQuiz=false,studyControls=false,initial={},legacy=false,viewport={width:390,height:844}}={}){
   const context=await browser.newContext({serviceWorkers:'block',viewport});
   await context.addInitScript(value=>{
     window.__ol2Initial=value;
@@ -506,7 +523,7 @@ async function scenario(name,run,{enabled=true,media=true,path=false,rating=fals
   await context.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():route.abort('blockedbyclient'));
   const p=await context.newPage(),errors=[];p.setDefaultTimeout(12000);p.on('pageerror',e=>errors.push(e.message));
   try{
-    await p.goto(origin+'/?kind=auth'+(enabled?'&enabled=1':'')+(enabled&&media?'&media=1':'')+(path?'&path=1':'')+(rating?'&rating=1':'')+(audioPrefs?'&audioPrefs=1':'')+(flags?'&flags=1':'')+(quiz?'&quiz=1':'')+(pictureQuiz?'&pictureQuiz=1':''));
+    await p.goto(origin+'/?kind=auth'+(enabled?'&enabled=1':'')+(enabled&&media?'&media=1':'')+(path?'&path=1':'')+(rating?'&rating=1':'')+(audioPrefs?'&audioPrefs=1':'')+(flags?'&flags=1':'')+(quiz?'&quiz=1':'')+(pictureQuiz?'&pictureQuiz=1':'')+(studyControls?'&studyControls=1':''));
     await run(p);
     assert.deepEqual(errors,[],'No uncaught actual App errors');
     if(!legacy){
@@ -684,6 +701,11 @@ try {
   if(pathTests){
     const {runAssignedPathTests}=await import('./ol2-p1-assigned-path-browser.mjs');
     await runAssignedPathTests({scenario,route,lesson,lang,topic,refresh,calls,waitReady,waitBlocked,waitChecking,
+      open,hold,held,release,show,loadAudio,audio,img,urls,proofs,fetches});
+  }
+  if(studyControlTests){
+    const {runRestrictedStudyControlsTests}=await import('./kg-restricted-study-controls-browser.mjs');
+    await runRestrictedStudyControlsTests({scenario,route,lesson,lang,topic,refresh,calls,waitReady,waitBlocked,waitChecking,
       open,hold,held,release,show,loadAudio,audio,img,urls,proofs,fetches});
   }
 } finally {await browser.close();await new Promise(resolve=>server.close(resolve));}

@@ -10,9 +10,15 @@ import tailwindcss from 'tailwindcss';
 
 const releasedSource=await readFile('index.html','utf8');
 const releaseGate='const KG_OL2_ONLINE_CHART_ENABLED = true;';
-assert.equal(releasedSource.split(releaseGate).length,2);
-// Retain explicit gate-off and gate-on fixtures; the gate-on case reconstructs the released flag.
-const source=releasedSource.replace(releaseGate,releaseGate.replace('true','false'));
+const releaseGates=[releaseGate,
+  'const KG_OL2_ONLINE_MEDIA_ENABLED = true;',
+  'const KG_OL2_ONLINE_PATH_ENABLED = true;',
+  'const KG_OL2_ONLINE_AUDIO_PREFS_ENABLED = true;',
+  'const KG_OL2_ONLINE_FLAGS_ENABLED = true;'];
+for(const anchor of releaseGates)assert.equal(releasedSource.split(anchor).length,2);
+// Keep this reader-only fixture independent of optional feature releases. The
+// shared media fixture separately verifies the exact released combination.
+const source=releaseGates.reduce((text,anchor)=>text.replace(anchor,anchor.replace('true','false')),releasedSource);
 const script=source.match(/<script type="text\/babel">([\s\S]*?)<\/script>/)?.[1];
 const gate='const KG_OL2_ONLINE_CHART_ENABLED = false;';
 const client='const supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);';

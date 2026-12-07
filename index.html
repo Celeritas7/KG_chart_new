@@ -9568,7 +9568,7 @@
 
     // OL-2-S2: account-wide verified online audio preferences. Independent
     // source gate; the earlier two-voice player remains unchanged when off.
-    const KG_OL2_ONLINE_AUDIO_PREFS_ENABLED = false;
+    const KG_OL2_ONLINE_AUDIO_PREFS_ENABLED = true;
     function ol2AudioPrefState(v,revision) {
       if (!ol2ChartKeys(v,['contract','permission_revision','record_version','value']) ||
           v.contract!==1 || v.permission_revision!==revision || !ol2RatingVersion(v.record_version) ||
@@ -9579,7 +9579,7 @@
 
     // OL-2-S3: submit one exact word report; no learner flag history or
     // administrator mutation privileges are exposed through this route.
-    const KG_OL2_ONLINE_FLAGS_ENABLED = false;
+    const KG_OL2_ONLINE_FLAGS_ENABLED = true;
     const ol2FlagText = (value,max) => typeof value==='string' && value.length<=max && !value.includes('\u0000');
     function ol2FlagAck(v,request) {
       if (!ol2ChartKeys(v,['contract','event_id','permission_revision','flag_count','saved']) ||
@@ -9973,12 +9973,14 @@
         const flagUpdate = (view,entry) => {
           if (flagCurrent(view,entry)) setFlagFrame({view,entry});
         };
-        c.openFlag = (view,word) => {
+        c.openFlag = (view,word,shownHint) => {
           if (!KG_OL2_ONLINE_FLAGS_ENABLED || !actionCurrent(view) || view.loading ||
               !view.lesson?.words.includes(word) || word.language_code!==view.language || word.topic_id!==view.topic ||
-              ['sending','uncertain'].includes(c.flag?.phase)) return;
+              typeof shownHint!=='string' || ['sending','uncertain'].includes(c.flag?.phase)) return;
           clearFlag();
-          const entry={view,word,abort:new AbortController(),phase:'draft',reason:'',notes:'',suggestion:'',event:null,notice:null};
+          // Capture the same hint rendered on the card, including romanisation
+          // or an empty line. A later converter render cannot rewrite this report.
+          const entry={view,word,shownHint:shownHint===''?null:shownHint,abort:new AbortController(),phase:'draft',reason:'',notes:'',suggestion:'',event:null,notice:null};
           c.flag=entry; flagUpdate(view,entry);
         };
         c.closeFlag = (view,entry) => {
@@ -10001,7 +10003,7 @@
           } else {
             if (entry.phase!=='draft' || entry.event || !FLAG_REASONS.some(r=>r.id===entry.reason) ||
                 !ol2FlagText(entry.notes,2000) || !ol2FlagText(entry.suggestion,1000)) return;
-            const shown=entry.word.devanagari || null;
+            const shown=entry.shownHint;
             if (shown!==null && !ol2FlagText(shown,10000)) {
               entry.notice='The displayed pronunciation is too long to capture safely. Report unavailable.';
               flagUpdate(view,entry); return;
@@ -10026,7 +10028,7 @@
           } catch(error) {
             if (!flagCurrent(view,entry)) return;
             if (error?.message==='rating-denied' || error?.message==='rating-conflict') {
-              void refresh(null,null,'Flag submission not confirmed. Access or the original report changed. Do not assume the report was not saved.');
+              void refresh(null,null,'Report not confirmed. Access or the original report changed. It may already have been received.');
               return;
             }
             entry.phase='uncertain'; flagUpdate(view,entry);
@@ -10425,18 +10427,18 @@
                   <section aria-label="Audio preferences" data-ol2-audio-prefs data-ol2-audio-prefs-state={activePrefs?.phase || 'loading'}
                     className="bg-white rounded-xl border border-gray-200 p-4 space-y-2">
                     <h2 className="font-semibold">Audio preferences</h2>
-                    <p className="text-xs text-gray-600">Applies to your account across languages. Audio uses confirmed settings, not unsaved changes.</p>
+                    <p className="text-sm text-gray-600">Choose your usual voice and whether pronunciation is muted. Save changes to use them across your lessons.</p>
                     {activePrefs?.notice && <p role="status" className="text-sm">{activePrefs.notice}</p>}
                     {(!activePrefs || activePrefs.phase==='loading') && <p role="status">Verifying audio preferences…</p>}
                     {activePrefs?.phase==='error' && <>
                       <p role="alert">Audio preferences unavailable. Pronunciation is paused; pictures and text remain available.</p>
-                      <button type="button" className="border rounded-lg px-3 py-2" onClick={()=>c.reloadAudioPrefs(selected,activePrefs)}>Read audio preferences again</button>
+                      <button type="button" className="min-h-[44px] border rounded-lg px-3 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 focus-visible:ring-offset-2" onClick={()=>c.reloadAudioPrefs(selected,activePrefs)}>Reload saved settings</button>
                     </>}
                     {activePrefs?.phase==='saving' && <p role="status">Confirming audio preferences. Pronunciation is paused.</p>}
                     {activePrefs?.phase==='uncertain' && <>
-                      <p role="alert">Audio preference save not confirmed. Pronunciation is paused. Retry the exact save or read the current server settings.</p>
-                      <button type="button" className="border rounded-lg px-3 py-2 mr-2" onClick={()=>void c.saveAudioPrefs(selected,activePrefs,true)}>Retry audio preference save</button>
-                      <button type="button" className="border rounded-lg px-3 py-2" onClick={()=>c.reloadAudioPrefs(selected,activePrefs)}>Read audio preferences again</button>
+                      <p role="alert">Save not confirmed. It may already be saved. Retry this save or reload your saved settings; pronunciation stays paused until confirmed.</p>
+                      <button type="button" className="min-h-[44px] border rounded-lg px-3 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 focus-visible:ring-offset-2 mr-2" onClick={()=>void c.saveAudioPrefs(selected,activePrefs,true)}>Retry audio preference save</button>
+                      <button type="button" className="min-h-[44px] border rounded-lg px-3 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 focus-visible:ring-offset-2" onClick={()=>c.reloadAudioPrefs(selected,activePrefs)}>Reload saved settings</button>
                     </>}
                     {activePrefs?.phase==='ready' && <>
                       <p data-ol2-audio-prefs-current className="text-sm">Saved: {audioVoiceLabel(activePrefs.baseline.voice)} voice · {activePrefs.baseline.muted?'Muted':'Sound on'}</p>
@@ -10444,16 +10446,16 @@
                         <p role="status">Audio preference version limit reached. Changes are unavailable.</p> :
                         <>
                           <label className="block text-sm">Preferred voice
-                            <select data-ol2-preferred-voice className="block w-full border rounded-lg p-2 mt-1"
+                            <select data-ol2-preferred-voice className="block w-full min-h-[44px] border rounded-lg p-2 mt-1"
                               value={activePrefs.draft.voice} onChange={e=>c.chooseAudioPrefs(selected,activePrefs,'voice',e.target.value)}>
                               <option value="m">Male</option><option value="f">Female</option>
                             </select>
                           </label>
-                          <label className="flex items-center gap-2 text-sm">
-                            <input type="checkbox" data-ol2-audio-muted checked={activePrefs.draft.muted}
+                          <label className="flex min-h-[44px] items-center gap-3 text-sm cursor-pointer">
+                            <input type="checkbox" className="h-5 w-5" data-ol2-audio-muted checked={activePrefs.draft.muted}
                               onChange={e=>c.chooseAudioPrefs(selected,activePrefs,'muted',e.target.checked)} /> Mute pronunciation
                           </label>
-                          <button type="button" className="border rounded-lg px-3 py-2 disabled:opacity-50"
+                          <button type="button" className="min-h-[44px] border rounded-lg px-3 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 focus-visible:ring-offset-2 disabled:opacity-50"
                             disabled={activePrefs.draft.voice===activePrefs.baseline.voice && activePrefs.draft.muted===activePrefs.baseline.muted}
                             onClick={()=>void c.saveAudioPrefs(selected,activePrefs)}>Save audio preferences</button>
                         </>}
@@ -10529,59 +10531,61 @@
                   </div>
                   {lesson.words.length === 0 ? <p role="status">No translated words in this assigned lesson.</p> :
                     <div data-ol2-chart-grid className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3">
-                      {lesson.words.map(w => <article key={w.id} className="bg-white rounded-xl shadow-md border border-gray-100 overflow-hidden min-w-0 break-words">
+                      {lesson.words.map(w => {
+                        const shownHint=hint(w.native_text,w.devanagari,w.pinyin);
+                        return <article key={w.id} className={'bg-white rounded-xl shadow-md border border-gray-100 overflow-hidden min-w-0 break-words'+(activeFlag?.word===w?' col-span-2':'')}>
                         {KG_OL2_ONLINE_MEDIA_ENABLED ? <OL2ChartWordMedia word={w} colourCode={colourFor(w)} media={activeMedia}
                           showAudioPrefs={showAudioPrefs} prefPlayback={prefPlayback} preferredVoice={preferredVoice}
                           onOpen={(kind,voice)=>void c.openMedia(selected,w,kind,voice)} onClose={kind=>c.closeMedia(selected,kind)}
                           onError={entry=>c.mediaError(selected,entry)} onBindAudio={(entry,element)=>c.bindAudio(selected,entry,element)}
                           onPreferredPlay={other=>c.playWithAudioPrefs(selected,w,other)}>
-                          <ChartWordText nativeText={w.native_text} hint={hint(w.native_text,w.devanagari,w.pinyin)}
+                          <ChartWordText nativeText={w.native_text} hint={shownHint}
                             meaning={w.english_text} showEnglish={showEnglish} fontClass={fontClass} languageCode={selected.language} />
                         </OL2ChartWordMedia> : <>
                           {colourFor(w) && <ChartWordVisual>
                             <div data-ol2-colour-swatch aria-hidden="true" className="w-full h-full border border-gray-200" style={{backgroundColor:colourFor(w)}} />
                           </ChartWordVisual>}
-                          <ChartWordText nativeText={w.native_text} hint={hint(w.native_text,w.devanagari,w.pinyin)}
+                          <ChartWordText nativeText={w.native_text} hint={shownHint}
                             meaning={w.english_text} showEnglish={showEnglish} fontClass={fontClass} languageCode={selected.language} />
                         </>}
                         {KG_OL2_ONLINE_FLAGS_ENABLED &&
-                          <div data-ol2-flag-word={w.id} className="mt-3 space-y-2">
+                          <div data-ol2-flag-word={w.id} className="p-3 pt-0 space-y-2">
                             {activeFlag?.word!==w ?
-                              <button type="button" className="border rounded-lg px-3 py-2 disabled:opacity-50"
+                              <button type="button" className="min-h-[44px] border rounded-lg px-3 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 focus-visible:ring-offset-2 disabled:opacity-50"
                                 disabled={['sending','uncertain'].includes(activeFlag?.phase)}
-                                onClick={()=>c.openFlag(selected,w)}>Flag for review</button> :
+                                onClick={()=>c.openFlag(selected,w,shownHint)}>Report a problem</button> :
                               <section data-ol2-flag-state={activeFlag.phase} aria-label="Word report" className="border rounded-lg p-3 space-y-2">
-                                <h4 className="font-semibold text-sm">Flag this word for review</h4>
+                                <h4 className="font-semibold text-sm">Report a problem</h4>
                                 {activeFlag.phase==='draft' && <>
                                   <label className="block text-sm">Reason
-                                    <select data-ol2-flag-reason className="block w-full border rounded-lg p-2 mt-1"
+                                    <select data-ol2-flag-reason className="block w-full min-h-[44px] border rounded-lg p-2 mt-1"
                                       value={activeFlag.reason} onChange={e=>c.editFlag(selected,activeFlag,'reason',e.target.value)}>
                                       <option value="">Choose a reason</option>
                                       {FLAG_REASONS.map(r=><option key={r.id} value={r.id}>{r.label}</option>)}
                                     </select>
                                   </label>
                                   {activeFlag.reason==='pronunciation' && <>
-                                    <p className="text-sm">Devanagari shown: {w.devanagari || 'Not available'}</p>
-                                    <label className="block text-sm">Suggested Devanagari (optional)
-                                      <input data-ol2-flag-suggestion className="block w-full border rounded-lg p-2 mt-1"
+                                    <p className="text-sm">Pronunciation shown: {activeFlag.shownHint || 'Not shown'}</p>
+                                    <label className="block text-sm">Suggested pronunciation (optional)
+                                      <input data-ol2-flag-suggestion className="block w-full min-h-[44px] border rounded-lg p-2 mt-1"
                                         maxLength={1000} value={activeFlag.suggestion} onChange={e=>c.editFlag(selected,activeFlag,'suggestion',e.target.value)}/>
                                     </label>
                                   </>}
                                   <label className="block text-sm">Notes (optional)
-                                    <textarea data-ol2-flag-notes className="block w-full border rounded-lg p-2 mt-1"
+                                    <textarea data-ol2-flag-notes className="block w-full min-h-[44px] border rounded-lg p-2 mt-1"
                                       maxLength={2000} rows={3} value={activeFlag.notes} onChange={e=>c.editFlag(selected,activeFlag,'notes',e.target.value)}/>
                                   </label>
                                   {activeFlag.notice && <p role="alert">{activeFlag.notice}</p>}
-                                  <button type="button" className="border rounded-lg px-3 py-2 disabled:opacity-50"
-                                    disabled={!activeFlag.reason} onClick={()=>void c.submitFlag(selected,activeFlag)}>Submit flag</button>
+                                  <button type="button" className="min-h-[44px] border rounded-lg px-3 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 focus-visible:ring-offset-2 disabled:opacity-50"
+                                    disabled={!activeFlag.reason} onClick={()=>void c.submitFlag(selected,activeFlag)}>Submit report</button>
                                 </>}
-                                {activeFlag.phase==='sending' && <p role="status">Confirming flag submission…</p>}
+                                {activeFlag.phase==='sending' && <p role="status">Sending report…</p>}
                                 {activeFlag.phase==='uncertain' && <>
-                                  <p role="alert">Submission not confirmed. Retry the exact report; it may already be saved. Closing abandons this retry, not the server record.</p>
-                                  <button type="button" className="border rounded-lg px-3 py-2" onClick={()=>void c.submitFlag(selected,activeFlag,true)}>Retry exact flag</button>
+                                  <p role="alert">Report not confirmed. It may already have been received. Retry this report to confirm it. Closing ends the retry and keeps any received report.</p>
+                                  <button type="button" className="min-h-[44px] border rounded-lg px-3 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 focus-visible:ring-offset-2" onClick={()=>void c.submitFlag(selected,activeFlag,true)}>Retry report</button>
                                 </>}
-                                {activeFlag.phase==='saved' && <p role="status">Original flag submission confirmed for review.</p>}
-                                <button type="button" className="block underline text-sm" onClick={()=>c.closeFlag(selected,activeFlag)}>
+                                {activeFlag.phase==='saved' && <p role="status">Report received. Thank you.</p>}
+                                <button type="button" className="block min-h-[44px] px-2 underline text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 focus-visible:ring-offset-2" onClick={()=>c.closeFlag(selected,activeFlag)}>
                                   {activeFlag.phase==='saved'?'Done':['sending','uncertain'].includes(activeFlag.phase)?'Close (may be saved)':'Cancel report'}
                                 </button>
                               </section>}
@@ -10623,7 +10627,7 @@
                                 </button>
                               </div>}
                           </div>}
-                      </article>)}
+                      </article>;})}
                     </div>}
                 </section>}
               </>}

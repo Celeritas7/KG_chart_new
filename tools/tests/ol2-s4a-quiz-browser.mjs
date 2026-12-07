@@ -126,7 +126,7 @@ export async function runOnlineQuizTests(h){
   await test('all prior gates coexist with quiz',async p=>{
     await enter(p);await complete(p);await save(p).click();await state(p,'saved');
     await quiz(p).getByRole('button',{name:'Done',exact:true}).click();await lesson(p).waitFor();
-    assert.ok(await route(p).getByRole('button',{name:'Flag for review',exact:true}).count()>0);
+    assert.ok(await route(p).getByRole('button',{name:'Report a problem',exact:true}).count()>0);
     assert.ok(await route(p).getByRole('button',{name:'Show picture',exact:true}).count()>0);
   },{media:true,initial:{ratingGrant:true}});
   console.log('OL2_S4A_QUIZ_BROWSER_PASS '+count);
