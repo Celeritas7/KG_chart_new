@@ -36,6 +36,7 @@ const flagTests=process.env.KG_OL2_FLAG_TEST==='1';
 const flagGate='const KG_OL2_ONLINE_FLAGS_ENABLED = false;';
 const studyControlTests=process.env.KG_RESTRICTED_STUDY_CONTROLS_TEST==='1';
 const learnerLayoutTests=process.env.KG_RESTRICTED_LEARNER_LAYOUT_TEST==='1';
+const galleryTests=process.env.KG_RESTRICTED_LESSON_GALLERY_TEST==='1';
 const restrictedWordQuizTests=process.env.KG_RESTRICTED_WORD_QUIZ_TEST==='1';
 const quizTests=process.env.KG_OL2_QUIZ_TEST==='1';
 const quizGate='const KG_OL2_ONLINE_QUIZ_ENABLED = false;';
@@ -97,6 +98,9 @@ function extend(){
       english_text:'Fixture meaning '+number+' '+lang+' '+topic,
       native_text:'Fixture word '+number+' '+lang+' '+topic,devanagari:null,pinyin:null};
   });
+  const galleryWords=(lang,topic)=>Array.from({length:window.__ol2Initial?.galleryWords||0},(_,i)=>({
+    id:'44000000-0000-4000-8000-'+String(i+1).padStart(12,'0'),topic_id:topic,language_code:lang,
+    english_text:'Gallery meaning '+(i+1),native_text:'Gallery word '+(i+1),devanagari:null,pinyin:null}));
   const layoutTitles={colours:['रंग','rang'],animals:['प्राणी','prani'],food:['खाद्यपदार्थ','khadyapadarth'],
     vegetables:['भाज्या','bhajya'],fruits:['फळे','phale'],family:['कुटुंब','kutumb']};
   const summarize=(lang,id)=>({language_code:lang,topic_id:id,
@@ -149,6 +153,7 @@ function extend(){
           if(window.__ol2Initial?.ambiguousQuiz)data.words[1].native_text=data.words[0].native_text;
         }
         if(window.__ol2Initial?.largeQuiz)data.words=largeQuizWords(lang,topic);
+        if(window.__ol2Initial?.galleryWords)data.words=galleryWords(lang,topic);
         if(window.__ol2Initial?.learnerLayout){
           Object.assign(data.topic,{question_english:'What is this?',question_native:'हे काय आहे?',question_devanagari:'he kay ahe?'});
           data.words=Array.from({length:10},(_,i)=>({...data.words[0],
@@ -186,7 +191,8 @@ function extend(){
     if(!p||p.mode!=='restricted'||!p.features.includes('chart')||p.revision!==b.permission_revision||
        !p.topics.some(([l,t])=>l===b.language_code&&t===b.topic_id)||
        !(b.word_id==='22000000-0000-4000-8000-000000000001' ||
-         (window.__ol2Initial?.pictureWords && window.__ol2Initial?.quizWords && b.word_id==='22000000-0000-4000-8000-000000000002')))return null;
+         (window.__ol2Initial?.pictureWords && window.__ol2Initial?.quizWords && b.word_id==='22000000-0000-4000-8000-000000000002') ||
+         (window.__ol2Initial?.galleryWords && galleryWords(b.language_code,b.topic_id).some(w=>w.id===b.word_id))))return null;
     const data=bytes(b.kind,b.word_id);
     const sha256_hex=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',data)),x=>x.toString(16).padStart(2,'0')).join('');
     return {contract:1,owner_id:id,...b,asset_id:window.__ol2Initial?.pictureWords && b.word_id.endsWith('2')?'33000000-0000-4000-8000-000000000002':asset,mime_type:b.kind==='image'?'image/png':'audio/mpeg',byte_size:data.length,sha256_hex};
@@ -702,6 +708,10 @@ try {
   console.log('OL2_ONLINE_MEDIA_PLAYER_BROWSER_PASS '+passed);
   const {runRestrictedChartMediaUITests}=await import('./kg-restricted-chart-media-ui-browser.mjs');
   await runRestrictedChartMediaUITests({scenario,route,lesson,waitReady,open,hold,held,release,urls,proofs,fetches,fault});
+  if(galleryTests){
+    const {runLessonGalleryTests}=await import('./kg-restricted-lesson-gallery-browser.mjs');
+    await runLessonGalleryTests({scenario,route,lesson,waitReady,waitBlocked,open,hold,held,release,urls,proofs,fetches,fault,refresh});
+  }
   if(pictureQuizTests){
     const {runPictureQuizTests}=await import('./ol2-s4b-picture-quiz-browser.mjs');
     await runPictureQuizTests({scenario,route,lesson,lang,topic,refresh,waitReady,waitBlocked,open,hold,held,release,urls,proofs,fetches,fault});
