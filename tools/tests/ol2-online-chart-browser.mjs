@@ -7,8 +7,9 @@ import {transform} from 'esbuild';
 import {chromium} from 'playwright';
 import postcss from 'postcss';
 import tailwindcss from 'tailwindcss';
+import {historicalReaderSource} from './ol2-historical-reader-presentation.mjs';
 
-const releasedSource=await readFile('index.html','utf8');
+const releasedSource=historicalReaderSource(await readFile('index.html','utf8'));
 const releaseGate='const KG_OL2_ONLINE_CHART_ENABLED = true;';
 const releaseGates=[releaseGate,
   'const KG_OL2_ONLINE_MEDIA_ENABLED = true;',
