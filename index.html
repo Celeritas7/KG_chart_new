@@ -2322,7 +2322,7 @@
                     className="absolute top-0 right-0 z-10 min-w-11 min-h-11 rounded-full bg-white/95 shadow-sm text-gray-600 hover:bg-gray-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-jade-600">✕</button>
                   {picture.state === 'loading' && <p role="status" className="text-sm text-center text-gray-500 px-2">Loading picture…</p>}
                   {picture.state === 'unavailable' && <div className="w-full pt-9 space-y-1 text-center">
-                    <p role="status" className="text-xs text-gray-500">Picture unavailable.</p>
+                    <p role="status" className="text-xs text-gray-500">{picture.notice || 'Picture unavailable.'}</p>
                     <button type="button" aria-label="Retry picture" onClick={()=>{onOpen('image',null);pictureAction.current?.focus();}}
                       className="min-h-11 rounded-lg px-2 text-xs font-medium text-jade-700 hover:bg-jade-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-jade-600">Retry picture</button>
                   </div>}
@@ -9371,6 +9371,10 @@
     // OL-2-P1: assigned lesson navigation, not earned progression.
     const KG_OL2_ONLINE_PATH_ENABLED = true;
     const OL2_MEDIA_MAX_BYTES = 5242880;
+    // A deliberate lesson-wide picture request, never automatic prefetch.
+    const OL2_GALLERY_MAX_WORDS = 24;
+    const OL2_GALLERY_MAX_BYTES = 24 * 1024 * 1024;
+    const OL2_GALLERY_WORKERS = 2;
     const ol2MediaUnavailable = () => { throw Error('unavailable'); };
     const ol2MediaDenied = () => { throw Error('denied'); };
     function ol2MediaProof(value, owner, request) {
@@ -9671,7 +9675,7 @@
       const [flagFrame,setFlagFrame] = useState(null);
       const [quizFrame,setQuizFrame] = useState(null);
       React.useLayoutEffect(() => {
-        const c = {view:null,media:{image:null,audio:null},rating:null,audioPrefs:null,flag:null,quiz:null};
+        const c = {view:null,media:{image:null,audio:null},gallery:null,rating:null,audioPrefs:null,flag:null,quiz:null};
         const prefsEnabled=KG_OL2_ONLINE_AUDIO_PREFS_ENABLED && KG_OL2_ONLINE_MEDIA_ENABLED;
         controller.current = c;
         let sequence = 0, disposed = false, catalog = null;
@@ -9692,7 +9696,21 @@
           }
           if (entry.url) { URL.revokeObjectURL(entry.url); entry.url = null; }
         };
+        const releaseGalleryEntry = (gallery,entry) => {
+          if (!entry) return;
+          gallery.bytes -= entry.byteSize || 0;
+          entry.byteSize = 0;
+          releaseMedia(entry);
+        };
+        const clearGallery = () => {
+          const gallery=c.gallery; c.gallery=null;
+          if (!gallery) return;
+          gallery.queue.length=0;
+          for (const entry of gallery.entries.values()) releaseGalleryEntry(gallery,entry);
+          gallery.entries.clear();
+        };
         const clearMedia = () => {
+          clearGallery();
           for (const kind of ['image','audio']) {
             const entry = c.media[kind]; c.media[kind] = null; releaseMedia(entry);
           }
@@ -10243,24 +10261,42 @@
           const preferred=c.audioPrefs.baseline.voice;
           void c.openMedia(view,word,'audio',other?(preferred==='m'?'f':'m'):preferred);
         };
-        // Slots are deliberately bounded: one image and one audio in memory.
+        // Manual mode retains one image and one audio. Deliberate gallery mode
+        // retains at most 24 current-lesson images, 24 MiB verified compressed
+        // bytes, and two picture requests in flight. Nothing is persisted.
+        const galleryEligible = view => KG_OL2_ONLINE_MEDIA_ENABLED &&
+          actionCurrent(view) && !c.quiz && view.topic!=='colours' &&
+          !!view.lesson?.words.length && view.lesson.words.length<=OL2_GALLERY_MAX_WORDS;
         const mediaCurrent = (view,entry) => KG_OL2_ONLINE_MEDIA_ENABLED &&
           actionCurrent(view) && !c.quiz && view.lesson && entry.view === view &&
-          c.media[entry.kind] === entry && !entry.abort.signal.aborted &&
+          (entry.gallery ? c.gallery===entry.gallery && entry.gallery.entries.get(entry.word.id)===entry :
+            c.media[entry.kind]===entry) && !entry.abort.signal.aborted &&
           (entry.kind!=='audio' || audioPrefsCanPlay(view)) &&
           view.lesson.words.some(w => w.id === entry.word.id && w === entry.word);
         const mediaUpdate = view => {
-          if (actionCurrent(view)) setMediaFrame({view,image:c.media.image,audio:c.media.audio});
+          if (actionCurrent(view)) setMediaFrame({view,image:c.media.image,audio:c.media.audio,
+            gallery:c.gallery ? new Map(c.gallery.entries) : null});
         };
-        c.closeMedia = (view,kind) => {
+        c.closeMedia = (view,kind,word) => {
           if (!KG_OL2_ONLINE_MEDIA_ENABLED || !actionCurrent(view) || !['image','audio'].includes(kind)) return;
-          const entry = c.media[kind]; c.media[kind] = null; releaseMedia(entry);
+          if (kind==='image' && c.gallery) {
+            const gallery=c.gallery,entry=gallery.entries.get(word?.id);
+            if (!entry || entry.word!==word) return;
+            gallery.entries.delete(word.id);
+            gallery.queue=gallery.queue.filter(queued=>queued!==entry);
+            releaseGalleryEntry(gallery,entry);
+          } else {
+            const entry = c.media[kind]; c.media[kind] = null; releaseMedia(entry);
+          }
           mediaUpdate(view);
         };
-        c.mediaError = (view,entry) => {
+        c.mediaError = (view,entry,notice) => {
           if (!mediaCurrent(view,entry)) return;
-          releaseMedia(entry);
-          c.media[entry.kind] = {...entry,abort:new AbortController(),state:'unavailable'};
+          const gallery=entry.gallery;
+          if (gallery) releaseGalleryEntry(gallery,entry); else releaseMedia(entry);
+          const unavailable={...entry,abort:new AbortController(),state:'unavailable',notice};
+          if (gallery) gallery.entries.set(entry.word.id,unavailable);
+          else c.media[entry.kind]=unavailable;
           mediaUpdate(view);
         };
         c.bindAudio = (view,entry,element) => {
@@ -10270,15 +10306,10 @@
           if (!mediaCurrent(view,entry)) { element.pause(); element.removeAttribute('src'); element.load(); return; }
           entry.element = element;
         };
-        c.openMedia = async (view,word,kind,voice) => {
-          if (!KG_OL2_ONLINE_MEDIA_ENABLED || !actionCurrent(view) || c.quiz ||
-              !view.lesson?.words.includes(word) ||
-              word.language_code !== view.language || word.topic_id !== view.topic ||
-              (kind==='audio' && !audioPrefsCanPlay(view)) ||
-              !((kind === 'image' && voice === null) || (kind === 'audio' && ['m','f'].includes(voice)))) return;
-          const old = c.media[kind]; c.media[kind] = null; releaseMedia(old);
-          const entry = {view,word,kind,voice,abort:new AbortController(),state:'loading',url:null,element:null};
-          c.media[kind] = entry; mediaUpdate(view);
+        const makeMediaEntry = (view,word,kind,voice,gallery=null) =>
+          ({view,word,kind,voice,gallery,abort:new AbortController(),state:'loading',url:null,element:null,byteSize:0});
+        const loadMediaEntry = async (view,entry) => {
+          const {word,kind,voice,gallery}=entry;
           const checkMedia = () => { if (!mediaCurrent(view,entry)) ol2MediaUnavailable(); };
           const request = {permission_revision:view.catalog.permission_revision,language_code:view.language,
             topic_id:view.topic,word_id:word.id,kind,voice};
@@ -10286,7 +10317,12 @@
             const blob = await ol2ChartLoadMedia({client:supabase,projectUrl:SUPABASE_URL,anonKey:SUPABASE_ANON_KEY,
               owner,request,signal:entry.abort.signal,check:checkMedia});
             checkMedia();
+            if (gallery && gallery.bytes+blob.size>OL2_GALLERY_MAX_BYTES) {
+              c.mediaError(view,entry,'Picture limit reached. Close another picture or hide the gallery, then retry.');
+              return;
+            }
             entry.url = URL.createObjectURL(blob);
+            if (gallery) { entry.byteSize=blob.size; gallery.bytes+=blob.size; }
             entry.state = 'ready';
             mediaUpdate(view);
           } catch (error) {
@@ -10294,6 +10330,56 @@
             if (error?.message === 'denied') { void refresh(); return; }
             c.mediaError(view,entry);
           }
+        };
+        const pumpGallery = gallery => {
+          if (c.gallery!==gallery || !galleryEligible(gallery.view)) return;
+          while (gallery.running<OL2_GALLERY_WORKERS && gallery.queue.length) {
+            const entry=gallery.queue.shift();
+            if (!mediaCurrent(gallery.view,entry)) continue;
+            ++gallery.running;
+            void loadMediaEntry(gallery.view,entry).finally(()=>{
+              --gallery.running;
+              pumpGallery(gallery);
+            });
+          }
+        };
+        const queuePicture = (view,word,gallery) => {
+          if (gallery!==c.gallery || !galleryEligible(view) || !view.lesson.words.includes(word)) return;
+          const prior=gallery.entries.get(word.id);
+          if (prior && prior.state!=='unavailable') return;
+          releaseGalleryEntry(gallery,prior);
+          const entry=makeMediaEntry(view,word,'image',null,gallery);
+          gallery.entries.set(word.id,entry);
+          gallery.queue.push(entry);
+        };
+        c.toggleGallery = view => {
+          if (!galleryEligible(view)) return;
+          if (c.gallery) {
+            clearGallery();
+            mediaUpdate(view);
+            return;
+          }
+          releaseMedia(c.media.image); c.media.image=null;
+          const gallery={view,entries:new Map(),queue:[],running:0,bytes:0};
+          c.gallery=gallery;
+          for (const word of view.lesson.words) queuePicture(view,word,gallery);
+          mediaUpdate(view);
+          pumpGallery(gallery);
+        };
+        c.openMedia = async (view,word,kind,voice) => {
+          if (!KG_OL2_ONLINE_MEDIA_ENABLED || !actionCurrent(view) || c.quiz ||
+              !view.lesson?.words.includes(word) ||
+              word.language_code !== view.language || word.topic_id !== view.topic ||
+              (kind==='audio' && !audioPrefsCanPlay(view)) ||
+              !((kind === 'image' && voice === null) || (kind === 'audio' && ['m','f'].includes(voice)))) return;
+          if (kind==='image' && c.gallery) {
+            queuePicture(view,word,c.gallery); mediaUpdate(view); pumpGallery(c.gallery);
+            return;
+          }
+          const old = c.media[kind]; c.media[kind] = null; releaseMedia(old);
+          const entry=makeMediaEntry(view,word,kind,voice);
+          c.media[kind] = entry; mediaUpdate(view);
+          await loadMediaEntry(view,entry);
         };
         c.pickLanguage = (view,lang) => {
           if (!actionCurrent(view) || !catalog.languages.some(l => l.code === lang)) return;
@@ -10369,6 +10455,11 @@
       const pathIndex = KG_OL2_ONLINE_PATH_ENABLED ? choices.findIndex(t => t.topic_id === selected?.topic) : -1;
       const lesson = selected?.lesson;
       const activeMedia = KG_OL2_ONLINE_MEDIA_ENABLED && mediaFrame?.view === selected ? mediaFrame : null;
+      const galleryAvailable = KG_OL2_ONLINE_MEDIA_ENABLED && selected?.topic!=='colours' &&
+        !!lesson?.words.length && lesson.words.length<=OL2_GALLERY_MAX_WORDS;
+      const galleryPictures = activeMedia?.gallery;
+      const galleryReady = galleryPictures ? [...galleryPictures.values()].filter(entry=>entry.state==='ready').length : 0;
+      const galleryPending = galleryPictures ? [...galleryPictures.values()].filter(entry=>entry.state==='loading').length : 0;
       const activeRating = KG_OL2_ONLINE_RATING_ENABLED && ratingFrame?.view === selected ? ratingFrame.entry : null;
       const activeFlag = KG_OL2_ONLINE_FLAGS_ENABLED && flagFrame?.view===selected ? flagFrame.entry : null;
       const activeQuiz = KG_OL2_ONLINE_QUIZ_ENABLED && quizFrame?.view===selected ? quizFrame.entry : null;
@@ -10610,8 +10701,18 @@
                 {lesson && !activeQuiz && <section data-ol2-chart-lesson className="space-y-4" aria-label="Assigned Chart lesson">
                   <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
                     <div className="text-sm text-gray-500"><span className="font-semibold text-gray-700">{lesson.words.length} {lesson.words.length===1?'word':'words'}</span>
-                      {KG_OL2_ONLINE_MEDIA_ENABLED && <span className="hidden sm:inline"> · Tap a picture or voice to practise</span>}
+                      {KG_OL2_ONLINE_MEDIA_ENABLED && !galleryAvailable && <span className="hidden sm:inline"> · Tap a picture or voice to practise</span>}
                     </div>
+                    {galleryAvailable && <div className="flex min-w-0 flex-wrap items-center gap-x-2">
+                      <button type="button" data-ol2-gallery-toggle aria-pressed={!!galleryPictures}
+                        className="min-h-[44px] rounded-lg border border-jade-200 px-3 text-sm font-semibold text-jade-700 bg-white hover:bg-jade-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-jade-600"
+                        onClick={()=>c.toggleGallery(selected)}>
+                        {galleryPictures?'Hide lesson pictures':'Show lesson pictures'}
+                      </button>
+                      {galleryPictures && <span role="status" data-ol2-gallery-status className="text-xs text-gray-500">
+                        {galleryReady}/{lesson.words.length} pictures shown{galleryPending?' · Loading…':''}
+                      </span>}
+                    </div>}
                     <label className="flex min-h-[44px] items-center gap-2 cursor-pointer">
                       <input type="checkbox" checked={showEnglish} onChange={e=>setShowEnglish(e.target.checked)}
                         className="w-5 h-5 rounded border-gray-300 text-jade-600" />
@@ -10623,9 +10724,10 @@
                       {lesson.words.map(w => {
                         const shownHint=hint(w.native_text,w.devanagari,w.pinyin);
                         return <article key={w.id} className={'bg-white rounded-xl shadow-md border border-gray-100 overflow-hidden min-w-0 break-words'+(activeFlag?.word===w?' col-span-2':'')}>
-                        {KG_OL2_ONLINE_MEDIA_ENABLED ? <OL2ChartWordMedia word={w} colourCode={colourFor(w)} media={activeMedia}
+                        {KG_OL2_ONLINE_MEDIA_ENABLED ? <OL2ChartWordMedia word={w} colourCode={colourFor(w)}
+                          media={galleryPictures?{image:galleryPictures.get(w.id),audio:activeMedia.audio}:activeMedia}
                           showAudioPrefs={showAudioPrefs} prefPlayback={prefPlayback} preferredVoice={preferredVoice}
-                          onOpen={(kind,voice)=>void c.openMedia(selected,w,kind,voice)} onClose={kind=>c.closeMedia(selected,kind)}
+                          onOpen={(kind,voice)=>void c.openMedia(selected,w,kind,voice)} onClose={kind=>c.closeMedia(selected,kind,w)}
                           onError={entry=>c.mediaError(selected,entry)} onBindAudio={(entry,element)=>c.bindAudio(selected,entry,element)}
                           onPreferredPlay={other=>c.playWithAudioPrefs(selected,w,other)}>
                           <ChartWordText nativeText={w.native_text} hint={shownHint}

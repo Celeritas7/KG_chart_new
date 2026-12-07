@@ -29,6 +29,6 @@ jobs:
         run: |
           docker run --rm --pull=always --network none --read-only --tmpfs /tmp:rw,exec,size=1024m \
             --shm-size=1g --mount type=bind,source="$GITHUB_WORKSPACE",target=/work,readonly \
-            --workdir /work -e CI=true -e HOME=/tmp -e PLAYWRIGHT_BROWSERS_PATH=/ms-playwright \
+            --workdir /work -e CI=true -e KG_RESTRICTED_LESSON_GALLERY_TEST=1 -e HOME=/tmp -e PLAYWRIGHT_BROWSERS_PATH=/ms-playwright \
             mcr.microsoft.com/playwright:v1.56.1-noble \
             node tools/tests/ol2-m2-online-media-browser.mjs
