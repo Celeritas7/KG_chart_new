@@ -19,20 +19,30 @@ PINNED = {
 def git_blob(data):
     return hashlib.sha1(f"blob {len(data)}\0".encode("ascii") + data).hexdigest()
 
-def load_exact(root=ROOT):
+GATES = {
+    "index.html": "KG_OL2_ONLINE_CARDS_ENABLED",
+    "js/kg-ol2-lifecycle.js": "KG_OL2_ADMIN_CARDS_ENABLED",
+    "js/kg-ol2-managed-replacement.js": "KG_OL2_ADMIN_CARDS_ENABLED",
+}
+
+def load_exact(root=ROOT, *, released=False):
+    """Verify either the exact predecessor or the exact three-switch release."""
     files = {}
     for path, digest in PINNED.items():
         data = (root / path).read_bytes()
-        if git_blob(data) != digest:
+        canonical = data
+        if path in GATES:
+            flag = GATES[path]
+            expected = "true" if released else "false"
+            source = data.decode("utf-8")
+            if re.findall(r"\bconst\s+" + flag + r"\s*=\s*([^;]+);", source) != [expected]:
+                raise ValueError(f"Expected one {expected} Cards gate: {path}")
+            if released:
+                canonical = replace_once(data, f"const {flag} = true;".encode(),
+                                         f"const {flag} = false;".encode())
+        if git_blob(canonical) != digest:
             raise ValueError(f"Unreviewed file bytes: {path}")
         files[path] = data.decode("utf-8")
-    for path, flag in [
-        ("index.html", "KG_OL2_ONLINE_CARDS_ENABLED"),
-        ("js/kg-ol2-lifecycle.js", "KG_OL2_ADMIN_CARDS_ENABLED"),
-        ("js/kg-ol2-managed-replacement.js", "KG_OL2_ADMIN_CARDS_ENABLED"),
-    ]:
-        if re.findall(r"\bconst\s+" + flag + r"\s*=\s*([^;]+);", files[path]) != ["false"]:
-            raise ValueError(f"Expected one disabled source gate: {path}")
     return files
 
 def replace_once(source, old, new):
@@ -65,13 +75,20 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--emit-preflight", action="store_true",
                         help="Print SQL for separate read-only review; never execute it")
+    parser.add_argument("--released", action="store_true",
+                        help="Verify the exact P6G three-switch release instead of the inactive predecessor")
     args = parser.parse_args()
-    files = load_exact()
+    if args.released and args.emit_preflight:
+        parser.error("The predecessor SQL is not a post-installation check")
+    files = load_exact(released=args.released)
     sql = preflight(files[FORWARD])
     if args.emit_preflight:
         print(sql, end="")
     else:
-        print("P6E_RELEASE_INPUTS_PASS: exact forward/inverse and all three false gates")
+        if args.released:
+            print("P6G_RELEASE_INPUTS_PASS: exact forward/inverse and only three true gates")
+        else:
+            print("P6E_RELEASE_INPUTS_PASS: exact forward/inverse and all three false gates")
         print("Preflight SHA256:", hashlib.sha256(sql.encode("utf-8")).hexdigest())
 
 if __name__ == "__main__":

@@ -20,7 +20,7 @@ assert 'const U3D1_OFFLINE_ACCESS_ENABLED = false;' in Path('offline/runtime.js'
 source=Path('js/kg-ol2-managed-replacement.js').read_text()
 assert source.count('sb.rpc(')==2
 assert source.count('sb.from(')==1
-assert source.count('const KG_OL2_ADMIN_CARDS_ENABLED = false;')==1
+assert source.count('const KG_OL2_ADMIN_CARDS_ENABLED = true;')==1
 assert "const selectableFeatures=KG_OL2_ADMIN_CARDS_ENABLED?['chart','quiz.words','cards']:['chart','quiz.words'];" in source
 assert "sb.from('kg_chart_access_feature_catalog').select('feature_key,is_active').in('feature_key',selectableFeatures).limit(selectableFeatures.length+1)" in source
 assert "sb.rpc('kg_chart_ol2_admin_managed_grants',target)" in source

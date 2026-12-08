@@ -3,12 +3,13 @@ import test from 'node:test';
 import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
 
-const gate='const KG_OL2_ADMIN_CARDS_ENABLED = false;';
+const gate='const KG_OL2_ADMIN_CARDS_ENABLED = true;';
 const source=path=>readFileSync(new URL('../../js/'+path,import.meta.url),'utf8');
 function load(path,name,enabled){
  const code=source(path);assert.equal(code.split(gate).length,2);
  const scope={setTimeout,clearTimeout};
- runInNewContext(enabled?code.replace(gate,gate.replace('false','true')):code,scope);
+ // Enabled tests run exact released source. Only gate-off regressions use a fixture substitution.
+ runInNewContext(enabled?code:code.replace(gate,gate.replace('true','false')),scope);
  return scope[name];
 }
 const actor='11000000-0000-4000-8000-000000000001',uid='22000000-0000-4000-8000-000000000001',email='fictional@example.invalid';

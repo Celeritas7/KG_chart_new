@@ -38,7 +38,7 @@ function fixture({baseline:before=baseline,availableFeatures=allFeatures,reply={
 }
 test('read exact active identity and bounded current feature catalog separately',async()=>{
  const x=fixture({projection:{data:baseline,error:null}});assert.deepEqual(await x.read(),{kind:'read',data:baseline,availableFeatures:allFeatures});assert.deepEqual(x.calls,[['kg_chart_ol2_admin_managed_grants',target]]);
- assert.deepEqual(x.catalogCalls,[{table:'kg_chart_access_feature_catalog',columns:'feature_key,is_active',filter:{column:'feature_key',values:allFeatures},limit:3}]);
+ assert.deepEqual(x.catalogCalls,[{table:'kg_chart_access_feature_catalog',columns:'feature_key,is_active',filter:{column:'feature_key',values:[...allFeatures,'cards']},limit:4}]);
 });
 test('one atomic replace and current readback',async()=>{const x=fixture();assert.deepEqual(await x.run(),{kind:'confirmed',revision:5});assert.deepEqual(x.calls,[['kg_chart_ol1b_replace_grants',args],['kg_chart_ol2_admin_managed_grants',target]]);});
 test('altered expected revision, target or feature never dispatched',async()=>{for(const a of [{...args,p_expected_revision:5},{...args,p_uid:actor},{...args,p_features:['chart','progress']}]){const x=fixture();assert.equal((await x.run(a)).kind,'not-sent');assert.equal(x.calls.length,0);}});
@@ -83,7 +83,7 @@ for(const [name,catalog] of [
  ['refusal',{data:null,error:{code:'42501'}}],['network',Error('catalog unavailable')],
  ['unknown feature',{data:[{feature_key:'progress',is_active:true}],error:null}],
  ['duplicate',{data:[catalogRows[0],catalogRows[0]],error:null}],
- ['unbounded',{data:[...catalogRows,catalogRows[0]],error:null}],
+ ['unbounded',{data:[...catalogRows,{feature_key:'cards',is_active:true},catalogRows[0]],error:null}],
  ['extra field',{data:[{...catalogRows[0],label:'Chart'}],error:null}],
  ['invalid active flag',{data:[{feature_key:'chart',is_active:'true'}],error:null}]
 ])test('catalog '+name+' preserves stored read but withholds optional quiz',async()=>{

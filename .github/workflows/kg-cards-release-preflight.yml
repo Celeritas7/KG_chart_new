@@ -1,7 +1,13 @@
-name: KG Chart P6E - Cards release input verification (no activation)
+name: KG Chart P6G - exact Cards release input verification
 on:
   pull_request:
     paths:
+      - 'index.html'
+      - 'js/kg-ol2-lifecycle.js'
+      - 'js/kg-ol2-managed-replacement.js'
+      - 'js/kg-ol2-card-practice.mjs'
+      - 'tools/build-offline.mjs'
+      - 'sql/kg-chart-restricted-cards*.sql'
       - 'tools/cards-release/**'
       - 'tools/tests/ol2-cards-release-preflight.test.py'
       - 'docs/OL2-CARDS-RELEASE-PREFLIGHT.md'
@@ -18,5 +24,5 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
-      - run: python3 tools/cards-release/preflight.py
+      - run: python3 tools/cards-release/preflight.py --released
       - run: python3 tools/tests/ol2-cards-release-preflight.test.py

@@ -18,7 +18,7 @@
  const groups=(l,t)=>list(l,100,v=>token(v,10))&&list(t,2000,topic,key)&&t.every(x=>l.includes(x.language_code));
  const same=(a,b)=>seteq(a.languages,b.languages)&&seteq(a.topics.map(key),b.topics.map(key))&&seteq(a.features,b.features);
  // Source-disabled pending the separately reviewed backend Cards grant release.
- const KG_OL2_ADMIN_CARDS_ENABLED = false;
+ const KG_OL2_ADMIN_CARDS_ENABLED = true;
  const selectableFeatures=KG_OL2_ADMIN_CARDS_ENABLED?['chart','quiz.words','cards']:['chart','quiz.words'];
  const supportedFeatures=f=>seteq(f,['chart'])||seteq(f,['chart','quiz.words'])||
    (KG_OL2_ADMIN_CARDS_ENABLED&&(seteq(f,['chart','cards'])||seteq(f,['chart','cards','quiz.words'])));
