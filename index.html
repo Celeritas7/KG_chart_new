@@ -2337,7 +2337,7 @@
       </dialog>;
     }
 
-    function OL2ChartPicture({word,entry,view,automatic,onRequest,onError}) {
+    function OL2ChartPicture({word,entry,view,automatic,onRequest,onError,cardPicture=false}) {
       const anchor=React.useRef(null),request=React.useRef(onRequest);
       request.current=onRequest;
       useEffect(()=>{
@@ -2352,7 +2352,7 @@
       return <div ref={anchor} className="w-full h-full min-w-0 flex items-center justify-center"
         data-ol2-media-kind="image" data-ol2-media-state={entry?.state||'idle'}>
         {entry?.state==='ready' ? <img key={entry.url} src={entry.url} alt={word.english_text}
-          className="max-w-full max-h-full object-contain" onError={()=>onError(entry)}/> :
+          className={"max-w-full max-h-full object-contain"+(cardPicture?" pointer-events-none":"")} draggable={cardPicture?false:undefined} onError={()=>onError(entry)}/> :
           <button type="button" disabled={entry?.state==='loading'} title={entry?.state==='loading'?'Loading picture':entry?.state==='unavailable'?(entry.notice||'Picture unavailable — retry'):'Load picture'}
             aria-label={entry?.state==='unavailable'?'Retry picture':entry?.state==='loading'?'Loading picture':'Load picture'}
             onClick={event=>{event.stopPropagation();onRequest(true);}}
@@ -2860,8 +2860,14 @@
 
     // Flag one word (item), one sentence or one colour phrase ({ id, native, meaning, hint }):
     // what's on screen is saved with it, so it can be reviewed later
-    function FlagModal({ item, sentence, phrase, languageCode, onClose, defaultReason = 'pronunciation' }) {
-      const editor = useFlagEditor(languageCode, JSON.stringify(['single', item?.id || null, sentence?.id || null, phrase?.id || null]));
+    function FlagModal(props) {
+      return props.editor ? <FlagModalForm {...props}/> : <FlagModalWithEditor {...props}/>;
+    }
+    function FlagModalWithEditor(props) {
+      const editor=useFlagEditor(props.languageCode,JSON.stringify(['single',props.item?.id||null,props.sentence?.id||null,props.phrase?.id||null]));
+      return <FlagModalForm {...props} editor={editor}/>;
+    }
+    function FlagModalForm({ item, sentence, phrase, languageCode, onClose, defaultReason = 'pronunciation', editor }) {
       const flow = editor.flow;
       const fontClass = LANGUAGE_FONTS[languageCode] || 'font-body';
       const native = sentence ? sentence.native_text : phrase ? phrase.native : item?.translation?.native_text;
@@ -2879,7 +2885,7 @@
       const [draft, setDraft] = useState(null);
       const [anotherReport, setAnotherReport] = useState(false);
       const existingAtOpen = React.useRef([]);
-      const draftRef = React.useRef(null), running = React.useRef(false), closeTimer = React.useRef(null);
+      const draftRef = React.useRef(null), running = React.useRef(false), closeTimer = React.useRef(null), submissionEpoch=React.useRef(0);
       const isPron = selectedReason === 'pronunciation';
       const busy = submitting || flow.busy(draft);
       const saved = editor.restricted ? !!draft && flow.progress(draft).status === 'saved' : submitted;
@@ -2889,6 +2895,7 @@
       }]));
       if (!draft && !anotherReport && existing.length) existingAtOpen.current = existing;
       useEffect(() => () => clearTimeout(closeTimer.current), []);
+      useEffect(()=>{if(editor.suspended){++submissionEpoch.current;running.current=false;setSubmitting(false);}},[editor.suspended]);
       const legacyCurrent = async () => {
         if (!editor.legacy || !editor.current()) return false;
         const identity = await supabase.auth.getSession();
@@ -2897,6 +2904,7 @@
 
       const handleSubmit = async () => {
         if (!selectedReason || running.current || !editor.current() || (!editor.restricted && !editor.legacy)) return;
+        const epoch=++submissionEpoch.current;
         running.current = true;
         setSubmitting(true); setErrMsg('');
         try {
@@ -2925,13 +2933,15 @@
           setQueued(response.saveDestination === 'device'); setSubmitted(true);
           closeTimer.current = setTimeout(() => { if (editor.current()) onClose(); }, 1200);
         } catch (error) {
-          if (editor.current()) setErrMsg(error.message || 'Could not save flag');
+          if(epoch===submissionEpoch.current&&editor.current())setErrMsg(error.message||'Could not save flag');
         } finally {
-          running.current = false;
-          if (editor.current()) setSubmitting(false);
+          if(epoch===submissionEpoch.current){running.current=false;if(editor.current())setSubmitting(false);}
         }
       };
 
+      // Keep the original form state through a routine authorization check,
+      // while removing its portal and modal layer until authorization returns.
+      if(editor.suspended)return null;
       return (
         <FlagDialogShell title="Flag for review" busy={busy} onClose={onClose} canRestoreFocus={editor.canRestoreFocus}>
             {!editor.valid ? <div>
@@ -8031,8 +8041,9 @@
     // ==========================================
     // Flip a card, then drag it onto a bucket. Words without a rating come first; once they are all sorted, a random
     // mix (about 70% from ❌ 🤔 ✍, 30% from ✓ 💬). Tap a bucket to study only its cards. Locked topics are included.
-    function FlashcardView({ topics, vocabulary, ratings, ratingsLoaded = true, onRate, onClearRating, languageCode, user, restrictedRatings = false }) {
-      const saved0 = loadFromStorage(CARDS_KEY, {});
+    function FlashcardView({ topics, vocabulary, ratings, ratingsLoaded = true, onRate, onClearRating, languageCode, user, restrictedRatings = false,
+      storageKey = CARDS_KEY, renderPicture = null, renderSpeaker = null, renderReport = null, onActiveWordChange = null, interactionCurrent = null, pendingAction = null }) {
+      const saved0 = loadFromStorage(storageKey, {});
       const [selectedTopic, setSelectedTopic] = useState(() => (saved0.topic === 'all' || topics.some(t => t.id === saved0.topic) ? saved0.topic : 'all'));
       const [mode, setMode] = useState('sort'); // 'sort' (unsorted first) | 'mix' | 1..5 (study one bucket)
       const [currentId, setCurrentId] = useState(null);
@@ -8045,18 +8056,41 @@
       const [local, setLocal] = useState({});
       const [last, setLast] = useState(null); // { id, prev } for Undo
       const [note, setNote] = useState('');
-      const restrictedBusy=React.useRef(false), cardContext=React.useRef(null);
-      cardContext.current={currentId,mode,selectedTopic,userId:user?.id,languageCode,restrictedRatings};
-      useEffect(()=>()=>{cardContext.current=null;},[]); // a short message under the card
+      const restrictedBusy=React.useRef(null), cardContext=React.useRef(null), lastRef=React.useRef(null);
+      const selectionEpoch=React.useRef(0), dropTimer=React.useRef(null);
+      lastRef.current=last;
+      cardContext.current={currentId,isFlipped,mode,selectedTopic,userId:user?.id,languageCode,restrictedRatings,storageKey,interactionCurrent,pendingAction};
+      const scopeCurrent=context=>{
+        try{return !!context&&(!context.interactionCurrent||context.interactionCurrent());}catch(_){return false;}
+      };
+      const sameRestrictedScope=origin=>{
+        const live=cardContext.current;
+        return live?.restrictedRatings&&live.userId===origin.userId&&live.languageCode===origin.languageCode&&
+          live.storageKey===origin.storageKey&&scopeCurrent(origin)&&scopeCurrent(live);
+      };
+      const canInteract=()=>!restrictedRatings||(!restrictedBusy.current&&ratingsLoaded&&scopeCurrent(cardContext.current));
+      const canNavigate=()=>canInteract()&&(!restrictedRatings||!cardContext.current.pendingAction);
+      const rememberLast=value=>{lastRef.current=value;setLast(value);};
+      useEffect(()=>()=>{
+        cardContext.current=null;restrictedBusy.current=null;clearTimeout(dropTimer.current);
+      },[]); // a short message under the card
       const dragRef = React.useRef(null);
       const startRef = React.useRef(null);
       const bucketRefs = React.useRef({});
       const undoButton=React.useRef(null);
       const recentRef = React.useRef([]); // Mix: the last few cards, so one doesn't come straight back
       const keepNoteRef = React.useRef(false); // the automatic switch to Mix keeps its "all sorted" message
+      React.useLayoutEffect(()=>{
+        if(restrictedRatings&&!ratingsLoaded){
+          // An interrupted transport may ignore AbortSignal. It must not
+          // keep the renewed, verified session busy or later move its card.
+          restrictedBusy.current=null;clearTimeout(dropTimer.current);
+          startRef.current=null;dragRef.current=null;setDrag(null);setDropping(null);
+        }
+      },[restrictedRatings,ratingsLoaded]);
 
       const fontClass = LANGUAGE_FONTS[languageCode] || 'font-body';
-      useEffect(() => { saveToStorage(CARDS_KEY, { topic: selectedTopic }); }, [selectedTopic]);
+      useEffect(() => { saveToStorage(storageKey, { topic: selectedTopic }); }, [selectedTopic,storageKey]);
 
       const ratingOf = (id) => ((!restrictedRatings && id in local ? local[id] : ratings[id]?.rating) || 0);
       const deck = useMemo(() => (selectedTopic === 'all' ? vocabulary : vocabulary.filter(v => v.topic_id === selectedTopic)), [vocabulary, selectedTopic]);
@@ -8065,6 +8099,12 @@
       deck.forEach(v => { counts[ratingOf(v.id)]++; });
       const current = deck.find(v => v.id === currentId) || null;
       const currentRating = current ? getRatingById(ratingOf(current.id)) : null;
+      const activeWordCallback=React.useRef(onActiveWordChange);
+      activeWordCallback.current=onActiveWordChange;
+      useEffect(()=>{
+        activeWordCallback.current?.(current);
+        return()=>activeWordCallback.current?.(null);
+      },[current,selectedTopic,mode]);
 
       // The next card after `fromId` in deck order, from the cards that fit the mode
       const nextIn = (list, fromId) => {
@@ -8093,6 +8133,7 @@
           if (!next && deck.length) {
             keepNoteRef.current = true;
             setMode('mix');
+            if(restrictedRatings&&cardContext.current)cardContext.current.mode='mix';
             setNote('🎉 Everything here is sorted. Here is a mix: mostly words you are still learning.');
             next = pickMix(fromId, overrides);
           }
@@ -8102,12 +8143,37 @@
           next = nextIn(deck.filter(v => r(v) === m), fromId);
         }
         if (next) recentRef.current = [next.id, ...recentRef.current].slice(0, Math.min(4, Math.max(0, deck.length - 2)));
+        if(restrictedRatings&&cardContext.current){
+          cardContext.current.currentId=next?next.id:null;cardContext.current.isFlipped=false;++selectionEpoch.current;
+          // A one-word deck still has a real Skip/advance action. Release its
+          // current media even though React keeps the same card element.
+          if(next&&next.id===fromId){activeWordCallback.current?.(null);activeWordCallback.current?.(next);}
+        }
         setIsFlipped(false);
         setCurrentId(next ? next.id : null);
       };
 
+      const chooseTopic=value=>{
+        if(!canNavigate())return;
+        if(restrictedRatings){++selectionEpoch.current;cardContext.current.selectedTopic=value;}
+        setSelectedTopic(value);
+      };
+      const chooseMode=value=>{
+        if(!canNavigate())return;
+        if(restrictedRatings){++selectionEpoch.current;cardContext.current.mode=value;}
+        setMode(value);
+      };
+      const flipCard=()=>{
+        if(!canInteract())return;
+        if(restrictedRatings){
+          const next=!cardContext.current.isFlipped;cardContext.current.isFlipped=next;setIsFlipped(next);
+        }else setIsFlipped(f=>!f);
+      };
+      const skipCard=()=>{if(canNavigate())advance(cardContext.current?.currentId??currentId);};
+
       // New topic or mode: start from the first card that fits
       useEffect(() => {
+        if(restrictedRatings&&pendingAction)return;
         if (keepNoteRef.current) { keepNoteRef.current = false; return; } // already on a card from the switch
         setNote('');
         advance(null);
@@ -8116,31 +8182,54 @@
       // (none yet, or an already-sorted word while sorting), start again from the first card that does
       useEffect(() => {
         if (!ratingsLoaded) return;
+        if(restrictedRatings&&pendingAction){
+          const original=vocabulary.find(v=>v.id===pendingAction.id);
+          if(original){
+            if(selectedTopic!=='all'&&selectedTopic!==original.topic_id){
+              cardContext.current.selectedTopic=original.topic_id;setSelectedTopic(original.topic_id);
+            }
+            cardContext.current.currentId=original.id;setCurrentId(original.id);
+          }
+          return;
+        }
         const cur = deck.find(v => v.id === currentId);
         const fits = cur && (typeof mode === 'number' ? ratingOf(cur.id) === mode : mode !== 'sort' || ratingOf(cur.id) === 0);
         if (!fits) advance(null);
-      }, [ratingsLoaded, deck.length]);
+      }, [ratingsLoaded, deck.length, pendingAction?.id, pendingAction?.phase]);
 
       // The card moves on at once; if the save fails (no signal, signed out) it goes back where it was and we say so
       const NOT_SAVED = "⚠️ Not saved (no connection?). That card is back as it was; try again.";
-      const sortInto = async (ratingId) => {
+      const sortInto = async (ratingId,reservation=null) => {
         if (!current || !user) return;
         const id = current.id, prev = ratingOf(id);
         if(restrictedRatings){
-          if(restrictedBusy.current||!cardContext.current)return;
-          restrictedBusy.current=true;
-          const origin=cardContext.current;
+          const pending=cardContext.current?.pendingAction;
+          const exactRetry=pending&&!pending.guard&&pending.id===id&&pending.rating===ratingId;
+          if(pending&&!exactRetry){
+            if(reservation&&restrictedBusy.current===reservation)restrictedBusy.current=null;
+            setNote('Retry the original rating before choosing a different bucket.');return;
+          }
+          if(!reservation&&(!canInteract()||cardContext.current.currentId!==id||!cardContext.current.isFlipped&&!exactRetry))return;
+          const action=reservation||{origin:{...cardContext.current},selection:selectionEpoch.current};
+          if(reservation&&restrictedBusy.current!==action)return;
+          restrictedBusy.current=action;
           try{
+            if(!sameRestrictedScope(action.origin)||selectionEpoch.current!==action.selection||cardContext.current.currentId!==id)return;
+            setNote('Saving rating…');
             const confirmed=await onRate(id,ratingId,undefined,bucketRefs.current[ratingId]);
             const live=cardContext.current;
-            if(!confirmed?.event||!live?.restrictedRatings||live.userId!==origin.userId||
-               live.languageCode!==origin.languageCode)return;
-            setLast({id,prev:confirmed.event.originalState?.rating||0,
+            if(restrictedBusy.current!==action||!sameRestrictedScope(action.origin))return;
+            if(!confirmed?.event||!Number.isSafeInteger(confirmed.current?.version)||!Number.isSafeInteger(confirmed.event.revision)){
+              setNote('Rating not confirmed. That card has not moved.');return;
+            }
+            rememberLast({id,prev:confirmed.event.originalState?.rating||0,
               guard:{version:confirmed.current.version,revision:confirmed.event.revision}});
-            if(live.currentId===id&&live.mode===origin.mode&&live.selectedTopic===origin.selectedTopic)
+            if(selectionEpoch.current===action.selection&&live.currentId===id&&live.mode===action.origin.mode&&live.selectedTopic===action.origin.selectedTopic)
               advance(id,{[id]:ratingId});
             setNote('Rating confirmed.');
-          }finally{restrictedBusy.current=false;}
+          }catch(_){
+            if(sameRestrictedScope(action.origin))setNote('Rating not confirmed. That card has not moved.');
+          }finally{if(restrictedBusy.current===action)restrictedBusy.current=null;}
           return;
         }
         setLocal(l => ({ ...l, [id]: ratingId }));
@@ -8155,18 +8244,29 @@
         });
       };
       const undo = async (initiator) => {
-        if (!last) return;
-        const { id, prev } = last;
+        const pending=restrictedRatings?cardContext.current?.pendingAction:null;
+        if(pending&&!pending.guard){setNote('Confirm the original rating before using Undo.');return;}
+        const previous=pending?{id:pending.id,prev:pending.rating||0,guard:pending.guard}:restrictedRatings?lastRef.current:last;
+        if (!previous) return;
+        const { id, prev } = previous;
         if(restrictedRatings){
-          if(restrictedBusy.current||!last.guard||!cardContext.current)return;
-          restrictedBusy.current=true;
+          if(!canInteract()||!previous.guard||!cardContext.current)return;
+          const action={origin:{...cardContext.current},selection:selectionEpoch.current};
+          restrictedBusy.current=action;
           try{
+            setNote('Confirming undo…');
             const origin=initiator||undoButton.current;
-            const confirmed=await (prev?onRate(id,prev,last.guard,origin):onClearRating(id,last.guard,origin));
-            if(confirmed?.event&&cardContext.current){
-              setLast(null);setIsFlipped(false);setCurrentId(id);setNote('Undo confirmed.');
+            const confirmed=await (prev?onRate(id,prev,previous.guard,origin):onClearRating(id,previous.guard,origin));
+            if(restrictedBusy.current!==action||!sameRestrictedScope(action.origin))return;
+            if(confirmed?.event&&Number.isSafeInteger(confirmed.current?.version)&&Number.isSafeInteger(confirmed.event.revision)&&selectionEpoch.current===action.selection){
+              rememberLast(null);cardContext.current.currentId=id;cardContext.current.isFlipped=false;++selectionEpoch.current;
+              setIsFlipped(false);setCurrentId(id);setNote('Undo confirmed.');
+            }else{
+              setNote('Undo not confirmed. The saved rating is still shown.');
             }
-          }finally{restrictedBusy.current=false;}
+          }catch(_){
+            if(sameRestrictedScope(action.origin))setNote('Undo not confirmed. The saved rating is still shown.');
+          }finally{if(restrictedBusy.current===action)restrictedBusy.current=null;}
           return;
         }
         const now = ratingOf(id);
@@ -8179,6 +8279,11 @@
           setLocal(l => ({ ...l, [id]: now }));
           setNote(NOT_SAVED);
         });
+      };
+      const retryPending=()=>{
+        const pending=cardContext.current?.pendingAction;
+        if(!restrictedRatings||!pending||pending.phase==='saving'||!canInteract())return;
+        if(pending.guard)void undo();else void sortInto(pending.rating);
       };
 
       // ---------- drag ----------
@@ -8196,7 +8301,8 @@
         return best;
       };
       const onPointerDown = (e) => {
-        if (dropping) return;
+        if (dropping||!canInteract()) return;
+        if(renderPicture&&e.target.closest?.('button'))return;
         const box = e.currentTarget.getBoundingClientRect();
         // ox/oy: where the finger is on the card, so the card shrinks around the fingertip while dragging
         startRef.current = { x: e.clientX, y: e.clientY, moved: false, ox: e.clientX - box.left, oy: e.clientY - box.top };
@@ -8204,7 +8310,7 @@
       };
       const onPointerMove = (e) => {
         const s = startRef.current;
-        if (!s) return;
+        if (!s||!canInteract()) return;
         const dx = e.clientX - s.x, dy = e.clientY - s.y;
         if (!s.moved && Math.hypot(dx, dy) < 10) return;
         s.moved = true;
@@ -8220,10 +8326,15 @@
         const d = dragRef.current;
         dragRef.current = null;
         setDrag(null);
-        if (!s.moved) { setIsFlipped(f => !f); setNote(''); return; }
+        if(!canInteract())return;
+        if (!s.moved) { flipCard(); setNote(''); return; }
         if (d?.target) {
+          // Reserve before the animation timeout, so a second gesture or
+          // keyboard event cannot submit the old card while it is dropping.
+          const action=restrictedRatings?{origin:{...cardContext.current},selection:selectionEpoch.current}:null;
+          if(action)restrictedBusy.current=action;
           setDropping(d.target);
-          setTimeout(() => { setDropping(null); sortInto(d.target); }, 160);
+          dropTimer.current=setTimeout(() => { setDropping(null); void sortInto(d.target,action); }, 160);
         }
       };
 
@@ -8232,12 +8343,13 @@
       const keyRef = React.useRef(null);
       keyRef.current = (e) => {
         if (['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName) || kgModalOpen()) return;
-        if (e.key === ' ') { e.preventDefault(); setIsFlipped(f => !f); return; }
-        if (e.key === 'ArrowRight') { e.preventDefault(); advance(currentId); return; }
+        if(!canInteract())return;
+        if (e.key === ' ') { e.preventDefault(); flipCard(); return; }
+        if (e.key === 'ArrowRight') { e.preventDefault(); skipCard(); return; }
         if (e.key === 'u' || e.key === 'U') { e.preventDefault(); undo(); return; }
         const num = parseInt(e.key);
         if (num >= 1 && num <= 5 && user) {
-          if (isFlipped) sortInto(num); else setNote('Flip the card first (Space), then sort it.');
+          if (restrictedRatings?cardContext.current.isFlipped:isFlipped) sortInto(num); else setNote('Flip the card first (Space), then sort it.');
         }
       };
       useEffect(() => {
@@ -8257,7 +8369,7 @@
       return (
         <div className="max-w-2xl mx-auto p-4">
           <div className="bg-white rounded-2xl shadow-lg p-4 mb-4 space-y-3">
-            <select value={selectedTopic} onChange={(e) => setSelectedTopic(e.target.value)} className="w-full px-4 py-2 border rounded-xl font-medium">
+            <select aria-label="Card topic" value={selectedTopic} onChange={(e) => chooseTopic(e.target.value)} className="w-full px-4 py-2 border rounded-xl font-medium">
               <option value="all">All topics ({vocabulary.length} words)</option>
               {topics.map(t => {
                 const count = vocabulary.filter(v => v.topic_id === t.id).length;
@@ -8266,9 +8378,9 @@
               })}
             </select>
             <div className="flex flex-wrap items-center gap-2 text-sm">
-              <button onClick={() => setMode('sort')}
+              <button onClick={() => chooseMode('sort')}
                 className={`px-3 py-1.5 rounded-full font-medium ${mode === 'sort' ? 'bg-jade-600 text-white' : 'bg-gray-100 text-gray-600'}`}>📥 To sort ({counts[0]})</button>
-              <button onClick={() => setMode('mix')}
+              <button onClick={() => chooseMode('mix')}
                 className={`px-3 py-1.5 rounded-full font-medium ${mode === 'mix' ? 'bg-purple-500 text-white' : 'bg-gray-100 text-gray-600'}`}>🎲 Mix</button>
               {modeRating && <span className={`px-3 py-1.5 rounded-full font-medium text-white ${modeRating.color}`}>Studying {modeRating.emoji} {modeRating.description} ({counts[mode]})</span>}
               {last && <button ref={undoButton} onClick={e=>undo(e.currentTarget)} className="ml-auto px-3 py-1.5 rounded-full bg-gray-100 text-gray-600 font-medium" title="Undo (U)">↶ Undo</button>}
@@ -8278,12 +8390,12 @@
           {!current ? (
             <div className="bg-white rounded-3xl shadow p-10 text-center text-gray-500 mb-4">
               {!deck.length ? 'No words in this topic.'
-                : modeRating ? <>Nothing in {modeRating.emoji} {modeRating.description} yet. <button onClick={() => setMode('sort')} className="text-jade-700 font-semibold underline">Back to sorting</button></>
+                : modeRating ? <>Nothing in {modeRating.emoji} {modeRating.description} yet. <button onClick={() => chooseMode('sort')} className="text-jade-700 font-semibold underline">Back to sorting</button></>
                 : 'Nothing to show.'}
             </div>
           ) : (
             <>
-              <div className={`flip-card ${isFlipped ? 'flipped' : ''} cursor-pointer mb-3 select-none relative z-10`} style={cardStyle}
+              <div data-card-id={current.id} className={`flip-card ${isFlipped ? 'flipped' : ''} cursor-pointer mb-3 select-none relative z-10`} style={cardStyle}
                 onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={() => { startRef.current = null; dragRef.current = null; setDrag(null); }}>
                 <div className="flip-card-inner relative" style={{ minHeight: '300px' }}>
                   <div className="flip-card-front absolute inset-0 bg-white rounded-3xl shadow-xl p-8 flex flex-col items-center justify-center">
@@ -8299,7 +8411,7 @@
                     <div className="w-32 h-32 mb-4 flex items-center justify-center">
                       {current.extra_data?.colorCode ? (
                         <div className="w-24 h-24 rounded-xl shadow-lg" style={{ backgroundColor: current.extra_data.colorCode }} />
-                      ) : (
+                      ) : renderPicture ? renderPicture(current) : (
                         <ProtectedWordImage item={current} topicId={current.topic_id} languageCode={languageCode} alt="" draggable="false" className="max-w-full max-h-full object-contain pointer-events-none" />
                       )}
                     </div>
@@ -8309,9 +8421,9 @@
                 </div>
               </div>
               <div className="flex justify-center items-center gap-3 mb-3">
-                <SpeakButton text={current.translation?.native_text} lang={languageCode} slow size="lg" resource={wordAudioResource(current, languageCode)} />
-                <FlagButton onClick={() => setFlagCard(current)} />
-                <button onClick={() => advance(current.id)} className="px-4 py-2 bg-gray-100 rounded-full text-sm font-medium text-gray-600 hover:bg-gray-200">Skip → <span className="hidden sm:inline text-gray-400 text-xs">(→)</span></button>
+                {renderSpeaker ? renderSpeaker(current) : <SpeakButton text={current.translation?.native_text} lang={languageCode} slow size="lg" resource={wordAudioResource(current, languageCode)} />}
+                <FlagButton onClick={() => {if(canNavigate())setFlagCard(current);}} />
+                <button onClick={skipCard} className="px-4 py-2 bg-gray-100 rounded-full text-sm font-medium text-gray-600 hover:bg-gray-200">Skip → <span className="hidden sm:inline text-gray-400 text-xs">(→)</span></button>
               </div>
             </>
           )}
@@ -8322,9 +8434,14 @@
               <div className={`w-full text-center text-sm font-semibold rounded-full py-1.5 ${drag.target ? `${getRatingById(drag.target).color} text-white` : 'bg-gray-100 text-gray-500'}`}>
                 {drag.target ? `Drop in: ${getRatingById(drag.target).emoji} ${getRatingById(drag.target).description}` : 'Drag down to a bucket'}
               </div>
-            ) : note ? <div className="text-center text-sm text-gray-500">{note}</div> : null}
+            ) : restrictedRatings&&pendingAction ? <div className="text-center text-sm text-gray-500">
+              {note&&<div>{note}</div>}
+              <button type="button" disabled={pendingAction.phase==='saving'||!canInteract()} onClick={retryPending}
+                className="text-jade-700 font-semibold underline disabled:opacity-50">Retry original rating</button>
+            </div> : note ? <div className="text-center text-sm text-gray-500">{note}</div> : null}
           </div>
-          {flagCard && <FlagModal item={flagCard} languageCode={languageCode} onClose={() => setFlagCard(null)} />}
+          {flagCard && (renderReport ? renderReport({word:flagCard,onClose:()=>setFlagCard(null)}) :
+            <FlagModal item={flagCard} languageCode={languageCode} onClose={() => setFlagCard(null)} />)}
 
           {user ? (
             <div className="grid grid-cols-5 gap-2">
@@ -8332,7 +8449,7 @@
                 const r = getRatingById(id);
                 const hot = drag?.target === id || dropping === id;
                 return (
-                  <button key={id} ref={el => { bucketRefs.current[id] = el; }} onClick={() => setMode(id)} title={`${r.label}: tap to study these cards`}
+                  <button key={id} ref={el => { bucketRefs.current[id] = el; }} onClick={() => chooseMode(id)} title={`${r.label}: tap to study these cards`}
                     className={`rounded-2xl border-2 py-3 px-1 text-center transition-all ${hot ? `${r.color} text-white border-transparent scale-110 shadow-lg` : mode === id ? 'bg-white border-gray-400' : 'bg-white border-gray-200'}`}>
                     <div className="text-2xl leading-none">{r.emoji}</div>
                     <div className="text-lg font-bold mt-1">{counts[id]}</div>
@@ -9568,7 +9685,10 @@
       // The existing OL1B state/receipt projections do not echo UID or word.
       // Pin each POST to the verified owner's bearer, rather than allow a
       // mutable SDK client to select a different account during dispatch.
-      const name = operation === 'state' ? 'kg_chart_ol1b_progress_state' :
+      const name = operation === 'cards-state' ? 'kg_chart_ol2_cards_rating_state' :
+        operation === 'cards-save' ? 'kg_chart_ol2_save_card_rating' :
+        operation === 'cards-topic' ? 'kg_chart_ol2_my_chart_topic' :
+        operation === 'state' ? 'kg_chart_ol1b_progress_state' :
         operation === 'save' ? 'kg_chart_ol1b_save_progress' :
         operation === 'flag' && KG_OL2_ONLINE_FLAGS_ENABLED ? 'kg_chart_ol1b_submit_flags' :
         operation === 'quiz' && KG_OL2_ONLINE_QUIZ_ENABLED ? 'kg_chart_ol1b_save_quiz' : null;
@@ -9617,7 +9737,8 @@
             check();
             if (done) break;
             size+=value.byteLength;
-            if (size>8192) ol2RatingReject();
+            const limit=operation==='cards-topic'?2097152:operation==='cards-state'?131072:8192;
+            if (size>limit) ol2RatingReject();
             raw+=decoder.decode(value,{stream:true});
           }
           raw+=decoder.decode();
@@ -9711,84 +9832,291 @@
       </section>;
     }
     // P6B: the restricted Cards tab uses only a current parsed lesson.
-    function OL2LessonCards({view,canPractice,fontClass}) {
-      const [direction,setDirection]=useState('native-to-english');
-      const [display,setDisplay]=useState(null);
+    // C2: transport only. FlashcardView remains the one Cards UI and algorithm.
+    function ol2CardsRatingState(value,view,ids) {
+      if (!ol2ChartKeys(value,['contract','scope','owner_id','permission_revision','language_code','ratings']) ||
+          value.contract!==1 || value.scope!=='cards' || value.owner_id!==view.owner ||
+          value.permission_revision!==view.catalog.permission_revision || value.language_code!==view.language ||
+          !ol2ChartList(value.ratings,200,r=>ol2ChartKeys(r,['vocabulary_id','record_version','value']) && ol2ChartUuid(r.vocabulary_id)) ||
+          !ol2ChartSameSet(value.ratings.map(r=>r.vocabulary_id),ids)) ol2RatingReject();
+      const records={};
+      for(const row of value.ratings){
+        const saved=row.value;
+        if(!ol2RatingVersion(row.record_version) || !(saved===null ||
+            ol2ChartKeys(saved,['rating','review_count','last_reviewed_at','next_review_at']) && ol2RatingValue(saved.rating) &&
+            (saved.review_count===null || Number.isSafeInteger(saved.review_count)&&saved.review_count>=0) &&
+            ol2RatingTime(saved.last_reviewed_at)&&ol2RatingTime(saved.next_review_at)))ol2RatingReject();
+        records[row.vocabulary_id]={version:row.record_version,rating:saved?.rating??null};
+      }
+      return records;
+    }
+    function ol2CardsRatingAck(value,view,request) {
+      if (!ol2ChartKeys(value,['contract','scope','owner_id','permission_revision','event_id','vocabulary_id','language_code','record_version','saved']) ||
+          value.contract!==1 || value.scope!=='cards' || value.owner_id!==view.owner ||
+          value.vocabulary_id!==request.p_vocabulary || value.language_code!==view.language) ol2RatingReject();
+      ol2RatingAck({contract:value.contract,event_id:value.event_id,permission_revision:value.permission_revision,
+        record_version:value.record_version,saved:value.saved},request);
+      return value;
+    }
+    const ol2CardsHint=(word,language)=>{
+      if(word.devanagari && word.devanagari!==word.native_text)return word.devanagari;
+      const converter=getConverter(language),source=converter?.usePronunciation?word.pinyin:word.native_text;
+      const value=source&&converter?convertToHint(source,language):'';
+      return value&&value!==word.native_text?value:(word.pinyin||'');
+    };
+    const ol2CardsTopicIcon=id=>({colours:'🎨',animals:'🐾',food:'🍎',vegetables:'🥦',fruits:'🍇',transportation:'🚗',family:'👪',days_of_week:'📅'}[id]||'📚');
+    function OL2OriginalCards({view,verified,controller,voice,audioEnabled}) {
+      const live=React.useRef(null);
+      live.current={view,verified,controller,voice,audioEnabled};
       const session=React.useRef(null);
-      React.useLayoutEffect(()=>{
-        let live=true;
-        let practice=null;
-        session.current=null;
-        setDisplay(null);
-        const valid=target=>live&&target===view&&canPractice(target);
-        if(valid(view)){
-          // The module is lazy: gate-off, Chart-only and original routes never load it.
-          import(new URL('./js/kg-ol2-card-practice.mjs',document.baseURI).href).then(({createLessonPractice})=>{
-            if(!valid(view))return;
-            practice=createLessonPractice(view,valid,direction);
-            if(!practice){setDisplay({view,direction,unavailable:true});return;}
-            session.current=practice;
-            const card=practice.read();
-            if(valid(view))setDisplay({view,direction,card});
-          }).catch(()=>{
-            if(valid(view))setDisplay({view,direction,unavailable:true});
-          });
+      if(!session.current)session.current={epoch:0,ready:false,abort:null,pool:null,records:{},pending:null,
+        media:{image:null,audio:null},mediaVersion:0,activeWord:null,reports:new Map(),reportResults:new Map(),generation:0};
+      const s=session.current;
+      const [,render]=useState(0),[reload,setReload]=useState(0);
+      const [phase,setPhase]=useState('loading'),[notice,setNotice]=useState('');
+      const current=epoch=>live.current.verified && s.epoch===epoch && !s.abort?.signal.aborted &&
+        live.current.controller.canPracticeCards(live.current.view);
+      const ready=()=>s.ready&&current(s.epoch);
+      const update=()=>render(n=>n+1);
+      const release=entry=>{
+        if(!entry)return;
+        entry.abort.abort();
+        if(entry.element){entry.element.pause();entry.element.removeAttribute('src');entry.element.load();entry.element=null;}
+        if(entry.url){URL.revokeObjectURL(entry.url);entry.url=null;}
+      };
+      const clearMedia=()=>{for(const kind of ['image','audio']){release(s.media[kind]);s.media[kind]=null;}};
+      const rpc=(operation,args,epoch,signal=s.abort.signal)=>ol2RatingRpc({client:supabase,
+        projectUrl:SUPABASE_URL,anonKey:SUPABASE_ANON_KEY,owner:live.current.view.owner,operation,args,signal,
+        check:()=>{if(!current(epoch))ol2RatingReject();}});
+      const readRatings=async(ids,epoch)=>{
+        const v=live.current.view,all={};
+        for(let offset=0;offset<ids.length;offset+=200){
+          const batch=ids.slice(offset,offset+200);
+          Object.assign(all,ol2CardsRatingState(await rpc('cards-state',{
+            p_expected_revision:v.catalog.permission_revision,p_language:v.language,p_words:batch},epoch),v,batch));
         }
-        return ()=>{
-          live=false;
-          practice?.close();
-          if(session.current===practice)session.current=null;
-        };
-      },[view,canPractice,direction]);
-      const current=canPractice(view)&&display?.view===view&&display.direction===direction?display:null;
-      const card=current?.card;
-      const change=(action,...args)=>{
-        const active=session.current;
-        if(!current||!card||!active||!canPractice(view))return;
-        const updated=active[action](...args);
-        if(canPractice(view)&&active===session.current)setDisplay({view,direction,card:updated});
+        return all;
       };
-      const chooseDirection=next=>{
-        if(!canPractice(view)||next===direction||!['native-to-english','english-to-native'].includes(next))return;
-        session.current?.close();
-        session.current=null;
-        setDisplay(null);
-        setDirection(next);
+      React.useLayoutEffect(()=>{
+        const epoch=++s.epoch;
+        s.ready=false;s.abort?.abort();clearMedia();s.abort=new AbortController();
+        if(s.pending?.phase==='saving')s.pending.phase='uncertain';
+        for(const [id,result] of s.reportResults)if(result.status==='saving')s.reportResults.set(id,{...result,status:'uncertain',
+          error:{message:'Report receipt was interrupted. Retry the original report after access is verified.'}});
+        if(!verified){setPhase('checking');return()=>{s.abort.abort();clearMedia();};}
+        setPhase('loading');
+        (async()=>{
+          try{
+            const topics=view.catalog.topics.filter(t=>t.language_code===view.language);
+            const lessons=[];
+            // Each assigned lesson is independently authorized. Never present a
+            // partial pool as All topics, or load an unassigned legacy table.
+            for(const topic of topics){
+              if(!current(epoch))ol2RatingReject();
+              const body=await rpc('cards-topic',{p_expected_revision:view.catalog.permission_revision,
+                p_language:view.language,p_topic:topic.topic_id},epoch);
+              lessons.push(ol2ChartParseLesson(body,view.owner,view.catalog,view.language,topic.topic_id));
+            }
+            const words=lessons.flatMap(lesson=>lesson.words);
+            if(words.length>20000 || !ol2ChartUnique(words.map(w=>w.id)))ol2RatingReject();
+            const records=await readRatings(words.map(w=>w.id),epoch);
+            if(!current(epoch))ol2RatingReject();
+            const fingerprint=JSON.stringify(lessons);
+            if(!s.pool || s.pool.fingerprint!==fingerprint){
+              ++s.generation;
+              s.pool={fingerprint,byId:new Map(words.map(w=>[w.id,w])),
+                topics:topics.map(t=>({id:t.topic_id,icon:ol2CardsTopicIcon(t.topic_id),locked:false,
+                  translation:{title_native:t.title_native}})),
+                vocabulary:words.map(w=>({id:w.id,topic_id:w.topic_id,display_text:w.english_text,
+                  translation:{native_text:w.native_text,devanagari:ol2CardsHint(w,view.language)},
+                  extra_data:w.topic_id==='colours'&&Object.hasOwn(COLOUR_HEX,w.english_text)?{colorCode:COLOUR_HEX[w.english_text]}:{}}))};
+            }
+            s.records=records;s.ready=true;setPhase('ready');
+            setNotice(s.pending?'A rating is waiting for confirmation. Use the same rating or Undo action to retry its original save.':'');
+            update();
+          }catch(error){
+            if(!current(epoch))return;
+            s.ready=false;setPhase('error');
+            setNotice('Cards could not verify all assigned words and saved ratings. Refresh Cards to try again.');
+          }
+        })();
+        return()=>{s.ready=false;s.abort.abort();clearMedia();};
+      },[view,verified,reload]);
+      useEffect(()=>()=>{++s.epoch;s.ready=false;s.abort?.abort();clearMedia();s.reports.clear();s.reportResults.clear();},[]);
+      const saveRating=async(id,rating,guard)=>{
+        if(!ready() || !s.pool?.byId.has(id) || !Object.hasOwn(s.records,id) || !ol2RatingValue(rating))return null;
+        const epoch=s.epoch,v=live.current.view,baseline=s.records[id];
+        if(s.pending){
+          if(s.pending.phase==='saving' || s.pending.request.p_vocabulary!==id || s.pending.request.p_rating!==rating ||
+              JSON.stringify(s.pending.guard)!==JSON.stringify(guard||null)){
+            setNotice('The original rating is still unconfirmed. Retry the same action before saving another rating.');return null;
+          }
+        }else{
+          if(guard && (guard.revision!==v.catalog.permission_revision || guard.version!==baseline.version)){
+            setNotice('Undo is no longer current. Refresh Cards to read the latest saved rating.');return null;
+          }
+          if(baseline.version>=OL2_CHART_MAX_REVISION)return null;
+          s.pending={phase:'draft',guard:guard||null,originalState:{rating:baseline.rating},
+            request:Object.freeze({p_expected_revision:v.catalog.permission_revision,p_event_id:crypto.randomUUID(),
+              p_expected_version:baseline.version,p_language:v.language,p_vocabulary:id,p_rating:rating})};
+        }
+        const pending=s.pending;pending.phase='saving';setNotice('');update();
+        try{
+          const ack=ol2CardsRatingAck(await rpc('cards-save',pending.request,epoch),v,pending.request);
+          // An immutable receipt proves the event, not the latest row. A later
+          // edit must never be used as the guard for undoing this event.
+          const latest=await readRatings([id],epoch);
+          if(!current(epoch) || s.pending!==pending)return null;
+          s.records={...s.records,...latest};s.pending=null;
+          if(latest[id].version!==ack.record_version || latest[id].rating!==rating){
+            // Keep the original card in place until the learner explicitly
+            // refreshes. Clearing the pending action while still ready would
+            // let the unsorted-deck effect silently advance this stale save.
+            s.ready=false;clearMedia();setPhase('error');update();
+            setNotice('The rating changed again. Refresh Cards to read the latest saved value; this earlier action cannot be undone.');return null;
+          }
+          update();
+          setNotice('');
+          return {event:{revision:ack.permission_revision,originalState:pending.originalState},current:{version:ack.record_version}};
+        }catch(error){
+          if(!current(epoch) || s.pending!==pending)return null;
+          if(['rating-denied','rating-conflict'].includes(error?.message)){
+            // Do not rebase or replace a conflicting immutable request.
+            s.pending=null;s.ready=false;setPhase('error');
+            setNotice('The rating was not confirmed because access or saved data changed. Refresh Cards before continuing.');
+            controller.refresh(v);
+          }else{
+            pending.phase='uncertain';
+            setNotice('Rating not confirmed; it may already be saved. Use the same rating or Undo action to retry the original save.');
+          }
+          return null;
+        }
       };
-      return <section data-ol2-lesson-cards aria-label="Lesson flashcards" className="max-w-2xl mx-auto p-4">
-        <div className="bg-white rounded-2xl shadow-lg p-4 mb-4 space-y-3">
-          <h2 className="font-semibold text-gray-800">Cards</h2>
-          <label className="block text-sm font-medium">Practice direction
-            <select aria-label="Practice direction" value={direction} onChange={e=>chooseDirection(e.target.value)}
-              className="block w-full min-h-[44px] px-4 py-2 border rounded-xl">
-              <option value="native-to-english">Selected language → English</option>
-              <option value="english-to-native">English → selected language</option>
-            </select>
-          </label>
-          <p className="text-sm text-gray-500">Practise this assigned lesson. Nothing is rated or saved.</p>
-        </div>
-        {current?.unavailable ? <p role="alert">Cards are unavailable. Return to Chart and try again.</p>:
-          !card ? <p role="status">Preparing lesson cards…</p>:
-          card.kind==='empty'?<p role="status" className="bg-white rounded-3xl shadow p-10 text-center">No complete translated words in this lesson.</p>:
-          <>
-            <p role="status" data-ol2-card-position className="text-center text-sm text-gray-600 mb-3">Card {card.position} of {card.count}</p>
-            <button type="button" data-ol2-card-face aria-label={card.flipped?'Show prompt':'Reveal answer'}
-              onClick={()=>change('flip')} className={'block w-full min-h-[300px] rounded-3xl shadow-xl p-8 text-center break-words focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-jade-600 '+(card.flipped?'bg-gradient-to-br from-jade-50 to-white':'bg-white')}>
-              <span className={'block text-4xl font-bold text-gray-800 mb-4 '+(card.face==='native'?fontClass:'font-body')}>{card.text}</span>
-              {card.hint && <span className="block text-2xl text-blue-600 font-devanagari mb-4">{card.hint}</span>}
-              <span className="block text-sm text-gray-500">{card.flipped?'Tap to show prompt':'Tap to reveal answer'}</span>
-            </button>
-            <div className="flex justify-center flex-wrap items-center gap-3 mt-4">
-              <button type="button" disabled={!card.hasPrevious} onClick={()=>change('move',-1)}
-                className="min-h-[44px] px-4 py-2 border bg-white rounded-full disabled:opacity-40">Previous card</button>
-              <button type="button" onClick={()=>change('restart')}
-                className="min-h-[44px] px-4 py-2 border bg-white rounded-full">Restart cards</button>
-              <button type="button" disabled={!card.hasNext} onClick={()=>change('move',1)}
-                className="min-h-[44px] px-4 py-2 bg-jade-600 text-white rounded-full disabled:opacity-40">Next card</button>
-            </div>
-          </>}
+      const mediaCurrent=entry=>ready()&&s.media[entry.kind]===entry&&s.activeWord===entry.word.id&&
+        !entry.abort.signal.aborted&&entry.epoch===s.epoch;
+      const mediaError=entry=>{
+        if(!mediaCurrent(entry))return;
+        release(entry);entry.state='unavailable';entry.playing=false;update();
+      };
+      const requestMedia=async(id,kind,slow=false)=>{
+        if(!ready() || !s.pool?.byId.has(id) || s.activeWord!==id ||
+            kind==='audio'&&!live.current.audioEnabled)return;
+        const previous=s.media[kind],voice=kind==='audio'?(live.current.voice||'f'):null;
+        if(previous?.word.id===id && previous.voice===voice && previous.slow===slow &&
+            kind==='audio' && (previous.state==='loading'||previous.playing)){
+          release(previous);s.media.audio=null;update();return;
+        }
+        if(previous?.word.id===id && previous.voice===voice && previous.state==='loading' && kind==='image')return;
+        if(previous?.word.id===id && previous.voice===voice && previous.state==='ready'){
+          if(kind==='image')return;
+          previous.slow=slow;previous.element?.pause();
+          if(previous.element){previous.element.currentTime=0;previous.element.playbackRate=slow?0.7:1;previous.element.play().catch(()=>mediaError(previous));}
+          update();return;
+        }
+        release(previous);
+        const word=s.pool.byId.get(id),entry={word,kind,voice,slow,epoch:s.epoch,state:'loading',
+          abort:new AbortController(),url:null,element:null,playing:false};
+        s.media[kind]=entry;update();
+        try{
+          const blob=await ol2ChartLoadMedia({client:supabase,projectUrl:SUPABASE_URL,anonKey:SUPABASE_ANON_KEY,
+            owner:live.current.view.owner,request:{permission_revision:live.current.view.catalog.permission_revision,
+              language_code:live.current.view.language,topic_id:word.topic_id,word_id:word.id,kind,voice},
+            signal:entry.abort.signal,check:()=>{if(!mediaCurrent(entry))ol2MediaUnavailable();}});
+          if(!mediaCurrent(entry))return;
+          entry.url=URL.createObjectURL(blob);entry.state='ready';update();
+        }catch(error){
+          if(!mediaCurrent(entry))return;
+          if(error?.message==='denied'){controller.refresh(live.current.view);return;}
+          mediaError(entry);
+        }
+      };
+      // Explicit Play is available even when automatic audio is disabled.
+      useEffect(()=>{
+        const audio=s.media.audio;
+        if(audio && (!audioEnabled || audio.voice!==(voice||'f'))){release(audio);s.media.audio=null;update();}
+      },[audioEnabled,voice]);
+      const bindAudio=(entry,element)=>{
+        if(!element)return;
+        if(!mediaCurrent(entry)){element.pause();element.removeAttribute('src');return;}
+        if(entry.element===element)return;
+        entry.element=element;element.playbackRate=entry.slow?0.7:1;
+        element.play().catch(()=>mediaError(entry));
+      };
+      const activeWord=word=>{
+        const id=word?.id||null;
+        if(s.activeWord===id)return;
+        clearMedia();++s.mediaVersion;s.activeWord=id;update();
+      };
+      const reportEditor=word=>{
+        const scope={ownerId:view.owner,languageCode:view.language,policy:{state:'restricted',revision:view.catalog.permission_revision}};
+        const reportCurrent=()=>ready()&&s.pool?.byId.has(word.id)&&s.activeWord===word.id;
+        const progress=draft=>s.reportResults.get(draft.submissionId)||{status:'pending',draft,confirmedCount:0,total:1};
+        const flow={scope,pending:[...s.reports.values()],progress,
+          busy:draft=>!!draft&&progress(draft).status==='saving',
+          author:rows=>{
+            if(!reportCurrent() || rows.length!==1)throw Error('Report access changed.');
+            const row=rows[0];
+            if(row.vocabulary_id!==word.id || row.language_code!==view.language || !FLAG_REASONS.some(r=>r.id===row.reason) ||
+                !ol2FlagText(row.notes||'',2000) || !ol2FlagText(row.suggestion||'',1000) || !ol2FlagText(row.shown_devanagari||'',10000))
+              throw Error('The report cannot be submitted with these fields.');
+            const flag=Object.freeze({id:crypto.randomUUID(),language_code:view.language,vocabulary_id:word.id,
+              reason:row.reason,notes:row.notes||null,shown_devanagari:row.shown_devanagari||null,suggestion:row.suggestion||null});
+            const draft=Object.freeze({submissionId:crypto.randomUUID(),ownerId:view.owner,languageCode:view.language,
+              revision:view.catalog.permission_revision,flags:Object.freeze([flag]),createdAt:new Date().toISOString()});
+            s.reports.set(draft.submissionId,draft);update();return{draft,retained:true};
+          },
+          retry:async draft=>{
+            if(!reportCurrent() || flow.busy(draft) || s.reports.get(draft.submissionId)!==draft)return;
+            const epoch=s.epoch,request={p_expected_revision:draft.revision,p_event_id:draft.submissionId,p_flags:draft.flags};
+            s.reportResults.set(draft.submissionId,{status:'saving',draft,confirmedCount:0,total:1});update();
+            try{
+              ol2FlagAck(await rpc('flag',request,epoch),request);
+              if(!current(epoch))return;
+              s.reportResults.set(draft.submissionId,{status:'saved',draft,confirmedCount:1,total:1});
+            }catch(error){
+              if(!current(epoch))return;
+              s.reportResults.set(draft.submissionId,{status:'uncertain',draft,confirmedCount:0,total:1,
+                error:{message:'Report not confirmed. Retry its original contents to confirm receipt.'}});
+              if(['rating-denied','rating-conflict'].includes(error?.message))controller.refresh(live.current.view);
+            }finally{if(current(epoch))update();}
+          },
+          download:draft=>{
+            const url=URL.createObjectURL(new Blob([JSON.stringify({contract:'kg-ol2-flag-recovery-v1',draft},null,2)],{type:'application/json'}));
+            const link=document.createElement('a');link.href=url;link.download='kg-cards-pending-report.json';link.click();
+            setTimeout(()=>URL.revokeObjectURL(url),1000);
+          }};
+        return{flow,original:scope,valid:reportCurrent(),suspended:!ready(),restricted:true,legacy:false,current:reportCurrent,canRestoreFocus:reportCurrent};
+      };
+      const pool=s.pool;
+      return <section data-ol2-original-cards data-cards-phase={phase} aria-label="Cards">
+        {verified&&phase==='loading'&&<p role="status" className="text-center text-gray-500 py-8">Loading assigned words and saved ratings…</p>}
+        {verified&&notice&&<p role={phase==='error'?'alert':'status'} className="text-sm text-gray-700 mb-3">{notice}</p>}
+        {verified&&phase==='error'&&<button type="button" onClick={()=>setReload(n=>n+1)} className="px-4 py-2 rounded-xl bg-gray-100">Refresh Cards</button>}
+        {pool&&<div hidden={!ready()}>
+          <FlashcardView key={s.generation} topics={pool.topics} vocabulary={pool.vocabulary} ratings={s.records}
+            ratingsLoaded={ready()} onRate={saveRating} onClearRating={(id,guard)=>saveRating(id,null,guard)}
+            languageCode={view.language} user={{id:view.owner}} restrictedRatings
+            storageKey={'kg_chart_cards:'+view.owner+':'+view.language} interactionCurrent={ready} onActiveWordChange={activeWord}
+            pendingAction={s.pending?{id:s.pending.request.p_vocabulary,rating:s.pending.request.p_rating,guard:s.pending.guard,phase:s.pending.phase}:null}
+            renderPicture={word=><OL2ChartPicture key={s.mediaVersion} cardPicture word={pool.byId.get(word.id)} view={view} automatic={ready()}
+              entry={s.media.image?.word.id===word.id?s.media.image:null} onRequest={()=>requestMedia(word.id,'image')} onError={mediaError}/>}
+            renderSpeaker={word=>{
+              const raw=pool.byId.get(word.id),entry=s.media.audio?.word.id===word.id?s.media.audio:null;
+              return <><OL2ChartSpeaker word={raw} audio={entry} enabled={ready()&&audioEnabled} voice={voice||'f'} large
+                onPlay={slow=>requestMedia(word.id,'audio',slow)} onBind={bindAudio} onError={mediaError} onPlayback={()=>{}}/>
+                {entry?.state==='ready'&&<audio key={entry.url} src={entry.url} className="sr-only" aria-label={'Pronunciation for '+raw.native_text}
+                  ref={element=>bindAudio(entry,element)} onError={()=>mediaError(entry)}
+                  onPlay={()=>{if(mediaCurrent(entry)){entry.playing=true;update();}}}
+                  onPause={()=>{if(mediaCurrent(entry)){entry.playing=false;update();}}}
+                  onEnded={()=>{if(mediaCurrent(entry)){entry.playing=false;update();}}}/>}
+                {entry?.state==='unavailable'&&<span role="status" className="sr-only">Audio unavailable. Tap the speaker to retry.</span>}
+              </>;
+            }}
+            renderReport={({word,onClose})=><FlagModal item={word} languageCode={view.language} onClose={onClose} editor={reportEditor(word)}/>}/>
+        </div>}
       </section>;
     }
+
     // Adapter: the original autoplay hook and both original controls are used
     // without mounting any legacy loader or handing a restricted word to KGAudio.
     function OL2ChartAutoplay({view,controller,enabled,voice,children}) {
@@ -9809,6 +10137,7 @@
       const logout = useContext(OL2LogoutContext);
       const owner = user?.id;
       const controller = React.useRef(null);
+      const cardsMount = React.useRef(null);
       const quizFocusRequest = React.useRef(null);
       const quizStartRef = React.useRef(null);
       const quizQuestionRef = React.useRef(null);
@@ -10034,7 +10363,7 @@
         const actionCurrent = view => authCurrent() && reachable() && c.view === view &&
           view.state === 'ready' && view.catalog === catalog;
         c.canPracticeCards = view => KG_OL2_ONLINE_CARDS_ENABLED && cardsGrant &&
-          actionCurrent(view) && view.cardsAllowed===true && !view.loading && !!view.lesson;
+          actionCurrent(view) && view.cardsAllowed===true && !view.loading && !!view.language;
         // Only exact current, positively authorized lesson data can enter this
         // quiz. No legacy quiz engine or persistence is mounted here.
         const quizCurrent = (view,entry) => KG_OL2_ONLINE_QUIZ_ENABLED &&
@@ -10752,6 +11081,15 @@
       const colourFor = w => selected?.topic==='colours' && Object.hasOwn(COLOUR_HEX,w.english_text) ? COLOUR_HEX[w.english_text] : null;
       const activeTab=selected?.quizAllowed && (activeQuiz||tabChoice==='quiz')?'quiz':
         selected?.cardsAllowed && tabChoice==='flashcard'?'flashcard':'chart';
+      // Keep original Cards state mounted but hidden through a routine access
+      // renewal. It cannot interact or retain media until the new complete
+      // authorized pool and rating state have both been verified.
+      if(!view || ['blocked','legacy'].includes(view.state) || tabChoice!=='flashcard')cardsMount.current=null;
+      else if(selected){
+        cardsMount.current=selected.cardsAllowed&&selected.language?{
+          key:JSON.stringify([owner,authGeneration,selected.language,selected.catalog.permission_revision]),view:selected}:null;
+      }
+      const retainedCards=cardsMount.current;
       const flagMode=KG_OL2_ONLINE_FLAGS_ENABLED && flagChoice===selected && activeTab==='chart';
       const detail=detailChoice?.view===selected && !flagMode && activeTab==='chart' && lesson?.words.includes(detailChoice.word)?detailChoice.word:null;
       const automaticPictures=KG_OL2_ONLINE_MEDIA_ENABLED && !!lesson && selected.topic!=='colours' && lesson.words.length<=OL2_GALLERY_MAX_WORDS;
@@ -10840,24 +11178,25 @@
             onViewChange={selectTab} onLanguageChange={lang=>{if(selected)c?.pickLanguage(selected,lang);}}
             onlineChart={{settings,settingsAttention:['error','uncertain'].includes(activePrefs?.phase),
               onRefresh:()=>c?.refresh(view),onSignOut:()=>{if(isCurrentAuth(owner,authGeneration))logout?.request(owner);}}} />
-          {selected && assignedNav.length > 0 && (
+          {selected && activeTab!=='flashcard' && assignedNav.length > 0 && (
             <div data-ol2-assigned-topic-nav role="navigation" aria-label="Assigned lessons">
               <TopicNav topics={assignedNav} activeTopic={selected.topic} showEnglish={showEnglish} onSelect={id=>c?.pickTopic(selected,id)} />
             </div>
           )}
-          <main className="max-w-7xl mx-auto px-4 py-6">
+          <main className={activeTab==='flashcard'?'pb-8':'max-w-7xl mx-auto px-4 py-6'}>
             {!view || view.state === 'checking' ? <p role="status">Verifying online Chart access…</p> :
               view.state === 'blocked' ? <p role="alert" className="bg-white rounded-xl border border-gray-200 p-4">{view.message}</p> :
               <>
                 {selected.catalog.languages.length===0 && <p role="status">No assigned languages are available.</p>}
                     {/* Native picker remains keyboard/screen-reader accessible; the original horizontal bar is the primary UI. */}
+                    {activeTab!=='flashcard'&&<>
                     <label htmlFor="ol2-chart-topic" className="sr-only">Assigned topic</label>
                     <select id="ol2-chart-topic" aria-label="Assigned topic" value={selected.topic || ''}
                       className="sr-only focus:not-sr-only focus:border focus:rounded-lg focus:p-2"
                       onChange={e => c.pickTopic(selected,e.target.value)}>
                       <option value="" disabled>Choose a topic</option>
                       {choices.map(t => <option key={t.topic_id} value={t.topic_id}>{t.title_native || t.topic_id}</option>)}
-                    </select>
+                    </select></>}
                     {choices.length === 0 && <p role="status" className="text-sm">No available assigned topics for this language.</p>}
 
                 {KG_OL2_ONLINE_RATING_ENABLED && selected.ratingNotice && <p role="status" className="text-sm text-gray-700">{selected.ratingNotice}</p>}
@@ -10925,9 +11264,7 @@
                     </button>}
                   </section>}
 
-                {selected.cardsAllowed && activeTab==='flashcard' && lesson && !selected.loading &&
-                  <OL2LessonCards view={selected} canPractice={c.canPracticeCards} fontClass={fontClass}/>}
-                {!selected.loading && !lesson && choices.length > 0 &&
+                {activeTab!=='flashcard' && !selected.loading && !lesson && choices.length > 0 &&
                   <div className="flex items-center justify-center h-64"><p className="text-gray-500">Select a topic to view vocabulary</p></div>}
                 {lesson && activeTab==='chart' && !activeQuiz && <OL2ChartAutoplay view={selected} controller={c}
                   enabled={KG_OL2_ONLINE_MEDIA_ENABLED&&(!showAudioPrefs||prefPlayback)} voice={preferredVoice}>
@@ -11052,6 +11389,11 @@
                 </section>}
                 </OL2ChartAutoplay>}
               </>}
+            {retainedCards&&<div hidden={!selected||activeTab!=='flashcard'}>
+              <OL2OriginalCards key={retainedCards.key} view={retainedCards.view} controller={c}
+                verified={selected===retainedCards.view&&activeTab==='flashcard'&&!selected.loading}
+                voice={preferredVoice} audioEnabled={!showAudioPrefs||prefPlayback}/>
+            </div>}
           </main>
         </div>
       );
