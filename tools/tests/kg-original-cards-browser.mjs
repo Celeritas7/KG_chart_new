@@ -56,7 +56,7 @@ export function installOriginalCardsFixture({accounts,owner,boundary,cardWords,a
         const old=row(id,args.p_language,args.p_vocabulary);
         if(old.record_version!==args.p_expected_version)return failure('PT409');
         const next={record_version:old.record_version+1,value:args.p_rating===null?null:{rating:args.p_rating,
-          review_count:old.value?.review_count||0,last_reviewed_at:'2026-12-08T12:00:00Z',next_review_at:old.value?.next_review_at||null}};
+          review_count:old.value?old.value.review_count:0,last_reviewed_at:'2026-12-08T12:00:00Z',next_review_at:old.value?.next_review_at||null}};
         records.set(key(id,args.p_language,args.p_vocabulary),next);
         data={contract:1,scope:'cards',owner_id:id,permission_revision:p.revision,event_id:args.p_event_id,
           vocabulary_id:args.p_vocabulary,language_code:args.p_language,record_version:next.record_version,saved:true};
@@ -94,7 +94,14 @@ export function installOriginalCardsFixture({accounts,owner,boundary,cardWords,a
 }
 
 export async function runOriginalCardsUiTests(h){
-  const {scenario,route,lesson,waitReady,waitBlocked,waitChecking,hold,held,release,urls,fetches}=h;
+  const {scenario:executeScenario,route,lesson,waitReady,waitBlocked,waitChecking,hold,held,release,urls,fetches}=h;
+  const failures=[];
+  // Every scenario has a separate browser context. Collect failures so one
+  // broken case cannot hide independent regressions until another CI run.
+  const scenario=async(name,run,options)=>{
+    try{await executeScenario(name,run,options);}
+    catch(error){failures.push({name,message:error.message});}
+  };
   const cards=p=>route(p).getByRole('button',{name:'Cards',exact:true});
   const face=p=>route(p).locator('.flip-card:visible');
   const selector=p=>route(p).getByRole('combobox',{name:'Card topic',exact:true});
@@ -111,7 +118,13 @@ export async function runOriginalCardsUiTests(h){
   const saves=async p=>(await calls(p)).filter(call=>call.operation==='save');
   const receiptCount=p=>p.evaluate(()=>window.__ol2Cards.receiptCount());
   const keyboard=async(p,key)=>{await p.evaluate(()=>document.activeElement?.blur());await p.keyboard.press(key);};
-  const choose=async(p,topic)=>{await selector(p).selectOption(topic);await face(p).waitFor();};
+  const choose=async(p,topic)=>{
+    await selector(p).selectOption(topic);await face(p).waitFor();
+    if(topic!=='all')await p.waitForFunction(topic=>{
+      const word=document.querySelector('[data-ol2-original-cards] .flip-card')?.getAttribute('data-card-id');
+      return window.__ol2Cards.words('ja',topic).some(row=>row.id===word);
+    },topic);
+  };
   const open=async p=>{await waitReady(p);await cards(p).click();await face(p).waitFor();};
   const waitRecord=async(p,word,rating,version)=>p.waitForFunction(([word,rating,version])=>{
     const row=window.__ol2Cards.record(window.__ol2.a,'ja',word);
@@ -147,8 +160,15 @@ export async function runOriginalCardsUiTests(h){
       assert.match(await front(p).innerText(),/Cards ja food 1/);
       assert.equal(await route(p).getByRole('button',{name:'Progress',exact:true}).count(),0,'Cards does not grant Progress');
       for(let r=1;r<=5;r++)assert.equal(await bucket(p,r).count(),1);
+      if(process.env.KG_CARDS_SCREENSHOT_DIR)await p.screenshot({
+        path:process.env.KG_CARDS_SCREENSHOT_DIR+'/cards-'+viewport.width+'-front.png',fullPage:true,animations:'disabled'});
       await face(p).click();assert.equal(await face(p).evaluate(el=>el.classList.contains('flipped')),true);
       assert.match(await back(p).innerText(),/Meaning ja food 1/);
+      if(process.env.KG_CARDS_SCREENSHOT_DIR){
+        await back(p).locator('img').waitFor();
+        await p.waitForFunction(()=>document.querySelector('.flip-card-back img')?.naturalWidth===1);
+        await p.screenshot({path:process.env.KG_CARDS_SCREENSHOT_DIR+'/cards-'+viewport.width+'-back.png',fullPage:true,animations:'disabled'});
+      }
       await skip(p).click();assert.match(await front(p).innerText(),/Cards ja food 2/);
       assert.equal(await receiptCount(p),0,'Flip and skip never write ratings');
       await choose(p,'animals');assert.match(await front(p).innerText(),/Cards ja animals 1/);
@@ -180,6 +200,12 @@ export async function runOriginalCardsUiTests(h){
     for(let rating=1;rating<=5;rating++){
       await bucket(p,rating).click();
       await route(p).getByText(new RegExp('^Studying .*'+['Know well','Recognition only','Speaking only','Passive','Need to learn'][rating-1])).waitFor();
+      // The original mode effect selects its first card after the mode label
+      // renders. Await that behavior rather than sampling the prior Mix card.
+      await p.waitForFunction(rating=>{
+        const word=document.querySelector('[data-ol2-original-cards] .flip-card')?.getAttribute('data-card-id');
+        return word&&window.__ol2Cards.record(window.__ol2.a,'ja',word).value?.rating===rating;
+      },rating);
       const word=await face(p).getAttribute('data-card-id');
       assert.equal((await record(p,word)).value.rating,rating);
     }
@@ -369,5 +395,6 @@ export async function runOriginalCardsUiTests(h){
   ])await scenario('C2 Cards unavailable: '+label,async p=>{
     await waitReady(p);assert.equal(await cards(p).count(),0);assert.equal(await face(p).count(),0);assert.equal((await calls(p)).length,0);
   },options);
+  assert.equal(failures.length,0,'Original Cards browser failures: '+JSON.stringify(failures,null,2));
   console.log('KG_ORIGINAL_CARDS_BROWSER_PASS');
 }

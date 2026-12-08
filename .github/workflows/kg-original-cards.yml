@@ -7,6 +7,7 @@ on:
       - 'js/kg-*.js'
       - 'js/kg-*.mjs'
       - 'tools/tests/kg-original-cards*'
+      - 'tools/check-original-cards-scope.py'
       - 'tools/tests/ol2-m2-online-media-browser.mjs'
       - 'tools/tests/ol2-historical-reader-presentation.mjs'
       - 'tools/tests/fixtures/**'
@@ -36,6 +37,10 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
           python3 -m py_compile tools/tests/kg-original-cards-ratings-integration.py
+          if test "$(git merge-base HEAD origin/main)" = 519495954cd615b66ac0d7e6c087a3ec9c44d9c6; then
+            python3 tools/check-original-cards-scope.py 519495954cd615b66ac0d7e6c087a3ec9c44d9c6
+          fi
+          python3 tools/tests/kg-original-cards-scope.test.py
           git diff --check
       - name: Actual isolated PG17 Cards authorization, concurrency and inverse
         run: python3 tools/tests/kg-original-cards-ratings-integration.py
@@ -63,8 +68,19 @@ jobs:
       - run: npm ci
       - name: Actual original Cards controls with fictional accounts and protected media
         run: |
+          mkdir -p "$RUNNER_TEMP/kg-cards-review"
           docker run --rm --pull=always --network none --read-only --tmpfs /tmp:rw,exec,size=1024m \
             --shm-size=1g --mount type=bind,source="$GITHUB_WORKSPACE",target=/work,readonly \
-            --workdir /work -e CI=true -e KG_ORIGINAL_CARDS_TEST=1 -e HOME=/tmp -e PLAYWRIGHT_BROWSERS_PATH=/ms-playwright \
+            --mount type=bind,source="$RUNNER_TEMP/kg-cards-review",target=/cards-review \
+            --workdir /work -e CI=true -e KG_ORIGINAL_CARDS_TEST=1 -e KG_CARDS_SCREENSHOT_DIR=/cards-review \
+            -e HOME=/tmp -e PLAYWRIGHT_BROWSERS_PATH=/ms-playwright \
             mcr.microsoft.com/playwright:v1.56.1-noble \
             node tools/tests/ol2-m2-online-media-browser.mjs
+      - name: Original Cards review screenshots (fictional records)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kg-original-cards-review-${{ github.event.pull_request.head.sha || github.sha }}
+          path: ${{ runner.temp }}/kg-cards-review/*.png
+          retention-days: 7
+          if-no-files-found: warn
