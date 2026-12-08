@@ -8,6 +8,7 @@ import {chromium} from 'playwright';
 import postcss from 'postcss';
 import tailwindcss from 'tailwindcss';
 import {historicalReaderSource} from './ol2-historical-reader-presentation.mjs';
+import {installOriginalCardsFixture,runOriginalCardsUiTests} from './kg-original-cards-browser.mjs';
 
 const actualReleasedSource=await readFile('index.html','utf8');
 const releasedSource=historicalReaderSource(actualReleasedSource);
@@ -39,6 +40,7 @@ const flagGate='const KG_OL2_ONLINE_FLAGS_ENABLED = false;';
 const studyControlTests=process.env.KG_RESTRICTED_STUDY_CONTROLS_TEST==='1';
 const learnerLayoutTests=process.env.KG_RESTRICTED_LEARNER_LAYOUT_TEST==='1';
 const sharedUiTests=process.env.KG_RESTRICTED_SHARED_UI_TEST==='1';
+const originalCardsTests=process.env.KG_ORIGINAL_CARDS_TEST==='1';
 const restrictedWordQuizTests=process.env.KG_RESTRICTED_WORD_QUIZ_TEST==='1';
 const quizTests=process.env.KG_OL2_QUIZ_TEST==='1';
 const quizGate='const KG_OL2_ONLINE_QUIZ_ENABLED = false;';
@@ -101,6 +103,11 @@ function extend(){
       english_text:'Fixture meaning '+number+' '+lang+' '+topic,
       native_text:'Fixture word '+number+' '+lang+' '+topic,devanagari:null,pinyin:null};
   });
+  const cardWords=(lang,topic)=>Array.from({length:window.__ol2Initial?.singleCard?1:topic==='food'?4:3},(_,index)=>({
+    id:'22000000-0000-4000-8000-'+String((topic==='food'?0:100)+index+1).padStart(12,'0'),
+    topic_id:topic,language_code:lang,english_text:'Meaning '+lang+' '+topic+' '+(index+1),
+    native_text:'Cards '+lang+' '+topic+' '+(index+1),devanagari:null,pinyin:null
+  }));
   const layoutTitles={colours:['रंग','rang'],animals:['प्राणी','prani'],food:['खाद्यपदार्थ','khadyapadarth'],
     vegetables:['भाज्या','bhajya'],fruits:['फळे','phale'],family:['कुटुंब','kutumb']};
   const summarize=(lang,id)=>({language_code:lang,topic_id:id,
@@ -159,6 +166,7 @@ function extend(){
             id:'22000000-0000-4000-8000-'+String(i+1).padStart(12,'0'),
             english_text:'Practice word '+(i+1),native_text:'सराव शब्द '+(i+1),devanagari:'sarav shabda '+(i+1)}));
         }
+        if(window.__ol2Initial?.originalCards)data.words=cardWords(lang,topic);
         if(f==='wrong-language')data.words[0].language_code=lang==='ja'?'my':'ja';
         if(f==='raw-media')data.words[0].audio_url='https://example.invalid/forbidden';
         if(f==='empty')data.words=[];
@@ -176,7 +184,7 @@ function extend(){
   if(mp3.length!==576)throw Error('Synthetic MP3 fixture length');
   const secondPng='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgaPgPAAIDAYAkYfWXAAAAAElFTkSuQmCC';
   const bytes=(kind,wordId)=>kind==='image' && window.__ol2Initial?.badPicture ? Uint8Array.from([1,2,3,4]) :
-    Uint8Array.from(atob(kind==='image'?(window.__ol2Initial?.pictureWords && wordId?.endsWith('2')?secondPng:png):mp3),x=>x.charCodeAt(0));
+    Uint8Array.from(atob(kind==='image'?(window.__ol2Initial?.pictureWords && wordId?.endsWith('2')?secondPng:png):window.__ol2Initial?.originalCards?mp3.repeat(30):mp3),x=>x.charCodeAt(0));
   const asset='33000000-0000-4000-8000-000000000001';
   let mediaFault=null;
   const fetches=[],proofCalls=[],created=[],revoked=[];
@@ -189,7 +197,8 @@ function extend(){
     const p=accounts[id];
     if(!p||p.mode!=='restricted'||!p.features.includes('chart')||p.revision!==b.permission_revision||
        !p.topics.some(([l,t])=>l===b.language_code&&t===b.topic_id)||
-       !(b.word_id==='22000000-0000-4000-8000-000000000001' ||
+       !(window.__ol2Initial?.originalCards?cardWords(b.language_code,b.topic_id).some(w=>w.id===b.word_id):
+         b.word_id==='22000000-0000-4000-8000-000000000001' ||
          (window.__ol2Initial?.pictureWords && window.__ol2Initial?.quizWords && b.word_id==='22000000-0000-4000-8000-000000000002')))return null;
     const data=bytes(b.kind,b.word_id);
     const sha256_hex=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',data)),x=>x.toString(16).padStart(2,'0')).join('');
@@ -336,7 +345,8 @@ function extend(){
     if(!Array.isArray(b.p_flags)||b.p_flags.length!==1)return ratingJson({code:'22023'},400);
     const row=b.p_flags[0];
     if(Object.keys(row).sort().join(',')!=='id,language_code,notes,reason,shown_devanagari,suggestion,vocabulary_id'||
-       row.vocabulary_id!=='22000000-0000-4000-8000-000000000001'||
+       !(window.__ol2Initial?.originalCards?p.topics.filter(([l])=>l===row.language_code).some(([,t])=>cardWords(row.language_code,t).some(w=>w.id===row.vocabulary_id)):
+         row.vocabulary_id==='22000000-0000-4000-8000-000000000001')||
        !p.topics.some(([l])=>l===row.language_code))return ratingJson({code:'42501'},403);
     const key=id+':'+b.p_event_id,prior=flagReceipts.get(key);
     let ack;
@@ -445,6 +455,7 @@ function extend(){
     online:value=>{online=value;window.dispatchEvent(new Event(value?'online':'offline'));},
     hidden:value=>{hidden=value;document.dispatchEvent(new Event('visibilitychange'));},
     install:()=>window.dispatchEvent(installEvent),promptCalls:()=>promptCalls};
+  if(window.__ol2Initial?.originalCards)window.__installOriginalCardsFixture({accounts,owner,boundary,cardWords,a,b});
 }
 const normal=script.replace(client,'const supabase = window.__fakeClient;');
 const compiledOff=(await transform(normal,{loader:'jsx',target:'es2022',format:'iife'})).code;
@@ -461,7 +472,7 @@ const compilePath=async s=>(await transform(s.replace(pathGate,pathGate.replace(
 const assets=new Map([
   ['/react.js',await readFile('node_modules/react/umd/react.development.js')],
   ['/react-dom.js',await readFile('node_modules/react-dom/umd/react-dom.development.js')],
-  ['/fixture.js',older.slice(start,end)+'\ninstallFakeClient();\n('+extend.toString()+')();'],
+  ['/fixture.js',older.slice(start,end)+'\ninstallFakeClient();\nwindow.__installOriginalCardsFixture=('+installOriginalCardsFixture.toString()+');\n('+extend.toString()+')();'],
   ['/app-off.js',compiledOff],['/app-on.js',compiledOn],['/app-media.js',compiledMedia],['/app.css',styles],
   ['/js/install.js',await readFile('js/install.js')]
 ]);
@@ -513,7 +524,7 @@ if(pathTests){
   assets.set('/app-path-chart-off.js',await compilePath(normal));
 }
 if(studyControlTests||restrictedWordQuizTests||learnerLayoutTests)assets.set('/app-study-controls.js',(await transform(studyControlsOn,{loader:'jsx',target:'es2022',format:'iife'})).code);
-if(sharedUiTests){
+if(sharedUiTests||originalCardsTests){
   const actualScript=actualReleasedSource.match(/<script type="text\/babel">([\s\S]*?)<\/script>/)?.[1];
   assert.equal(actualScript.split(client).length,2);
   assert.ok(!actualScript.includes('Your language lessons'),'Actual production source no longer contains the separate learner header');
@@ -542,7 +553,8 @@ const server=createServer((req,res)=>{
 if(process.env.CI)assert.deepEqual((await readdir('/sys/class/net')).sort(),['lo']);
 await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
 const origin='http://127.0.0.1:'+server.address().port;
-const browser=await chromium.launch({headless:true,args:['--no-sandbox']});
+const browser=await chromium.launch({headless:true,args:['--no-sandbox'],
+  ...(process.env.PLAYWRIGHT_EXECUTABLE_PATH?{executablePath:process.env.PLAYWRIGHT_EXECUTABLE_PATH}:{})});
 let passed=0;
 const route=p=>p.locator('[data-ol2-online-chart]');
 const lesson=p=>p.locator('[data-ol2-chart-lesson]');
@@ -560,6 +572,7 @@ async function scenario(name,run,{enabled=true,media=true,path=false,rating=fals
   const context=await browser.newContext({serviceWorkers:'block',viewport});
   await context.addInitScript(value=>{
     window.__ol2Initial=value;
+    if(value.originalCards)localStorage.setItem('kg_chart_cards',JSON.stringify({topic:'owner-private-canary'}));
     if(value.observeAutoplay){
       const NativeAudio=window.Audio;
       window.__ol2AutoPlayed=[];window.__ol2AutoNodes=[];
@@ -593,7 +606,7 @@ async function scenario(name,run,{enabled=true,media=true,path=false,rating=fals
       assert.deepEqual(await p.evaluate(()=>window.__kgF1.mediaCalls()),[]);
     }
     ++passed;console.log('PASS '+name);
-  }catch(e){console.error('FAIL '+name+': '+e.message);console.error((await p.locator('body').innerText()).slice(0,3000));console.error('Page errors: '+JSON.stringify(errors));console.error('Media diagnostics: '+JSON.stringify(await p.evaluate(()=>({media:window.__ol2Media?.urls(),fetches:window.__ol2Media?.fetches(),mp3:document.createElement('audio').canPlayType('audio/mpeg')}))));throw e;}
+  }catch(e){console.error('FAIL '+name+': '+e.message);console.error((await p.locator('body').innerText()).slice(0,3000));console.error('Page errors: '+JSON.stringify(errors));console.error('Media diagnostics: '+JSON.stringify(await p.evaluate(()=>({media:window.__ol2Media?.urls(),fetches:window.__ol2Media?.fetches(),mp3:document.createElement('audio').canPlayType('audio/mpeg')}))));if(initial.originalCards)console.error('Cards diagnostics: '+JSON.stringify(await p.evaluate(()=>({calls:window.__ol2Cards?.calls().slice(-12),receipts:window.__ol2Cards?.receiptCount(),phase:document.querySelector('[data-ol2-original-cards]')?.getAttribute('data-cards-phase')}))));throw e;}
   finally{await context.close();}
 }
 const picture=p=>route(p).getByRole('button',{name:'Show picture',exact:true});
@@ -734,8 +747,9 @@ try {
   if(sharedUiTests){
     const {runSharedChartUiTests}=await import('./kg-restricted-shared-ui-browser.mjs');
     await runSharedChartUiTests({scenario,route,lesson,lang,topic,waitReady,waitBlocked,waitChecking,open,hold,held,release,urls,proofs,fetches,fault});
-    const {runRestrictedCardsUiTests}=await import('./kg-restricted-cards-ui-browser.mjs');
-    await runRestrictedCardsUiTests({scenario,route,lesson,lang,topic,waitReady,waitBlocked,open,urls,fetches,fault});
+  }
+  if(sharedUiTests||originalCardsTests){
+    await runOriginalCardsUiTests({scenario,route,lesson,lang,topic,refresh,waitReady,waitBlocked,waitChecking,open,hold,held,release,urls,proofs,fetches,fault});
   }
   if(pictureQuizTests){
     const {runPictureQuizTests}=await import('./ol2-s4b-picture-quiz-browser.mjs');
