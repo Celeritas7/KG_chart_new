@@ -136,5 +136,46 @@ export async function runSharedChartUiTests(h){
       assert.equal((await urls(p)).created.length,0);
     },{sharedUi:true,initial,viewport:{width:1360,height:900}});
   }
+  await scenario('original autoplay controls use verified audio and reuse the same clip for repetitions',async p=>{
+    await waitReady(p);await open(p);await readyPictures(p,2);
+    assert.equal((await fetches(p)).filter(f=>f.body.kind==='audio').length,0);
+    await lesson(p).getByRole('button',{name:/Auto-play/}).click();
+    await route(p).getByRole('button',{name:/Slow/}).click();
+    await p.waitForFunction(()=>window.__ol2AutoPlayed.length>=3);
+    const played=await p.evaluate(()=>window.__ol2AutoPlayed.slice(0,3));
+    assert.match(played[0].src,/^blob:/);
+    assert.equal(played[0].src,played[1].src,'Repeat reuses the verified clip');
+    assert.notEqual(played[1].src,played[2].src,'Next word has its own verified clip');
+    assert.equal(played[2].rate,0.7);
+    const requests=(await fetches(p)).filter(f=>f.body.kind==='audio');
+    assert.equal(requests.length,2);
+    assert.ok(requests.every(f=>f.body.permission_revision===17&&f.body.language_code==='ja'&&f.body.topic_id==='food'&&f.hasSignal));
+    await route(p).getByTitle('Stop auto-play',{exact:true}).click();
+    await p.waitForFunction(()=>window.__ol2AutoNodes.every(el=>el.paused&&!el.hasAttribute('src')));
+    const stopped=await p.evaluate(()=>window.__ol2AutoPlayed.length);
+    await p.waitForTimeout(1400);
+    assert.equal(await p.evaluate(()=>window.__ol2AutoPlayed.length),stopped);
+    assert.equal((await urls(p)).live.length,2,'Only verified pictures remain');
+  },{sharedUi:true,initial:{...initial,observeAutoplay:true}});
+  await scenario('original explicit play remains available when automatic audio is off',async p=>{
+    await waitReady(p);await open(p);await readyPictures(p,2);
+    assert.equal((await fetches(p)).filter(f=>f.body.kind==='audio').length,0);
+    await cards(p).first().locator('[data-chart-word-text]').click();
+    const detail=route(p).getByRole('dialog',{name:'Word details',exact:true});
+    await detail.waitFor();
+    await detail.locator('[data-ol2-slow-play]').click();
+    await p.waitForFunction(()=>document.querySelector('article[data-ol2-word-media] audio')?.playbackRate===0.7);
+    assert.equal((await fetches(p)).filter(f=>f.body.kind==='audio').at(-1).body.voice,'m');
+    await detail.getByRole('button',{name:'Close',exact:true}).click();
+  },{sharedUi:true,initial:{...initial,audioPrefSeed:{voice:'m',muted:true}}});
+  await scenario('autoplay binary completion after going offline cannot play',async p=>{
+    await waitReady(p);await open(p);await readyPictures(p,2);
+    await hold(p,'binary');await lesson(p).getByRole('button',{name:/Auto-play/}).click();
+    const row=await held(p,'binary');
+    await p.evaluate(()=>window.__ol2.online(false));await waitBlocked(p);
+    await release(p,row);
+    assert.equal((await urls(p)).live.length,0);
+    assert.equal(await p.evaluate(()=>window.__ol2AutoPlayed.length),0);
+  },{sharedUi:true,initial:{...initial,observeAutoplay:true}});
   console.log('KG_RESTRICTED_SHARED_UI_BROWSER_PASS');
 }

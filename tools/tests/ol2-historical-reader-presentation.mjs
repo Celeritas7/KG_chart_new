@@ -17,6 +17,7 @@ export function historicalReaderSource(source){
   assert.equal(source.split(marker).length,2);
   source=source.replace(marker,snapshot.media+marker);
   replaceSection('    // Restricted learner presentation helpers.\n','    // End restricted learner presentation helpers.\n',snapshot.helper,true);
-  replaceSection("      if (view?.state === 'legacy') return <AppContent />;\n",'    // End OL-2 online Chart reader.',snapshot.render);
+  replaceSection("      if (view?.state === 'legacy') return <AppContent />;\n",'    // End OL-2 online Chart reader.',snapshot.render.replace("const prefPlayback=activePrefs?.phase==='ready' && activePrefs.baseline.muted===false;","const prefPlayback=activePrefs?.phase==='ready';"));
+  assert.ok(snapshot.render.includes("const prefPlayback=activePrefs?.phase==='ready' && activePrefs.baseline.muted===false;"),'Historical preference anchor');
   return source;
 }

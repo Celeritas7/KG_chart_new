@@ -501,11 +501,11 @@
     }
 
     // 🔊 (+ optional 🐢). A span, not a button, so it can sit inside quiz option buttons and clickable cards.
-    function SpeakButton({ text, lang, slow = false, size = 'md', className = '', voice, resource }) {
+    function SpeakButton({ text, lang, slow = false, size = 'md', className = '', voice, resource, verifiedPlayback=null }) {
       useAudioState();
       const A = window.KGAudio;
       if (!text) return null;
-      const avail = A.has(text, lang, resource);
+      const avail = verifiedPlayback ? verifiedPlayback.enabled : A.has(text, lang, resource);
       const dims = { sm: 'w-7 h-7 text-sm', md: 'w-9 h-9 text-base', lg: 'w-11 h-11 text-xl' }[size];
       const tap = (isSlow) => (e) => {
         e.stopPropagation(); e.preventDefault();
@@ -518,6 +518,19 @@
         : st === 'playing' ? 'bg-jade-600 text-white shadow-md scale-105'
         : (st === 'loading' || avail === 'loading') ? 'bg-jade-50 text-jade-400 animate-pulse'
         : 'bg-jade-50 text-jade-700 hover:bg-jade-100 active:scale-95'}`;
+      // Original speaker styling with a verified transport instead of a legacy loader.
+      if(verifiedPlayback)return <span className={`inline-flex items-center gap-1.5 align-middle ${className}`}>
+        {[false,...(slow?[true]:[])].map(isSlow=>{
+          const state=verifiedPlayback.state(isSlow);
+          const label=state==='loading'?'Stop loading audio':state==='playing'?'Stop audio':isSlow?'Play slowly':'Play audio';
+          return <button key={String(isSlow)} type="button" disabled={!avail} aria-label={label} title={label}
+            data-ol2-preferred-play={!isSlow?'':undefined} data-ol2-slow-play={isSlow?'':undefined}
+            className="min-w-11 min-h-11 flex items-center justify-center disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-jade-600"
+            onClick={event=>{event.stopPropagation();event.preventDefault();if(avail)verifiedPlayback.play(isSlow);}}>
+            <span className={cls(state)}>{isSlow?'🐢':avail?'🔊':'🔇'}</span>
+          </button>;
+        })}
+      </span>;
       return (
         <span className={`inline-flex items-center gap-1.5 align-middle ${className}`}>
           <span role="button" tabIndex={0} aria-label="Play audio" title={avail === false ? 'No audio for this yet' : 'Play'}
@@ -2349,15 +2362,12 @@
 
     function OL2ChartSpeaker({word,audio,enabled,voice,onPlay,onBind,onError,onPlayback,large=false}) {
       const entry=audio?.word===word?audio:null;
-      const label=entry?.state==='loading'?'Stop loading audio':entry?.playing?'Stop audio':'Play audio';
       return <>
-        <button type="button" aria-label={label} title={label+(voice?' · '+(voice==='m'?'Male':'Female'):'')}
-          disabled={!enabled} onClick={event=>{event.stopPropagation();onPlay();}}
-          data-ol2-preferred-play
-          className={`inline-flex items-center justify-center rounded-full transition-all bg-jade-50 text-jade-700 hover:bg-jade-100 disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-jade-600 ${large?'w-11 h-11 text-xl':'min-w-11 min-h-11 text-sm'} ${entry?.playing?'!bg-jade-600 !text-white':entry?.state==='loading'?'animate-pulse':''}`}>
-          {entry?.playing||entry?.state==='loading'?'⏹':enabled?'🔊':'🔇'}
-        </button>
-        {!large && entry?.state==='ready' && <audio key={entry.url} src={entry.url} autoPlay
+        <SpeakButton text={word.native_text} lang={word.language_code} size={large?'lg':'sm'} slow={large} resource={{ type: 'word_audio', id: word.id, topicId: word.topic_id, language: word.language_code }}
+          verifiedPlayback={{enabled,
+            state:isSlow=>entry&&!!entry.slow===isSlow?(entry.state==='loading'?'loading':entry.playing?'playing':null):null,
+            play:onPlay}}/>
+        {!large && !entry?.autoplay && entry?.state==='ready' && <audio key={entry.url} src={entry.url} autoPlay
           aria-label={'Pronunciation for '+word.native_text} className="sr-only"
           ref={element=>onBind(entry,element)} onError={()=>onError(entry)}
           onPlay={()=>onPlayback(entry,true)} onPause={()=>onPlayback(entry,false)} onEnded={()=>onPlayback(entry,false)}/>}
@@ -2395,6 +2405,10 @@
       return <div data-ol2-chart-grid={online?'':undefined} className={`grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3 ${autoplay?'pb-48':''}`}>{children}</div>;
     }
 
+    function ChartColourSwatch({colour,online=false}) {
+      return <div data-ol2-colour-swatch={online?'':undefined} aria-hidden="true" className="w-16 h-16 rounded-xl shadow-inner border-2 border-gray-200" style={{backgroundColor:colour}}/>;
+    }
+
     function VocabCard({ item, topicId, rating, onRate, onClick, showEnglish, fontClass, flagMode, flagSelected, languageCode, onlineChart = null }) {
       const [imageError, setImageError] = useState(false);
       const currentRating = getRatingById(rating);
@@ -2430,7 +2444,7 @@
 
           <ChartWordVisual>
             {onlineChart ? onlineChart.visual : colorCode ? (
-              <div className="w-16 h-16 rounded-xl shadow-inner border-2 border-gray-200" style={{ backgroundColor: colorCode }} />
+              <ChartColourSwatch colour={colorCode}/>
             ) : imageError || !item.image_filename ? (
               <div className="text-5xl opacity-50">{item.extra_data?.content_type === 'person_name' ? '👤' : '📷'}</div>
             ) : (
@@ -3265,7 +3279,7 @@
     const AUTOPLAY_NEXT_MS = 1200;    // before the next word
     const AUTOPLAY_NO_CLIP_MS = 1800; // a word without audio still gets its moment on screen
 
-    function useChartAutoplay(items, languageCode) {
+    function useChartAutoplay(items, languageCode, protectedPlayback=null) {
       const audioVersion = useAudioState();
       const saved = loadFromStorage(AUTOPLAY_KEY, {});
       const [settings, setSettings] = useState({
@@ -3277,6 +3291,8 @@
       const [pos, setPos] = useState({ idx: 0, rep: 0, n: 0 }); // n bumps on every play so a jump to the same card replays
       const timer = React.useRef(null);
       const started = React.useRef(false);
+      const protectedRun=React.useRef(null);
+      const stopProtected=()=>{protectedRun.current?.abort();protectedRun.current=null;protectedPlayback?.stop();};
       const wake = React.useRef(null);
       const settingsRef = React.useRef(settings);
       settingsRef.current = settings;
@@ -3286,6 +3302,7 @@
       posRef.current = pos;
       const itemsKey = items.map(v => v.id).join(',');
 
+      // Same device-local, non-content player settings as the original Chart.
       useEffect(() => { saveToStorage(AUTOPLAY_KEY, settings); }, [settings]);
       const clear = () => { clearTimeout(timer.current); timer.current = null; };
 
@@ -3293,15 +3310,23 @@
       const advance = useCallback((ms) => {
         clear();
         timer.current = setTimeout(() => {
+          if(protectedPlayback&&!protectedPlayback.isCurrent()){setPlaying(false);return;}
           const p = posRef.current;
           const { times, loop } = settingsRef.current;
           const len = itemsRef.current.length;
           if (p.rep + 1 < times) setPos({ idx: p.idx, rep: p.rep + 1, n: p.n + 1 });
           else if (p.idx + 1 < len) setPos({ idx: p.idx + 1, rep: 0, n: p.n + 1 });
           else if (loop && len) setPos({ idx: 0, rep: 0, n: p.n + 1 });
-          else { setPlaying(false); setPos({ idx: 0, rep: 0, n: p.n }); }
+          else { protectedPlayback?.stop();setPlaying(false); setPos({ idx: 0, rep: 0, n: p.n }); }
         }, ms);
-      }, []);
+      }, [protectedPlayback]);
+
+      // Stop a protected run on a change of exact view, access or verified audio preference.
+      React.useLayoutEffect(()=>{
+        if(!protectedPlayback)return;
+        clear();stopProtected();setOpen(false);setPlaying(false);setPos({idx:0,rep:0,n:0});
+        return ()=>{clear();stopProtected();};
+      },[protectedPlayback]);
 
       // Play the current clip
       useEffect(() => {
@@ -3310,16 +3335,26 @@
         if (!item) { setPlaying(false); return; }
         if (pos.rep === 0) document.getElementById(`chart-card-${item.id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
         started.current = false;
+        if(protectedPlayback){
+          if(!protectedPlayback.isCurrent()){setPlaying(false);return;}
+          const run=new AbortController();protectedRun.current=run;
+          void protectedPlayback.play(item,settingsRef.current.slow,run.signal).then(result=>{
+            if(run.signal.aborted||protectedRun.current!==run||!protectedPlayback.isCurrent())return;
+            if(result==='cancelled'||result==='blocked'){setPlaying(false);return;}
+            advance(result==='unavailable'?AUTOPLAY_NO_CLIP_MS:pos.rep+1<settingsRef.current.times?AUTOPLAY_GAP_MS:AUTOPLAY_NEXT_MS);
+          }).catch(()=>{if(!run.signal.aborted&&protectedRun.current===run)setPlaying(false);});
+          return ()=>{run.abort();if(protectedRun.current===run)protectedRun.current=null;};
+        }
         const text = item.translation?.native_text;
         // KGAudio.play() toggles a clip OFF when that same clip is already playing (e.g. the card's own 🔊 was tapped): stop first so it always restarts
         window.KGAudio.stop();
         const ok = !!text && window.KGAudio.play(text, languageCode, { slow: settingsRef.current.slow, silent: true, resource: wordAudioResource(item, languageCode) });
         if (!ok) advance(AUTOPLAY_NO_CLIP_MS);
-      }, [playing, pos.n]);
+      }, [playing, pos.n, protectedPlayback]);
 
       // Notice when the clip has finished
       useEffect(() => {
-        if (!playing) return;
+        if (!playing || protectedPlayback) return;
         const text = items[pos.idx]?.translation?.native_text;
         if (!text) return;
         if (window.KGAudio.stateOf(text, languageCode, settingsRef.current.slow, wordAudioResource(items[pos.idx], languageCode))) { started.current = true; return; }
@@ -3342,12 +3377,12 @@
       }, [playing]);
 
       // New topic or leaving the chart: stop
-      useEffect(() => { clear(); setPlaying(false); setPos({ idx: 0, rep: 0, n: 0 }); }, [itemsKey]);
-      useEffect(() => () => { clear(); window.KGAudio.stop(); wake.current?.release?.().catch(() => {}); }, []);
+      useEffect(() => { clear();stopProtected();setPlaying(false); setPos({ idx: 0, rep: 0, n: 0 }); }, [itemsKey]);
+      useEffect(() => () => { clear();stopProtected();if(!protectedPlayback)window.KGAudio.stop(); wake.current?.release?.().catch(() => {}); }, []);
 
-      const play = () => { if (!items.length) return; clear(); setPlaying(true); setPos(p => ({ ...p, rep: 0, n: p.n + 1 })); };
-      const pause = () => { clear(); setPlaying(false); window.KGAudio.stop(); };
-      const jump = (idx) => { clear(); window.KGAudio.stop(); setPlaying(true); setPos(p => ({ idx: (idx + items.length) % items.length, rep: 0, n: p.n + 1 })); };
+      const play = () => { if (!items.length || (protectedPlayback&&!protectedPlayback.isCurrent())) return; clear();stopProtected();setPlaying(true); setPos(p => ({ ...p, rep: 0, n: p.n + 1 })); };
+      const pause = () => { clear();stopProtected();setPlaying(false);if(!protectedPlayback)window.KGAudio.stop(); };
+      const jump = (idx) => { if(!items.length||(protectedPlayback&&!protectedPlayback.isCurrent()))return;clear();stopProtected();if(!protectedPlayback)window.KGAudio.stop();setPlaying(true);setPos(p => ({ idx: (idx + items.length) % items.length, rep: 0, n: p.n + 1 })); };
       const close = () => { pause(); setOpen(false); };
       return { open, setOpen, playing, idx: pos.idx, rep: pos.rep, settings, setSettings, play, pause, jump, close, current: playing || open ? items[pos.idx] : null };
     }
@@ -3377,6 +3412,51 @@
         </div>
       </div>
       );
+    }
+
+    // The original Chart controls are shared, not recreated for a learner role.
+    function ChartAutoplayToggle({ap,disabled=false}) {
+      return (<button disabled={disabled && !ap.open} onClick={() => (ap.open ? ap.close() : (ap.setOpen(true), ap.play()))}
+                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium transition-all ${
+                    ap.open ? 'bg-jade-600 text-white shadow-md' : 'bg-gray-100 text-gray-500 hover:bg-jade-50 hover:text-jade-700'
+                  }`}>
+                  {ap.open ? '⏹ Stop auto-play' : '▶ Auto-play'}
+                </button>);
+    }
+
+    function ChartAutoplayBar({ap,vocabulary,showEnglish,fontClass}) {
+      return (<div className="fixed bottom-0 left-0 right-0 bg-white/95 backdrop-blur-sm border-t border-jade-200 shadow-lg z-40 px-4 py-3">
+              <div className="max-w-3xl mx-auto">
+                <div className="flex items-center gap-3 mb-2 min-w-0">
+                  <div className="min-w-0 flex-1">
+                    <div className={`font-bold text-gray-800 truncate ${fontClass}`}>{ap.current?.translation?.native_text || '—'}</div>
+                    <div className="text-xs text-gray-500 truncate">
+                      {ap.idx + 1} / {vocabulary.length}{showEnglish && ap.current ? ` · ${ap.current.display_text || ap.current.english_text}` : ''}{ap.settings.times > 1 ? ` · ${ap.rep + 1}/${ap.settings.times}` : ''}
+                    </div>
+                  </div>
+                  <button onClick={() => ap.jump(ap.idx - 1)} title="Previous word" className="w-10 h-10 rounded-full bg-gray-100 hover:bg-gray-200 text-lg">⏮</button>
+                  {ap.playing
+                    ? <button onClick={ap.pause} title="Pause" className="w-12 h-12 rounded-full bg-jade-600 text-white text-xl shadow-md hover:bg-jade-700">⏸</button>
+                    : <button onClick={ap.play} title="Play" className="w-12 h-12 rounded-full bg-jade-600 text-white text-xl shadow-md hover:bg-jade-700">▶</button>}
+                  <button onClick={() => ap.jump(ap.idx + 1)} title="Next word" className="w-10 h-10 rounded-full bg-gray-100 hover:bg-gray-200 text-lg">⏭</button>
+                  <button onClick={ap.close} title="Stop auto-play" className="w-10 h-10 rounded-full bg-gray-100 hover:bg-red-50 text-lg">✕</button>
+                </div>
+                <div className="flex items-center gap-2 flex-wrap text-sm">
+                  <span className="text-gray-600">Each word</span>
+                  <div className="flex items-center bg-gray-100 rounded-lg">
+                    <button onClick={() => ap.setSettings(s => ({ ...s, times: Math.max(1, s.times - 1) }))} disabled={ap.settings.times <= 1}
+                      className="w-8 h-8 font-bold text-gray-600 disabled:opacity-30">−</button>
+                    <span className="w-8 text-center font-bold text-jade-700">{ap.settings.times}×</span>
+                    <button onClick={() => ap.setSettings(s => ({ ...s, times: Math.min(AUTOPLAY_MAX_TIMES, s.times + 1) }))} disabled={ap.settings.times >= AUTOPLAY_MAX_TIMES}
+                      className="w-8 h-8 font-bold text-gray-600 disabled:opacity-30">+</button>
+                  </div>
+                  <button onClick={() => ap.setSettings(s => ({ ...s, slow: !s.slow }))}
+                    className={`px-3 py-1.5 rounded-lg font-medium ${ap.settings.slow ? 'bg-jade-100 text-jade-700' : 'bg-gray-100 text-gray-500'}`}>🐢 Slow</button>
+                  <button onClick={() => ap.setSettings(s => ({ ...s, loop: !s.loop }))}
+                    className={`px-3 py-1.5 rounded-lg font-medium ${ap.settings.loop ? 'bg-jade-100 text-jade-700' : 'bg-gray-100 text-gray-500'}`}>🔁 Loop topic</button>
+                </div>
+              </div>
+            </div>);
     }
 
     function ChartView({ topic, vocabulary, ratings, onRate, languageCode, showEnglish, onToggleEnglish, meaningName, onPracticeTyping }) {
@@ -3445,14 +3525,7 @@
                 }`}>
                 🚩 {flagMode ? 'Exit Flag Mode' : 'Flag Mode'}
               </button>
-              {!flagMode && vocabulary.length > 0 && (
-                <button onClick={() => (ap.open ? ap.close() : (ap.setOpen(true), ap.play()))}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium transition-all ${
-                    ap.open ? 'bg-jade-600 text-white shadow-md' : 'bg-gray-100 text-gray-500 hover:bg-jade-50 hover:text-jade-700'
-                  }`}>
-                  {ap.open ? '⏹ Stop auto-play' : '▶ Auto-play'}
-                </button>
-              )}
+              {!flagMode && vocabulary.length > 0 && <ChartAutoplayToggle ap={ap}/>}
               {flagMode && (
                 <>
                   <button onClick={selectAll} className="px-2 py-1 rounded-lg text-xs font-medium bg-gray-100 text-gray-600 hover:bg-gray-200 transition">Select All</button>
@@ -3479,40 +3552,7 @@
             ))}
           </ChartCardGrid>
 
-          {ap.open && !flagMode && (
-            <div className="fixed bottom-0 left-0 right-0 bg-white/95 backdrop-blur-sm border-t border-jade-200 shadow-lg z-40 px-4 py-3">
-              <div className="max-w-3xl mx-auto">
-                <div className="flex items-center gap-3 mb-2 min-w-0">
-                  <div className="min-w-0 flex-1">
-                    <div className={`font-bold text-gray-800 truncate ${fontClass}`}>{ap.current?.translation?.native_text || '—'}</div>
-                    <div className="text-xs text-gray-500 truncate">
-                      {ap.idx + 1} / {vocabulary.length}{showEnglish && ap.current ? ` · ${ap.current.display_text || ap.current.english_text}` : ''}{ap.settings.times > 1 ? ` · ${ap.rep + 1}/${ap.settings.times}` : ''}
-                    </div>
-                  </div>
-                  <button onClick={() => ap.jump(ap.idx - 1)} title="Previous word" className="w-10 h-10 rounded-full bg-gray-100 hover:bg-gray-200 text-lg">⏮</button>
-                  {ap.playing
-                    ? <button onClick={ap.pause} title="Pause" className="w-12 h-12 rounded-full bg-jade-600 text-white text-xl shadow-md hover:bg-jade-700">⏸</button>
-                    : <button onClick={ap.play} title="Play" className="w-12 h-12 rounded-full bg-jade-600 text-white text-xl shadow-md hover:bg-jade-700">▶</button>}
-                  <button onClick={() => ap.jump(ap.idx + 1)} title="Next word" className="w-10 h-10 rounded-full bg-gray-100 hover:bg-gray-200 text-lg">⏭</button>
-                  <button onClick={ap.close} title="Stop auto-play" className="w-10 h-10 rounded-full bg-gray-100 hover:bg-red-50 text-lg">✕</button>
-                </div>
-                <div className="flex items-center gap-2 flex-wrap text-sm">
-                  <span className="text-gray-600">Each word</span>
-                  <div className="flex items-center bg-gray-100 rounded-lg">
-                    <button onClick={() => ap.setSettings(s => ({ ...s, times: Math.max(1, s.times - 1) }))} disabled={ap.settings.times <= 1}
-                      className="w-8 h-8 font-bold text-gray-600 disabled:opacity-30">−</button>
-                    <span className="w-8 text-center font-bold text-jade-700">{ap.settings.times}×</span>
-                    <button onClick={() => ap.setSettings(s => ({ ...s, times: Math.min(AUTOPLAY_MAX_TIMES, s.times + 1) }))} disabled={ap.settings.times >= AUTOPLAY_MAX_TIMES}
-                      className="w-8 h-8 font-bold text-gray-600 disabled:opacity-30">+</button>
-                  </div>
-                  <button onClick={() => ap.setSettings(s => ({ ...s, slow: !s.slow }))}
-                    className={`px-3 py-1.5 rounded-lg font-medium ${ap.settings.slow ? 'bg-jade-100 text-jade-700' : 'bg-gray-100 text-gray-500'}`}>🐢 Slow</button>
-                  <button onClick={() => ap.setSettings(s => ({ ...s, loop: !s.loop }))}
-                    className={`px-3 py-1.5 rounded-lg font-medium ${ap.settings.loop ? 'bg-jade-100 text-jade-700' : 'bg-gray-100 text-gray-500'}`}>🔁 Loop topic</button>
-                </div>
-              </div>
-            </div>
-          )}
+          {ap.open && !flagMode && <ChartAutoplayBar ap={ap} vocabulary={vocabulary} showEnglish={showEnglish} fontClass={fontClass}/>}
 
           {flagMode && flaggedIds.size > 0 && (
             <div className="fixed bottom-0 left-0 right-0 bg-white/95 backdrop-blur-sm border-t border-red-200 shadow-lg z-40 p-4">
@@ -9749,6 +9789,19 @@
           </>}
       </section>;
     }
+    // Adapter: the original autoplay hook and both original controls are used
+    // without mounting any legacy loader or handing a restricted word to KGAudio.
+    function OL2ChartAutoplay({view,controller,enabled,voice,children}) {
+      const items=useMemo(()=>view.lesson.words.map(word=>({id:word.id,word,
+        translation:{native_text:word.native_text},display_text:word.english_text})),[view]);
+      const transport=useMemo(()=>({
+        isCurrent:()=>enabled&&controller.canAutoplay(view),
+        play:(item,slow,signal)=>controller.playAutoplay(view,item.word,slow,signal),
+        stop:()=>controller.stopAutoplay(view)
+      }),[view,controller,enabled,voice]);
+      const ap=useChartAutoplay(items,view.language,transport);
+      return children(ap,items);
+    }
     // End restricted learner presentation helpers.
 
     function OL2OnlineChartRoute() {
@@ -10277,7 +10330,7 @@
           !entry.abort.signal.aborted && !view.loading && !!view.language;
         const audioPrefsCanPlay = view => !prefsEnabled ||
           (!!c.audioPrefs && audioPrefsCurrent(view,c.audioPrefs) &&
-            c.audioPrefs.phase==='ready' && c.audioPrefs.baseline.muted===false);
+            c.audioPrefs.phase==='ready'); // Mute governs implicit audio, not an explicit Play action.
         const audioPrefsUpdate = (view,entry) => {
           if (audioPrefsCurrent(view,entry)) setAudioPrefFrame({view,entry});
         };
@@ -10414,6 +10467,8 @@
           if (!element) return;
           if (!mediaCurrent(view,entry)) { element.pause(); element.removeAttribute('src'); element.load(); return; }
           entry.element = element;
+          element.playbackRate=entry.slow?0.7:1;
+          element.defaultPlaybackRate=element.playbackRate;
         };
         const makeMediaEntry = (view,word,kind,voice,gallery=null) =>
           ({view,word,kind,voice,gallery,abort:new AbortController(),state:'loading',url:null,element:null,byteSize:0});
@@ -10437,9 +10492,68 @@
           } catch (error) {
             if (!mediaCurrent(view,entry)) return;
             if (error?.message === 'denied') { void refresh(); return; }
+            if(entry.autoplay){entry.complete('unavailable');return;}
             c.mediaError(view,entry);
           }
         };
+        // Reuse the existing proof-bound media slot, cancellation and verified bytes.
+        // No legacy media loader, cloud generation, stored URL or extra endpoint.
+        c.canAutoplay = view => KG_OL2_ONLINE_MEDIA_ENABLED && actionCurrent(view) && !c.quiz &&
+          !view.loading && !!view.lesson && audioPrefsCanPlay(view);
+        c.stopAutoplay = view => {
+          const entry=c.media.audio;
+          if(entry?.autoplay&&entry.view===view){c.media.audio=null;releaseMedia(entry);mediaUpdate(view);}
+        };
+        c.playAutoplay = (view,word,slow,signal) => new Promise(resolve=>{
+          if(!c.canAutoplay(view)||!view.lesson.words.includes(word)||signal.aborted){resolve('cancelled');return;}
+          const voice=prefsEnabled?c.audioPrefs.baseline.voice:'f';
+          const old=c.media.audio;
+          // A repeat uses the same already-verified in-memory clip, as manual replay does.
+          // Never retain it across a view/revision/voice change or after stopping.
+          const reuse=old?.autoplay&&old.word===word&&old.voice===voice&&old.state==='ready'&&old.url&&mediaCurrent(view,old);
+          if(!reuse){c.media.audio=null;releaseMedia(old);}
+          const entry=reuse?old:makeMediaEntry(view,word,'audio',voice);
+          entry.autoplay=true;entry.slow=slow===true;
+          let finished=false,timer=null;
+          const finish=(result,release=true)=>{
+            if(finished)return;
+            finished=true;clearTimeout(timer);
+            signal.removeEventListener('abort',cancel);
+            entry.abort.signal.removeEventListener('abort',invalidated);
+            if(entry.element){entry.element.onended=null;entry.element.onerror=null;entry.element.onplay=null;entry.element.onpause=null;}
+            if(release && c.media.audio===entry){
+              if(result==='ended'&&mediaCurrent(view,entry)){entry.playing=false;mediaUpdate(view);}
+              else{c.media.audio=null;releaseMedia(entry);mediaUpdate(view);}
+            }
+            resolve(result);
+          };
+          const cancel=()=>finish('cancelled');
+          const invalidated=()=>finish('cancelled',false);
+          signal.addEventListener('abort',cancel,{once:true});
+          entry.abort.signal.addEventListener('abort',invalidated,{once:true});
+          entry.complete=finish;
+          c.media.audio=entry;mediaUpdate(view);
+          timer=setTimeout(()=>finish('unavailable'),30000);
+          void (async()=>{
+            if(!reuse)await loadMediaEntry(view,entry);
+            if(finished)return;
+            if(!mediaCurrent(view,entry)||signal.aborted||entry.state!=='ready'||!entry.url){finish('cancelled');return;}
+            try{
+              const player=entry.element||new Audio();
+              entry.element=player;
+              player.preload='auto';
+              player.playbackRate=slow?0.7:1;
+              player.defaultPlaybackRate=player.playbackRate;
+              player.onended=()=>finish('ended');
+              player.onerror=()=>finish('unavailable');
+              player.onplay=()=>c.wordAudioPlayback(view,entry,true);
+              player.onpause=()=>c.wordAudioPlayback(view,entry,false);
+              if(!reuse)player.src=entry.url;
+              else player.currentTime=0;
+              await player.play();
+            }catch(_){finish('blocked');}
+          })().catch(()=>finish('unavailable'));
+        });
         const pumpGallery = gallery => {
           if (c.gallery!==gallery || !galleryEligible(gallery.view)) return;
           while (gallery.running<OL2_GALLERY_WORKERS && gallery.queue.length) {
@@ -10482,20 +10596,20 @@
           if(!mediaCurrent(view,entry) || entry.kind!=='audio' || !!entry.playing===playing)return;
           entry.playing=playing;mediaUpdate(view);
         };
-        c.toggleWordAudio = (view,word) => {
+        c.toggleWordAudio = (view,word,slow=false) => {
           if(!actionCurrent(view) || c.quiz || !view.lesson?.words.includes(word) || !audioPrefsCanPlay(view))return;
           const voice=prefsEnabled?c.audioPrefs.baseline.voice:'f';
           const entry=c.media.audio;
-          if(entry?.word===word && entry.voice===voice){
+          if(entry?.word===word && entry.voice===voice && !!entry.slow===slow && !entry.autoplay){
             if(entry.state==='loading'||entry.playing){c.closeMedia(view,'audio',word);return;}
             if(entry.state==='ready' && entry.element){
               if(entry.element.ended)entry.element.currentTime=0;
               void entry.element.play().catch(()=>{});return;
             }
           }
-          void c.openMedia(view,word,'audio',voice);
+          void c.openMedia(view,word,'audio',voice,slow);
         };
-        c.openMedia = async (view,word,kind,voice) => {
+        c.openMedia = async (view,word,kind,voice,slow=false) => {
           if (!KG_OL2_ONLINE_MEDIA_ENABLED || !actionCurrent(view) || c.quiz ||
               !view.lesson?.words.includes(word) ||
               word.language_code !== view.language || word.topic_id !== view.topic ||
@@ -10507,6 +10621,7 @@
           }
           const old = c.media[kind]; c.media[kind] = null; releaseMedia(old);
           const entry=makeMediaEntry(view,word,kind,voice);
+          entry.slow=kind==='audio'&&slow===true;
           c.media[kind] = entry; mediaUpdate(view);
           await loadMediaEntry(view,entry);
         };
@@ -10610,7 +10725,7 @@
       if (view?.state === 'legacy') return <AppContent />;
       const showAudioPrefs=KG_OL2_ONLINE_AUDIO_PREFS_ENABLED && KG_OL2_ONLINE_MEDIA_ENABLED;
       const activePrefs=showAudioPrefs && audioPrefFrame?.view===selected ? audioPrefFrame.entry : null;
-      const prefPlayback=activePrefs?.phase==='ready' && activePrefs.baseline.muted===false;
+      const prefPlayback=activePrefs?.phase==='ready';
       const preferredVoice=activePrefs?.phase==='ready' ? activePrefs.baseline.voice : null;
       const audioVoiceLabel=v=>v==='m'?'Male':v==='f'?'Female':'';
       const fontClass = LANGUAGE_FONTS[selected?.language] || 'font-body';
@@ -10642,9 +10757,9 @@
       const automaticPictures=KG_OL2_ONLINE_MEDIA_ENABLED && !!lesson && selected.topic!=='colours' && lesson.words.length<=OL2_GALLERY_MAX_WORDS;
       const pictureFor=w=>activeMedia?.gallery?.get(w.id) || (activeMedia?.image?.word===w?activeMedia.image:null);
       const requestPicture=(w,retry)=>automaticPictures?c.requestPicture(selected,w,retry):retry?void c.openMedia(selected,w,'image',null):undefined;
-      const speakerFor=(w,large=false)=><OL2ChartSpeaker word={w} audio={activeMedia?.audio} voice={preferredVoice||'f'}
+      const speakerFor=(w,large=false,ap=null)=><OL2ChartSpeaker word={w} audio={activeMedia?.audio} voice={preferredVoice||'f'}
         enabled={KG_OL2_ONLINE_MEDIA_ENABLED && (!showAudioPrefs||prefPlayback)} large={large}
-        onPlay={()=>c.toggleWordAudio(selected,w)} onBind={(entry,element)=>c.bindAudio(selected,entry,element)}
+        onPlay={slow=>{if(ap?.open)ap.close();c.toggleWordAudio(selected,w,slow===true);}} onBind={(entry,element)=>c.bindAudio(selected,entry,element)}
         onError={entry=>c.mediaError(selected,entry)} onPlayback={(entry,playing)=>c.wordAudioPlayback(selected,entry,playing)}/>;
       const selectTab=next=>{
         if(!selected||!['chart','quiz','flashcard'].includes(next)||
@@ -10683,7 +10798,7 @@
                           </label>
                           <label className="flex min-h-[44px] items-center gap-3 text-sm cursor-pointer">
                             <input type="checkbox" className="h-5 w-5" data-ol2-audio-muted checked={activePrefs.draft.muted}
-                              onChange={e=>c.chooseAudioPrefs(selected,activePrefs,'muted',e.target.checked)} /> Mute pronunciation
+                              onChange={e=>c.chooseAudioPrefs(selected,activePrefs,'muted',e.target.checked)} /> Turn off automatic audio (manual Play still works)
                           </label>
                           <button type="button" className="min-h-[44px] border border-jade-700 bg-jade-700 text-white rounded-lg px-4 py-2 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-jade-600 focus-visible:ring-offset-2 disabled:opacity-40"
                             disabled={activePrefs.draft.voice===activePrefs.baseline.voice && activePrefs.draft.muted===activePrefs.baseline.muted}
@@ -10814,7 +10929,9 @@
                   <OL2LessonCards view={selected} canPractice={c.canPracticeCards} fontClass={fontClass}/>}
                 {!selected.loading && !lesson && choices.length > 0 &&
                   <div className="flex items-center justify-center h-64"><p className="text-gray-500">Select a topic to view vocabulary</p></div>}
-                {lesson && activeTab==='chart' && !activeQuiz && <section data-ol2-chart-lesson aria-label="Assigned Chart lesson">
+                {lesson && activeTab==='chart' && !activeQuiz && <OL2ChartAutoplay view={selected} controller={c}
+                  enabled={KG_OL2_ONLINE_MEDIA_ENABLED&&(!showAudioPrefs||prefPlayback)} voice={preferredVoice}>
+                  {(ap,autoplayItems)=><section data-ol2-chart-lesson aria-label="Assigned Chart lesson">
                   <ChartTopicBanner topic={bannerTopic} fontClass={fontClass} languageCode={selected.language} topicAudio={false}/>
                   <ChartToolbar end={<div className="text-sm text-gray-500">{lesson.words.length} items</div>}>
                     <label className="flex items-center gap-2 cursor-pointer">
@@ -10825,23 +10942,24 @@
                     {KG_OL2_ONLINE_FLAGS_ENABLED && <button type="button"
                       className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium transition-all ${flagMode?'bg-red-500 text-white shadow-md':'bg-gray-100 text-gray-500 hover:bg-red-50 hover:text-red-500'}`}
                       disabled={flagMode&&['sending','uncertain'].includes(activeFlag?.phase)}
-                      onClick={()=>{if(flagMode){if(activeFlag)c.closeFlag(selected,activeFlag);setFlagChoice(null);}else{c.closeMedia(selected,'audio');setDetailChoice(null);setFlagChoice(selected);}}}>
+                      onClick={()=>{if(flagMode){if(activeFlag)c.closeFlag(selected,activeFlag);setFlagChoice(null);}else{ap.close();c.closeMedia(selected,'audio');setDetailChoice(null);setFlagChoice(selected);}}}>
                       🚩 {flagMode?'Exit Flag Mode':'Flag Mode'}
                     </button>}
+                    {!flagMode && lesson.words.length>0 && <ChartAutoplayToggle ap={ap} disabled={!(KG_OL2_ONLINE_MEDIA_ENABLED&&(!showAudioPrefs||prefPlayback))}/>}
                   </ChartToolbar>
                   {flagMode && <div className="mb-4 bg-red-50 border border-red-200 rounded-xl p-3 text-sm text-red-700">Tap a word to report a problem.</div>}
                   {lesson.words.length===0?<p role="status">No translated words in this assigned lesson.</p>:
-                    <ChartCardGrid online>
-                      {lesson.words.map(w=>{
+                    <ChartCardGrid online autoplay={ap.open}>
+                      {lesson.words.map((w,i)=>{
                         const shownHint=hint(w.native_text,w.devanagari,w.pinyin);
                         const item={id:w.id,display_text:w.english_text,translation:{native_text:w.native_text,devanagari:shownHint}};
-                        return <div key={w.id} id={'chart-card-'+w.id} className={'rounded-xl transition-all min-w-0 '+(activeFlag?.word===w?'col-span-2':'')}>
+                        return <div key={w.id} id={'chart-card-'+w.id} className={'rounded-xl transition-all min-w-0 '+(activeFlag?.word===w?'col-span-2':'')+' '+(ap.current?.id===w.id?'ring-4 ring-jade-400 ring-offset-2 scale-[1.03]':'')}>
                           <VocabCard item={item} topicId={selected.topic} languageCode={selected.language}
                             showEnglish={showEnglish} fontClass={fontClass} flagMode={flagMode} flagSelected={activeFlag?.word===w}
-                            onClick={()=>flagMode?c.openFlag(selected,w,shownHint):setDetailChoice({view:selected,word:w})}
+                            onClick={()=>flagMode?c.openFlag(selected,w,shownHint):ap.open?ap.jump(i):setDetailChoice({view:selected,word:w})}
                             onlineChart={{
-                              speaker:KG_OL2_ONLINE_MEDIA_ENABLED?speakerFor(w):null,
-                              visual:colourFor(w)?<div data-ol2-colour-swatch aria-hidden="true" className="w-full h-full border border-gray-200" style={{backgroundColor:colourFor(w)}}/>:
+                              speaker:KG_OL2_ONLINE_MEDIA_ENABLED?speakerFor(w,false,ap):null,
+                              visual:colourFor(w)?<ChartColourSwatch colour={colourFor(w)} online/>:
                                 KG_OL2_ONLINE_MEDIA_ENABLED?<OL2ChartPicture word={w} view={selected} entry={pictureFor(w)}
                                   automatic={automaticPictures} onRequest={retry=>requestPicture(w,retry)} onError={entry=>c.mediaError(selected,entry)}/>:<span className="text-5xl opacity-50">📷</span>,
                               children:<>
@@ -10926,11 +11044,13 @@
                         </div>;
                       })}
                     </ChartCardGrid>}
+                  {ap.open&&!flagMode&&<ChartAutoplayBar ap={ap} vocabulary={autoplayItems} showEnglish={showEnglish} fontClass={fontClass}/>}
                   {detail && <OL2ChartWordDetail word={detail} hint={hint(detail.native_text,detail.devanagari,detail.pinyin)}
                     meaning={detail.english_text} showEnglish={showEnglish} languageCode={selected.language} fontClass={fontClass}
                     colour={colourFor(detail)} picture={pictureFor(detail)}
-                    speaker={KG_OL2_ONLINE_MEDIA_ENABLED?speakerFor(detail,true):null} onClose={()=>setDetailChoice(null)}/>}
+                    speaker={KG_OL2_ONLINE_MEDIA_ENABLED?speakerFor(detail,true,ap):null} onClose={()=>setDetailChoice(null)}/>}
                 </section>}
+                </OL2ChartAutoplay>}
               </>}
           </main>
         </div>

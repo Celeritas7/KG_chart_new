@@ -59,15 +59,16 @@ export async function runAudioPrefTests(h){
       assert.equal(x.redirect,'error');assert.equal(x.profile,'public');
     }
   });
-  await test('historical muted account: no fetch, unmute by explicit save, other voice remains available',async p=>{
+  await test('historical muted account: explicit audio remains available without unsolicited playback',async p=>{
     await enter(p);assert.match(await current(p).innerText(),/Male voice · Muted/);
-    assert.equal(await play(p).isDisabled(),true);assert.equal(await other(p).isDisabled(),true);
-    await play(p).evaluate(b=>b.click());assert.deepEqual(await audioFetches(p),[]);
+    assert.equal(await play(p).isDisabled(),false);assert.equal(await other(p).isDisabled(),false);
+    assert.deepEqual(await audioFetches(p),[]);
+    await audioReady(p);assert.equal((await audioFetches(p))[0].body.voice,'m');
     await show(p);assert.equal(await img(p).count(),1);
     await change(p,'m',false);await saved(p);
     assert.deepEqual(await rec(p),{version:1,voice:'m',muted:false,typing_best:typing});
-    assert.equal(await img(p).count(),1);assert.deepEqual(await audioFetches(p),[]);
-    await audioReady(p);assert.equal((await audioFetches(p))[0].body.voice,'m');
+    assert.equal(await img(p).count(),1);assert.equal((await audioFetches(p)).length,1);
+    await audioReady(p);assert.equal((await audioFetches(p)).at(-1).body.voice,'m');assert.equal((await audioFetches(p)).length,2);
   },{initial:{audioPrefSeed:{voice:'m',muted:true}}});
   await test('mute stops active audio immediately on save; no autoplay on unmute or refresh',async p=>{
     await enter(p);await show(p);await audioReady(p);
@@ -77,7 +78,7 @@ export async function runAudioPrefTests(h){
     assert.equal(await old.evaluate(a=>a.paused&&!a.hasAttribute('src')),true);
     assert.equal((await urls(p)).live.length,1);assert.equal(await img(p).count(),1);
     await release(p,row);await saved(p);assert.match(await current(p).innerText(),/Male voice · Muted/);
-    assert.equal(await play(p).isDisabled(),true);
+    assert.equal(await play(p).isDisabled(),false);
     await change(p,'m',false);await saved(p);
     assert.equal(await audio(p).count(),0);assert.equal((await audioFetches(p)).length,1);
     await refresh(p).click();await lesson(p).waitFor();await state(p,'ready');
@@ -92,7 +93,7 @@ export async function runAudioPrefTests(h){
     await enter(p);await hold(p,'binary');await play(p).click();const row=await held(p,'binary');
     await change(p,'f',true);await saved(p);await release(p,row);
     assert.equal(await audio(p).count(),0);assert.equal((await urls(p)).created.length,0);
-    assert.equal(await play(p).isDisabled(),true);
+    assert.equal(await play(p).isDisabled(),false);
   });
   for(const type of ['revision','bad-version','bad-voice','bad-muted','extra','network','deny']){
     await test('unverified preferences hold audio but not pictures/text: '+type,async p=>{
@@ -167,7 +168,7 @@ export async function runAudioPrefTests(h){
       if(transition==='offline'){await p.evaluate(()=>window.__ol2.online(false));await waitBlocked(p);}
       if(transition==='sign-out'){await route(p).getByRole('button',{name:'Sign out',exact:true}).click();await route(p).waitFor({state:'detached'});}
       await release(p,row);assert.equal((await saves(p)).length,1);assert.equal(await receipts(p),1);
-      if(transition==='topic'){assert.match(await current(p).innerText(),/Male voice · Muted/);assert.equal(await play(p).isDisabled(),true);}
+      if(transition==='topic'){assert.match(await current(p).innerText(),/Male voice · Muted/);assert.equal(await play(p).isDisabled(),false);}
       else assert.equal(await panel(p).count(),0);
     });
   }
