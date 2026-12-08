@@ -1,9 +1,11 @@
 """Negative qualification tests for the exact original-Cards review boundary."""
 
 import contextlib
+import fnmatch
 import importlib.util
 import io
 from pathlib import Path
+import re
 import subprocess
 import unittest
 from unittest.mock import patch
@@ -32,7 +34,8 @@ class OriginalCardsScope(unittest.TestCase):
             self.before += end + b"original separator " + str(i).encode() + b"\n"
         self.after = self.before.replace(b"old region", b"reviewed region")
         self.base_workflows = {path: b"original jobs\n" + scope.WORKFLOW_TRIGGER_ANCHOR +
-                               scope.WORKFLOW_OLD_ADMISSION + b"original fallback and tests\n"
+                               (scope.WORKFLOW_OLD_ADMISSION if path in scope.WORKFLOW_PATHS[:3] else scope.OFFLINE_OLD_ADMISSION) +
+                               b"original fallback and tests\n"
                                for path in scope.WORKFLOW_PATHS}
         self.head_workflows = {path: scope.reviewed_workflow(source) for path, source in self.base_workflows.items()}
 
@@ -150,6 +153,37 @@ class OriginalCardsScope(unittest.TestCase):
                    base_workflows={path: subprocess.check_output(["git", "show", scope.RELEASE_BASE + ":" + path], cwd=ROOT)
                                    for path in scope.WORKFLOW_PATHS},
                    head_workflows={path: (ROOT / path).read_bytes() for path in scope.WORKFLOW_PATHS})
+
+    def test_historical_workflow_trigger_dependencies_are_fully_qualified(self):
+        review_target = subprocess.check_output(["git", "rev-parse", "origin/main"], cwd=ROOT).decode().strip()
+        if review_target != scope.RELEASE_BASE:
+            self.skipTest("Workflow dependency closure is qualified for the pinned C2 review target")
+        triggers = {}
+        for file in (ROOT / ".github/workflows").glob("*.yml"):
+            source = file.read_text()
+            section = re.search(r"(?ms)^  pull_request:\n(.*?)(?=^  [^ \n]|^[^ \n]|\Z)", source)
+            if section:
+                triggers[str(file.relative_to(ROOT))] = re.findall(r"(?m)^      - ['\"]([^'\"]+)['\"]\s*$", section[1])
+
+        def matches(path, patterns):
+            matched = False
+            for pattern in patterns:
+                if fnmatch.fnmatchcase(path, pattern.removeprefix("!")):
+                    matched = not pattern.startswith("!")
+            return matched
+
+        closure = set(scope.WORKFLOW_PATHS[:3])
+        while True:
+            reached = {workflow for workflow, patterns in triggers.items()
+                       if any(matches(path, patterns) for path in closure)}
+            if reached <= closure:
+                break
+            closure.update(reached)
+        c2_workflow = ".github/workflows/kg-original-cards.yml"
+        self.assertTrue(set(scope.WORKFLOW_PATHS) <= set(triggers[c2_workflow]),
+                        "Every qualified historical workflow must directly trigger the C2 scope tests")
+        self.assertEqual(closure, set(scope.WORKFLOW_PATHS) | {c2_workflow},
+                         "Every historical workflow triggered transitively by this correction needs the bounded C2 guard")
 
     def test_command_checks_actual_merge_base_before_reading_candidate(self):
         with patch.object(scope, "git", return_value=b"0" * 40 + b"\n") as call:

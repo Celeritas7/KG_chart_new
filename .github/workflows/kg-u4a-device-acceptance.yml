@@ -31,6 +31,10 @@ on:
       - 'tools/check-restricted-cards-release-scope.py'
       - 'tools/tests/ol2-cards-release-scope.test.py'
       - 'tools/tests/kg-restricted-word-quiz-scope.test.py'
+      - 'sql/kg-chart-original-cards-ratings.sql'
+      - 'sql/kg-chart-original-cards-ratings-rollback.sql'
+      - 'tools/check-original-cards-scope.py'
+      - 'tools/tests/kg-original-cards-scope.test.py'
       - 'tools/check-f1-review-scope.mjs'
       - 'tools/tests/u4b2b3d-review-scope.test.mjs'
   workflow_dispatch:
@@ -64,7 +68,11 @@ jobs:
           done
           BASE=$(git merge-base origin/main HEAD)
           # Each qualified release preserves its reviewed learner, administrator and backend boundary.
-          if [ "$BASE" = "ae62b5a17a9c3c7cbc9ee3f76a39b801d37d2292" ]; then
+          # C2 admits only its exact additive SQL pair and bounded original-UI correction.
+          if [ "$BASE" = "519495954cd615b66ac0d7e6c087a3ec9c44d9c6" ] && git diff --name-only --diff-filter=A "$BASE" HEAD -- sql/kg-chart-original-cards-ratings.sql sql/kg-chart-original-cards-ratings-rollback.sql | grep -q .; then
+            python3 tools/check-original-cards-scope.py "$BASE"
+            python3 tools/tests/kg-original-cards-scope.test.py
+          elif [ "$BASE" = "ae62b5a17a9c3c7cbc9ee3f76a39b801d37d2292" ]; then
             python3 tools/check-restricted-cards-release-scope.py "$BASE"
             python3 tools/tests/ol2-cards-release-scope.test.py
           elif [ "$BASE" = "a3f56c2c9e5bf96153fe66abca7aec3384b955bc" ] && git diff --name-only --diff-filter=A "$BASE" HEAD -- sql/kg-chart-restricted-word-quiz.sql sql/kg-chart-restricted-word-quiz-rollback.sql | grep -q .; then

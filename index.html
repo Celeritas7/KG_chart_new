@@ -9967,10 +9967,15 @@
           // edit must never be used as the guard for undoing this event.
           const latest=await readRatings([id],epoch);
           if(!current(epoch) || s.pending!==pending)return null;
-          s.records={...s.records,...latest};s.pending=null;update();
+          s.records={...s.records,...latest};s.pending=null;
           if(latest[id].version!==ack.record_version || latest[id].rating!==rating){
-            setNotice('The rating changed again. The latest saved value is shown; this earlier action cannot be undone.');return null;
+            // Keep the original card in place until the learner explicitly
+            // refreshes. Clearing the pending action while still ready would
+            // let the unsorted-deck effect silently advance this stale save.
+            s.ready=false;clearMedia();setPhase('error');update();
+            setNotice('The rating changed again. Refresh Cards to read the latest saved value; this earlier action cannot be undone.');return null;
           }
+          update();
           setNotice('');
           return {event:{revision:ack.permission_revision,originalState:pending.originalState},current:{version:ack.record_version}};
         }catch(error){

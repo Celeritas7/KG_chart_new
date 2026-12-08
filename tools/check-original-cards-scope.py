@@ -20,6 +20,14 @@ REVIEWED_CHANGES = {
     ".github/workflows/kg-u3c1-learner-access.yml": "M",
     ".github/workflows/kg-u3c2b1-protected-player.yml": "M",
     ".github/workflows/kg-u3c2b2-protected-media.yml": "M",
+    ".github/workflows/kg-u3d1-offline-policy.yml": "M",
+    ".github/workflows/kg-u3d2a-scoped-pack.yml": "M",
+    ".github/workflows/kg-u3d2b1-private-media-stage.yml": "M",
+    ".github/workflows/kg-u3d2b2-private-playback.yml": "M",
+    ".github/workflows/kg-u3d3a-outbox-hold.yml": "M",
+    ".github/workflows/kg-u3d3b-restricted-bundles.yml": "M",
+    ".github/workflows/kg-u3d3c-restricted-sync.yml": "M",
+    ".github/workflows/kg-u4a-device-acceptance.yml": "M",
     "docs/KG-ORIGINAL-CARDS-RATINGS.md": "A",
     "docs/KG-ORIGINAL-LEARNING-PARITY.md": "M",
     "index.html": "M",
@@ -49,6 +57,14 @@ WORKFLOW_PATHS = (
     ".github/workflows/kg-u3c1-learner-access.yml",
     ".github/workflows/kg-u3c2b1-protected-player.yml",
     ".github/workflows/kg-u3c2b2-protected-media.yml",
+    ".github/workflows/kg-u3d1-offline-policy.yml",
+    ".github/workflows/kg-u3d2a-scoped-pack.yml",
+    ".github/workflows/kg-u3d2b1-private-media-stage.yml",
+    ".github/workflows/kg-u3d2b2-private-playback.yml",
+    ".github/workflows/kg-u3d3a-outbox-hold.yml",
+    ".github/workflows/kg-u3d3b-restricted-bundles.yml",
+    ".github/workflows/kg-u3d3c-restricted-sync.yml",
+    ".github/workflows/kg-u4a-device-acceptance.yml",
 )
 WORKFLOW_TRIGGER_ANCHOR = b"      - 'tools/tests/kg-restricted-word-quiz-scope.test.py'\n"
 WORKFLOW_TRIGGERS = b"""      - 'sql/kg-chart-original-cards-ratings.sql'
@@ -66,6 +82,16 @@ WORKFLOW_NEW_ADMISSION = b"""          # C2 admits only its exact additive SQL p
             python3 tools/tests/kg-original-cards-scope.test.py
           # F2E2f: validate the entire bounded change before admitting its new Edge route.
           elif [ "$BASE" = "c20024981402b90f215b223143a2fe16a08ab8f4" ]; then
+"""
+OFFLINE_OLD_ADMISSION = b"""          # Each qualified release preserves its reviewed learner, administrator and backend boundary.
+          if [ "$BASE" = "ae62b5a17a9c3c7cbc9ee3f76a39b801d37d2292" ]; then
+"""
+OFFLINE_NEW_ADMISSION = b"""          # Each qualified release preserves its reviewed learner, administrator and backend boundary.
+          # C2 admits only its exact additive SQL pair and bounded original-UI correction.
+          if [ "$BASE" = "519495954cd615b66ac0d7e6c087a3ec9c44d9c6" ] && git diff --name-only --diff-filter=A "$BASE" HEAD -- sql/kg-chart-original-cards-ratings.sql sql/kg-chart-original-cards-ratings-rollback.sql | grep -q .; then
+            python3 tools/check-original-cards-scope.py "$BASE"
+            python3 tools/tests/kg-original-cards-scope.test.py
+          elif [ "$BASE" = "ae62b5a17a9c3c7cbc9ee3f76a39b801d37d2292" ]; then
 """
 
 
@@ -102,10 +128,14 @@ def feature_gates(source):
 
 
 def reviewed_workflow(source):
-    if source.count(WORKFLOW_TRIGGER_ANCHOR) != 1 or source.count(WORKFLOW_OLD_ADMISSION) != 1:
+    admissions = [(old, new) for old, new in ((WORKFLOW_OLD_ADMISSION, WORKFLOW_NEW_ADMISSION),
+                                             (OFFLINE_OLD_ADMISSION, OFFLINE_NEW_ADMISSION))
+                  if source.count(old) == 1]
+    if source.count(WORKFLOW_TRIGGER_ANCHOR) != 1 or len(admissions) != 1:
         raise ValueError("Require the exact historical workflow trigger and admission boundaries")
+    old, new = admissions[0]
     return source.replace(WORKFLOW_TRIGGER_ANCHOR, WORKFLOW_TRIGGER_ANCHOR + WORKFLOW_TRIGGERS, 1).replace(
-        WORKFLOW_OLD_ADMISSION, WORKFLOW_NEW_ADMISSION, 1)
+        old, new, 1)
 
 
 def check_scope(base, changes, blobs, modes, base_index, head_index, base_workflows, head_workflows):

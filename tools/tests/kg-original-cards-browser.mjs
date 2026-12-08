@@ -224,11 +224,11 @@ export async function runOriginalCardsUiTests(h){
     await back(p).locator('img').waitFor();
     await p.waitForFunction(()=>document.querySelector('.flip-card-back img')?.naturalWidth===1);
     const normal=route(p).locator('[data-ol2-preferred-play]'),slow=route(p).locator('[data-ol2-slow-play]');
-    await normal.click();await route(p).locator('audio').waitFor();
-    await p.waitForFunction(()=>document.querySelector('[data-ol2-online-chart] audio')?.readyState>=2);
+    await normal.click();await route(p).locator('audio').waitFor({state:'attached'});
+    await p.waitForFunction(()=>{const el=document.querySelector('[data-ol2-original-cards] audio');return el&&!el.paused&&el.readyState>=2;});
     assert.equal(await route(p).locator('audio').evaluate(el=>el.playbackRate),1);
     await slow.click();
-    await p.waitForFunction(()=>document.querySelector('[data-ol2-online-chart] audio')?.playbackRate<1);
+    await p.waitForFunction(()=>{const el=document.querySelector('[data-ol2-original-cards] audio');return el&&!el.paused&&el.readyState>=2&&el.playbackRate===0.7;});
     const requests=await fetches(p);
     assert.ok(requests.some(r=>r.body.kind==='image'&&r.body.word_id===id(1)));
     assert.ok(requests.some(r=>r.body.kind==='audio'&&r.body.word_id===id(1)));
@@ -258,21 +258,23 @@ export async function runOriginalCardsUiTests(h){
     await route(p).getByRole('button',{name:'Stop loading audio',exact:true}).click();
     await release(p,pending);
     assert.equal(await route(p).locator('audio').count(),0,'Cancelled fetch cannot publish an audio element');
-    await normal.click();await route(p).locator('audio').waitFor();
-    await p.waitForFunction(()=>{const el=document.querySelector('[data-ol2-original-cards] audio');return el&&!el.paused;});
+    await normal.click();await route(p).locator('audio').waitFor({state:'attached'});
+    await p.waitForFunction(()=>{const el=document.querySelector('[data-ol2-original-cards] audio');return el&&!el.paused&&el.readyState>=2;});
     const playing=await route(p).locator('audio').elementHandle();
     await route(p).getByRole('button',{name:'Stop audio',exact:true}).click();
     assert.equal(await playing.evaluate(el=>el.paused),true,'Original Stop audio pauses playback');
   },opts);
   await scenario('C2 one-word Skip stops audio and rebinds its original picture',async p=>{
     await open(p);await choose(p,'food');await face(p).click();await back(p).locator('img').waitFor();
-    await route(p).locator('[data-ol2-preferred-play]').click();await route(p).locator('audio').waitFor();
+    await route(p).locator('[data-ol2-preferred-play]').click();await route(p).locator('audio').waitFor({state:'attached'});
+    await p.waitForFunction(()=>{const el=document.querySelector('[data-ol2-original-cards] audio');return el&&!el.paused&&el.readyState>=2;});
     const previous=await route(p).locator('audio').elementHandle();
     await skip(p).click();
     assert.equal(await face(p).getAttribute('data-card-id'),id(1));
     assert.equal(await face(p).evaluate(el=>el.classList.contains('flipped')),false);
     assert.equal(await previous.evaluate(el=>el.paused&&!el.hasAttribute('src')),true);
     await face(p).click();await back(p).locator('img').waitFor();
+    await p.waitForFunction(()=>document.querySelector('[data-ol2-original-cards] .flip-card-back img')?.naturalWidth===1);
     assert.equal(await back(p).locator('img').evaluate(el=>el.naturalWidth),1);
     assert.equal(await receiptCount(p),0);
   },{...opts,initial:{...opts.initial,singleCard:true}});
@@ -333,6 +335,21 @@ export async function runOriginalCardsUiTests(h){
     await route(p).getByRole('button',{name:'Retry original rating',exact:true}).click();await undo(p).waitFor();
     const sent=await saves(p);assert.equal(sent.length,2);assert.deepEqual(sent[1].args,first.args);
     assert.equal(await receiptCount(p),1);assert.equal((await record(p,id(1))).value.review_count,0);
+  },opts);
+  await scenario('C2 superseded rating ACK holds the deck until latest state is explicitly reloaded',async p=>{
+    await open(p);await hold(p,'cards-save');await sort(p,5);const pending=await held(p,'cards-save');
+    await p.evaluate(word=>window.__ol2Cards.setRecord(window.__ol2.a,'ja',word,{record_version:2,
+      value:{rating:1,review_count:4,last_reviewed_at:'2026-12-08T12:01:00Z',next_review_at:null}}),id(1));
+    await release(p,pending);
+    await route(p).locator('[data-ol2-original-cards][data-cards-phase="error"]').waitFor();
+    assert.equal(await face(p).count(),0,'A superseded ACK cannot silently advance the current card');
+    assert.equal(await undo(p).count(),0,'An earlier receipt cannot authorize undo of the newer row');
+    assert.equal((await record(p,id(1))).value.rating,1);
+    assert.equal((await record(p,id(1))).record_version,2);assert.equal(await receiptCount(p),1);
+    await route(p).getByRole('button',{name:'Refresh Cards',exact:true}).click();await face(p).waitFor();
+    await p.waitForFunction(word=>document.querySelector('[data-ol2-original-cards] .flip-card')?.getAttribute('data-card-id')===word,id(2));
+    assert.equal(await face(p).getAttribute('data-card-id'),id(2));
+    assert.equal(await undo(p).count(),0);assert.equal((await saves(p)).length,1);
   },opts);
   await scenario('C2 stale undo cannot erase another confirmed rating',async p=>{
     await open(p);await sort(p,5);await undo(p).waitFor();
