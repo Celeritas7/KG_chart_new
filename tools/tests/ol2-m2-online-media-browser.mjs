@@ -560,6 +560,17 @@ async function scenario(name,run,{enabled=true,media=true,path=false,rating=fals
   const context=await browser.newContext({serviceWorkers:'block',viewport});
   await context.addInitScript(value=>{
     window.__ol2Initial=value;
+    if(value.observeAutoplay){
+      const NativeAudio=window.Audio;
+      window.__ol2AutoPlayed=[];window.__ol2AutoNodes=[];
+      window.Audio=function(...args){
+        const el=new NativeAudio(...args);
+        window.__ol2AutoNodes.push(el);
+        el.addEventListener('play',()=>window.__ol2AutoPlayed.push({rate:el.playbackRate,src:el.src}));
+        return el;
+      };
+      window.Audio.prototype=NativeAudio.prototype;
+    }
     window.__kgF1Initial={r4bLanguages:true,local:{kg_chart_language:'my',kg_chart_view:'quiz'}};
     // Preserve original unrelated device records, including a saved language
     // and a pending-owner canary; the restricted reader never writes them.

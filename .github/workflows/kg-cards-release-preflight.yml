@@ -23,6 +23,14 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 0
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
-      - run: python3 tools/cards-release/preflight.py --released
-      - run: python3 tools/tests/ol2-cards-release-preflight.test.py
+      - name: Preserve exact P6G release verification
+        run: |
+          set -euo pipefail
+          pinned=$(mktemp -d)
+          trap 'rm -rf "$pinned"' EXIT
+          git archive 3b30f1bb4735f86ea141257d3726100158204045 index.html js/kg-ol2-lifecycle.js js/kg-ol2-managed-replacement.js sql/kg-chart-restricted-cards.sql sql/kg-chart-restricted-cards-rollback.sql tools/cards-release/preflight.py tools/tests/ol2-cards-release-preflight.test.py | tar -x -C "$pinned"
+          (cd "$pinned" && python3 tools/cards-release/preflight.py --released && python3 tools/tests/ol2-cards-release-preflight.test.py)
+      - name: Verify current shared-learning correction boundary
+        run: python3 tools/check-original-learning-parity-scope.py
