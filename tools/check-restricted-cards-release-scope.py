@@ -94,7 +94,7 @@ def check_release_trees(before, release, actual):
     require(changes(before, actual) == RELEASE_PATHS | allowed,
             "Complete release path boundary differs")
     for p in changes(before, actual):
-        require(actual[p].startswith(b"100644 blob "),
+        require(actual.get(p, b"").startswith(b"100644 blob "),
                 "Unexpected mode or non-regular file: " + p)
 
 def check_production(before, after):
