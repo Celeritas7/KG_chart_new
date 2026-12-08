@@ -66,7 +66,7 @@ function fixture({baseline=active,args=aDisable,availableFeatures=allFeatures,re
 }
 test('read current revoked identity and bounded feature catalog without roster',async()=>{
  const x=fixture({projection:{data:revoked,error:null}});assert.deepEqual(await x.read(),{kind:'read',data:revoked,availableFeatures:allFeatures});assert.deepEqual(x.calls,[['kg_chart_ol2_admin_lifecycle_state',target]]);
- assert.deepEqual(x.catalogCalls,[{table:'kg_chart_access_feature_catalog',columns:'feature_key,is_active',filter:{column:'feature_key',values:allFeatures},limit:3}]);
+ assert.deepEqual(x.catalogCalls,[{table:'kg_chart_access_feature_catalog',columns:'feature_key,is_active',filter:{column:'feature_key',values:[...allFeatures,'cards']},limit:4}]);
 });
 for(const [name,baseline,args,after] of [['disable',active,aDisable,disabled],['revoke',disabled,aRevoke,revoked],['restore',revoked,aRestore,restored]])test('one atomic '+name+' and exact state/audit readback',async()=>{
  const x=fixture({baseline,args,projection:{data:after,error:null}});assert.deepEqual(await x.run(),{kind:'confirmed',data:after});
@@ -137,7 +137,7 @@ for(const [name,catalog] of [
  ['refusal',{data:null,error:{code:'42501'}}],['network',Error('catalog unavailable')],
  ['duplicate',{data:[catalogRows[0],catalogRows[0]],error:null}],
  ['unknown feature',{data:[{feature_key:'progress',is_active:true}],error:null}],
- ['unbounded',{data:[...catalogRows,catalogRows[0]],error:null}],
+ ['unbounded',{data:[...catalogRows,{feature_key:'cards',is_active:true},catalogRows[0]],error:null}],
  ['extra field',{data:[{...catalogRows[0],label:'Chart'}],error:null}]
 ])test('catalog '+name+' retains readable lifecycle state',async()=>{
  const x=fixture({projection:{data:revoked,error:null},catalog});assert.deepEqual(await x.read(),{kind:'read',data:revoked,availableFeatures:null});

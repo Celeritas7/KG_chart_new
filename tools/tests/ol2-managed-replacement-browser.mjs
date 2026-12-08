@@ -107,10 +107,11 @@ async function scenario(name,run,enabled='publish'){
   await context.route('**/*',route=>{
     const u=new URL(route.request().url());
     if(u.origin!==origin)return route.abort('blockedbyclient');
-    if(enabled==='cards'&&u.pathname==='/js/kg-ol2-managed-replacement.js'){
-      const source=assets.get(u.pathname).toString(),gate='const KG_OL2_ADMIN_CARDS_ENABLED = false;';
+    if(u.pathname==='/js/kg-ol2-managed-replacement.js'){
+      const source=assets.get(u.pathname).toString(),gate='const KG_OL2_ADMIN_CARDS_ENABLED = true;';
       assert.equal(source.split(gate).length,2);
-      return route.fulfill({contentType:'text/javascript',body:source.replace(gate,gate.replace('false','true'))});
+      // Cards scenarios use the exact shipped controller. Historical scenarios retain their original gate-off fixture.
+      if(enabled!=='cards')return route.fulfill({contentType:'text/javascript',body:source.replace(gate,gate.replace('true','false'))});
     }
     return route.continue();
   });

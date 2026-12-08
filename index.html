@@ -9629,7 +9629,7 @@
     // S4B: independently gated Picture → Native mode; no other image mode.
     const KG_OL2_ONLINE_PICTURE_QUIZ_ENABLED = false;
     // Inactive until the independently reviewed Cards grant and release are approved.
-    const KG_OL2_ONLINE_CARDS_ENABLED = false;
+    const KG_OL2_ONLINE_CARDS_ENABLED = true;
     const ol2PictureQuizEnabled = KG_OL2_ONLINE_QUIZ_ENABLED && KG_OL2_ONLINE_MEDIA_ENABLED && KG_OL2_ONLINE_PICTURE_QUIZ_ENABLED;
     function ol2QuizPool(lesson) {
       const rows=(lesson?.words || []).filter(w=>[w.english_text,w.native_text].every(t=>

@@ -68,3 +68,22 @@ test('unified entry keeps local dependencies and does not silently convert to or
  assert.match(app,/kg-chart-offline-auth/);
  assert.match(app,/KGOffline\.setLanguage/);
 });
+
+test('Cards release module is byte-identical in all three builds; offline remains fenced',async()=>{
+ const modulePath='js/kg-ol2-card-practice.mjs';
+ const source=await fs.readFile(path.join(root,modulePath));
+ for(const edition of ['dist-online',...editions]){
+  assert.deepEqual(await read(edition,modulePath),source,edition+' Cards module');
+  if(edition==='dist-online'){
+   const html=(await read(edition,'index.html')).toString();
+   assert.match(html,/const KG_OL2_ONLINE_CARDS_ENABLED = true;/);
+  }else{
+   const shell=await json(edition,'shell-manifest.json');
+   assert.deepEqual(shell.files.filter(f=>f.path===modulePath),[{path:modulePath,sha256:sha256(source)}]);
+   const app=(await read(edition,'assets/app.js')).toString();
+   assert.match(app,/KG_OL2_ONLINE_CHART_ENABLED && !window\.KGOffline/,'Restricted online route remains fenced out of offline runtime');
+   const runtime=(await read(edition,'js/offline-runtime.js')).toString();
+   assert.match(runtime,/const U3D1_OFFLINE_ACCESS_ENABLED = false;/);
+  }
+ }
+});

@@ -11,7 +11,7 @@ spec.loader.exec_module(p6e)
 class PreflightTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.files = p6e.load_exact()
+        cls.files = p6e.load_exact(released=True)
         cls.sql = p6e.preflight(cls.files[p6e.FORWARD])
 
     def test_read_only_fence(self):
@@ -33,6 +33,31 @@ class PreflightTests(unittest.TestCase):
         self.assertIn("Other Cards-dependent routine or policy requires separate review", self.sql)
         self.assertIn("exact reviewed nine-RPC boundary", self.sql)
 
+    def test_exact_historical_gate_off_variant_and_mixed_state_rejection(self):
+        with tempfile.TemporaryDirectory() as temp:
+            dest = Path(temp)
+            for path in p6e.PINNED:
+                target = dest / path
+                target.parent.mkdir(parents=True, exist_ok=True)
+                data = (ROOT / path).read_bytes()
+                if path in p6e.GATES:
+                    flag = p6e.GATES[path]
+                    data = p6e.replace_once(data, f"const {flag} = true;".encode(),
+                                           f"const {flag} = false;".encode())
+                target.write_bytes(data)
+            p6e.load_exact(dest)
+            with self.assertRaises(ValueError):
+                p6e.load_exact(dest, released=True)
+            for path in p6e.GATES:
+                target = dest / path
+                old = target.read_bytes()
+                target.write_bytes((ROOT / path).read_bytes())
+                with self.assertRaises(ValueError):
+                    p6e.load_exact(dest)
+                with self.assertRaises(ValueError):
+                    p6e.load_exact(dest, released=True)
+                target.write_bytes(old)
+
     def test_modified_source_refused(self):
         for modified in (self.files[p6e.FORWARD] + "\n",
                          self.files[p6e.FORWARD].replace("READ COMMITTED", "SERIALIZABLE"),
@@ -47,13 +72,13 @@ class PreflightTests(unittest.TestCase):
                 target = dest / path
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_bytes((ROOT / path).read_bytes())
-            p6e.load_exact(dest)
+            p6e.load_exact(dest, released=True)
             for path in p6e.PINNED:
                 target = dest / path
                 data = target.read_bytes()
                 target.write_bytes(data + b"\n")
                 with self.assertRaises(ValueError):
-                    p6e.load_exact(dest)
+                    p6e.load_exact(dest, released=True)
                 target.write_bytes(data)
 
 if __name__ == "__main__":

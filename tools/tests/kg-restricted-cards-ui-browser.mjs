@@ -11,7 +11,7 @@ export async function runRestrictedCardsUiTests(h){
   };
   const opts={cardsUi:true,initial:{noQuiz:true,cardsGrant:true,quizWords:true}};
   for(const [label,options] of [
-    ['source gate off with grant',{sharedUi:true,initial:{noQuiz:true,cardsGrant:true}}],
+    ['source gate off with grant',{cardsOffUi:true,initial:{noQuiz:true,cardsGrant:true}}],
     ['gate on without grant',{cardsUi:true,initial:{noQuiz:true}}]
   ])await scenario('Cards absent: '+label,async p=>{
     await waitReady(p);
@@ -50,6 +50,16 @@ export async function runRestrictedCardsUiTests(h){
       await lesson(p).waitFor();assert.equal(await deck(p).count(),0);
     },{...opts,viewport});
   }
+  await scenario('released Cards and Word quiz grants coexist without retained card state',async p=>{
+    await waitReady(p);
+    await tab(p).click();await choose(p);await face(p).click();
+    assert.match(await face(p).innerText(),/Meaning ja food/);
+    await route(p).getByRole('button',{name:'Quiz',exact:true}).click();
+    assert.equal(await deck(p).count(),0);
+    await tab(p).click();await face(p).waitFor();
+    assert.match(await face(p).innerText(),/Word ja food/);
+    assert.doesNotMatch(await face(p).innerText(),/Meaning ja food/);
+  },{cardsUi:true,initial:{cardsGrant:true,quizWords:true}});
   await scenario('Cards denied after revised grant',async p=>{
     await waitReady(p);await tab(p).click();await choose(p);
     await face(p).click();
