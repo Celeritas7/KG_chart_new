@@ -1,0 +1,22 @@
+name: KG Chart P6E - Cards release input verification (no activation)
+on:
+  pull_request:
+    paths:
+      - 'tools/cards-release/**'
+      - 'tools/tests/ol2-cards-release-preflight.test.py'
+      - 'docs/OL2-CARDS-RELEASE-PREFLIGHT.md'
+      - '.github/workflows/kg-cards-release-preflight.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  release-inputs:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - run: python3 tools/cards-release/preflight.py
+      - run: python3 tools/tests/ol2-cards-release-preflight.test.py
