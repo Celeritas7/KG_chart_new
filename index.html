@@ -2363,7 +2363,7 @@
     function OL2ChartSpeaker({word,audio,enabled,voice,onPlay,onBind,onError,onPlayback,large=false}) {
       const entry=audio?.word===word?audio:null;
       return <>
-        <SpeakButton text={word.native_text} lang={word.language_code} size={large?'lg':'sm'} slow={large}
+        <SpeakButton text={word.native_text} lang={word.language_code} size={large?'lg':'sm'} slow={large} resource={{ type: 'word_audio', id: word.id, topicId: word.topic_id, language: word.language_code }}
           verifiedPlayback={{enabled,
             state:isSlow=>entry&&!!entry.slow===isSlow?(entry.state==='loading'?'loading':entry.playing?'playing':null):null,
             play:onPlay}}/>

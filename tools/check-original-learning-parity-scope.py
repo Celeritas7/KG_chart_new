@@ -29,11 +29,12 @@ if git("merge-base", "HEAD", "origin/main").strip() == BASE:
         "tools/tests/ol2-s2-audio-preferences-browser.mjs",
         "tools/tests/ol2-m2-online-media-browser.mjs",
         "tools/tests/kg-restricted-shared-ui-browser.mjs",
+        "tools/tests/kg-restricted-study-controls-browser.mjs",
         "docs/KG-ORIGINAL-LEARNING-PARITY.md",
     }
     changed = set(git("diff", "--name-only", BASE, "HEAD").splitlines())
     assert changed == permitted, (changed - permitted, permitted - changed)
-    assert git("rev-parse", "HEAD:index.html").strip() == "61bbb4227e448bf88c07ef08f8c12ef71200df55"
+    assert git("rev-parse", "HEAD:index.html").strip() == "e8755f31beccf6e642ee51ec960a2bf199f08cc8"
     assert git("rev-parse", "HEAD:kg-chart-admin.html").strip() == "7d1d4d3ac851eb5ea95a27f50e5a0ef31964a986"
     # The management controller and all executable admin scripts are untouched.
     scripts = lambda html: re.findall(r"<script\b[^>]*>.*?</script>", html, re.S)

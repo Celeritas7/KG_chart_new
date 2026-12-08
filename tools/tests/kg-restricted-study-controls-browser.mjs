@@ -44,12 +44,20 @@ export async function runRestrictedStudyControlsTests(h){
       // Both personal settings become effective only after the explicit save.
       await voice(p).selectOption('m');await mute(p).check();await save(p).click();await saved(p);
       assert.deepEqual(await record(p),{...original,version:1,voice:'m',muted:true});
-      assert.equal(await preferred(p).isDisabled(),true);assert.equal(await other(p).isDisabled(),true);
-      await show(p);assert.equal(await img(p).count(),1,'Pictures remain available while muted');
+      // The original application's mute preference controls automatic audio only.
+      assert.equal(await preferred(p).isDisabled(),false,'Manual preferred voice remains available');
+      assert.equal(await other(p).isDisabled(),false,'Manual alternate voice remains available');
+      assert.deepEqual(await audioFetches(p),[],'Saving muted preferences does not play a recording');
+      await show(p);assert.equal(await img(p).count(),1,'Pictures remain available while automatic audio is off');
+      await loadAudio(p,preferred);
+      assert.deepEqual((await audioFetches(p)).map(x=>x.body.voice),['m'],'Explicit playback still uses the verified preferred voice');
+      const mutedAudio=await audio(p).elementHandle();
       await mute(p).uncheck();await save(p).click();await saved(p);
-      assert.equal((await record(p)).version,2);assert.deepEqual(await audioFetches(p),[],'Unmute does not autoplay');
+      assert.equal((await record(p)).version,2);
+      assert.equal(await mutedAudio.evaluate(el=>el.paused&&!el.hasAttribute('src')),true,'Changing preferences stops the previous audio');
+      assert.deepEqual((await audioFetches(p)).map(x=>x.body.voice),['m'],'Unmute does not autoplay');
       await loadAudio(p,preferred);await loadAudio(p,other);
-      assert.deepEqual((await audioFetches(p)).map(x=>x.body.voice),['m','f']);
+      assert.deepEqual((await audioFetches(p)).map(x=>x.body.voice),['m','m','f']);
 
       await reportButton(p).click();await report(p).waitFor();
       const editor=report(p),card=editor.locator('xpath=ancestor::article');
