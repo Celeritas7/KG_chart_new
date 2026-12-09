@@ -2413,3 +2413,101 @@ test('F2E2e: a losing cross-tab checkpoint is recoverable through exact complete
   f.store.put(d);assert.equal(f.store.list(OWNER,'my').length,0);
   assert.equal((await f.save(d)).status,'saved');assert.equal(f.calls.length,2);assert.equal(f.rows.size,12);
 });
+
+/* C3: Deployed OL1B managed word quiz transport, distinct from F2 recovery.
+ * Synthetic records and transport only; no hosted network access. */
+function managedWordFixture({quizType='native_to_image',quizLevel}={}){
+  const storage=memoryStorage(),store=API.createStore({storage,uuid,now:()=>AT});
+  let policy={state:'restricted',revision:7,quizSaveContract:'ol1b-word-v1'};
+  let draft=store.start({ownerId:OWNER,languageCode:'my',kind:'word',
+    saveContext:API.captureContext(policy),session:{topic_id:'food',quiz_type:quizType,
+      ...(quizLevel?{quiz_level:quizLevel}:{difficulty:2})}});
+  const word=uuid(),choice=uuid();
+  draft=store.append(draft,{vocabulary_id:word,selected_vocabulary_id:choice,is_correct:false,
+    answered_at:AT});
+  draft=store.append(draft,{vocabulary_id:uuid(),selected_vocabulary_id:null,is_correct:false,
+    answer_text:'timeout',answered_at:AT});
+  store.write(draft);
+  const client=fakeClient(),requests=[];
+  client.rpc=()=>{throw Error('Unexpected F2 RPC');};
+  client.from=()=>{throw Error('Unexpected direct table access');};
+  const receipt=req=>({contract:1,session_id:req.p_payload.session.id,
+    permission_revision:req.p_expected_revision,answer_count:req.p_payload.answers.length,
+    saved:true,progression_evidence:false});
+  let behavior=async req=>receipt(req);
+  const managedWordSave=async req=>{requests.push(copy(req));return behavior(req);};
+  return {client,storage,store,draft,requests,receipt,
+    setPolicy:v=>{policy=v;},setBehavior:v=>{behavior=v;},
+    save:(d=draft,extra={})=>API.save({client,draft:d,store,getAccess:()=>policy,managedWordSave,...extra})};
+}
+test('C3 managed word: original IDs, score, difficulty and partial timeout are sent without owner injection or F2 fallback',async()=>{
+  const f=managedWordFixture();
+  const saved=await f.save();
+  assert.equal(saved.status,'saved');
+  assert.equal(f.requests.length,1);
+  const r=f.requests[0];
+  assert.equal(r.p_expected_revision,7);
+  assert.equal(r.p_payload.session.id,f.draft.id);
+  assert.equal(r.p_payload.session.difficulty,2);
+  assert.equal(r.p_payload.session.total_questions,2);
+  assert.equal(r.p_payload.session.correct_answers,0);
+  assert.equal(Object.hasOwn(r.p_payload.session,'user_id'),false);
+  assert.deepEqual(r.p_payload.answers.map(a=>a.id),copy(f.draft.answers.map(a=>a.id)));
+  assert.equal(r.p_payload.answers[1].answer_text,'timeout');
+  assert.equal(r.p_payload.answers[1].selected_vocabulary_id,null);
+  assert.equal(r.p_payload.answers[1].created_at,AT);
+  assert.ok(r.p_payload.answers.every(a=>!Object.hasOwn(a,'session_id')));
+  assert.equal(f.store.list(OWNER,'my','word').length,0);
+});
+test('C3 managed word: lost receipt preserves immutable durable request for exact retry',async()=>{
+  const f=managedWordFixture();
+  f.setBehavior(async()=>{throw Error('synthetic lost acknowledgement');});
+  assert.equal((await f.save()).status,'pending');
+  const retained=f.store.list(OWNER,'my','word')[0];
+  assert.equal(retained.sealed,true);
+  f.setBehavior(async req=>f.receipt(req));
+  assert.equal((await f.save(retained)).status,'saved');
+  assert.deepEqual(f.requests[0],f.requests[1]);
+});
+test('C3 managed word: stale revision, F2 provenance mismatch, offline and missing transport never dispatch',async()=>{
+  const f=managedWordFixture();
+  f.setPolicy({state:'restricted',revision:8,quizSaveContract:'ol1b-word-v1'});
+  assert.equal((await f.save()).error.code,'KG_QUIZ_STALE_REVISION');
+  f.setPolicy({state:'restricted',revision:7});
+  assert.equal((await f.save()).error.code,'KG_QUIZ_CONTEXT_REQUIRED');
+  f.setPolicy({state:'restricted',revision:7,quizSaveContract:'ol1b-word-v1'});
+  assert.equal((await f.save(f.draft,{offlineClient:true})).error.code,'KG_QUIZ_OFFLINE_DEFERRED');
+  assert.equal((await f.save(f.draft,{managedWordSave:undefined})).error.code,'KG_QUIZ_RPC_UNAVAILABLE');
+  assert.equal(f.requests.length,0);
+  assert.equal(f.store.list(OWNER,'my','word').length,1);
+});
+test('C3 managed word: changed owner before dispatch or during reply retains original draft',async()=>{
+  const f=managedWordFixture();
+  f.client.ownerId=OTHER;
+  assert.equal((await f.save()).error.code,'KG_QUIZ_ACCOUNT_CHANGED');
+  assert.equal(f.requests.length,0);
+  f.client.ownerId=OWNER;
+  f.setBehavior(async req=>{f.client.ownerId=OTHER;return f.receipt(req);});
+  assert.equal((await f.save()).error.code,'KG_QUIZ_ACCOUNT_CHANGED');
+  assert.equal(f.store.list(OWNER,'my','word').length,1);
+});
+test('C3 managed word: malformed or overstated receipts cannot erase recovery',async()=>{
+  const f=managedWordFixture();
+  for(const patch of [{answer_count:1},{session_id:OTHER},{permission_revision:8},{progression_evidence:true},{saved:false},{unexpected:true}]){
+    f.setBehavior(async req=>({...f.receipt(req),...patch}));
+    assert.equal((await f.save()).error.code,'KG_QUIZ_UNCONFIRMED');
+    assert.equal(f.store.list(OWNER,'my','word').length,1);
+  }
+});
+test('C3 managed word: type_word metadata must not be silently stripped to fit installed RPC',async()=>{
+  const f=managedWordFixture({quizType:'type_word',quizLevel:'memory'});
+  assert.equal((await f.save()).error.code,'KG_QUIZ_SCHEMA_REQUIRED');
+  assert.equal(f.requests.length,0);
+  assert.equal(f.store.list(OWNER,'my','word')[0].session.quiz_level,'memory');
+});
+test('C3 managed word: permission change during receipt prevents confirmation',async()=>{
+  const f=managedWordFixture();
+  f.setBehavior(async req=>{f.setPolicy({state:'restricted',revision:8,quizSaveContract:'ol1b-word-v1'});return f.receipt(req);});
+  assert.equal((await f.save()).error.code,'KG_QUIZ_STALE_REVISION');
+  assert.equal(f.store.list(OWNER,'my','word').length,1);
+});
