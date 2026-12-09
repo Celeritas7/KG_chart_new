@@ -30,6 +30,7 @@
   const inFlight = new Map();
   const ATOMIC_LIMIT = 500;
   const ATOMIC_RPC = 'kg_chart_f2_save_recovery_quiz';
+  const MANAGED_WORD_CONTRACT = 'ol1b-word-v1';
   const copy = value => JSON.parse(JSON.stringify(value));
   const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
   const owns = (value, key) => Object.prototype.hasOwnProperty.call(value, key);
@@ -56,17 +57,19 @@
   function captureContext(policy) {
     if (policy?.state === 'legacy') return { mode: 'legacy' };
     if (policy?.state === 'restricted' && Number.isSafeInteger(policy.revision) && policy.revision > 0)
-      return { mode: 'restricted', revision: policy.revision };
+      return { mode: 'restricted', revision: policy.revision,
+        ...(policy.quizSaveContract === MANAGED_WORD_CONTRACT ? { contract: MANAGED_WORD_CONTRACT } : {}) };
     return { mode: 'unverified' };
   }
   function validContext(value) {
     if (!record(value)) return false;
-    if (value.mode === 'restricted') return Object.keys(value).length === 2 &&
+    if (value.mode === 'restricted') return (Object.keys(value).length === 2 && !owns(value,'contract') ||
+        Object.keys(value).length === 3 && value.contract === MANAGED_WORD_CONTRACT) &&
       Number.isSafeInteger(value.revision) && value.revision > 0;
     return ['legacy', 'unverified'].includes(value.mode) && Object.keys(value).length === 1;
   }
   function sameContext(left, right) {
-    return left?.mode === right?.mode && left?.revision === right?.revision &&
+    return left?.mode === right?.mode && left?.revision === right?.revision && left?.contract === right?.contract &&
       (left === undefined) === (right === undefined);
   }
 
@@ -284,7 +287,7 @@
     )) || null;
   }
 
-  async function performSave({ client, draft: supplied, store, getAccess, offlineClient = false }) {
+  async function performSave({ client, draft: supplied, store, getAccess, offlineClient = false, managedWordSave }) {
     let draft = supplied;
     let destination = 'server';
     const denied = error => fail('Quiz saving is not currently permitted for this account. Your recovery copy is retained.',
@@ -321,9 +324,11 @@
           throw blocked('This quiz has no matching original restricted permission revision. It requires reconciliation.', 'KG_QUIZ_CONTEXT_REQUIRED');
         if (original.revision !== current.revision)
           throw blocked('Permissions changed since this quiz began. The original revision and answers are retained.', 'KG_QUIZ_STALE_REVISION');
+        if (original.contract !== current.contract)
+          throw blocked('The original quiz save contract changed. The recovery copy is retained.', 'KG_QUIZ_CONTEXT_REQUIRED');
         if (offlineClient)
           throw blocked('Restricted offline quiz reconciliation is not available yet. The original answers are retained.', 'KG_QUIZ_OFFLINE_DEFERRED');
-        return 'atomic';
+        return original.contract === MANAGED_WORD_CONTRACT ? 'managed-word' : 'atomic';
       }
       return 'legacy';
     };
@@ -363,6 +368,37 @@
             receipt.time_spent_seconds !== draft.session.time_spent_seconds))
         throw fail('The atomic server receipt did not confirm this quiz. Your recovery copy is retained.', 'KG_QUIZ_UNCONFIRMED');
       if (checkRoute() !== 'atomic') throw blocked('Quiz save route changed.', 'KG_QUIZ_CONTEXT_REQUIRED');
+    };
+    // The deployed OL1B managed contract differs from F2. Keep the capture
+    // bound to its original contract and never silently fall back or rebase.
+    const saveManagedWord = async () => {
+      if (draft.kind !== 'word' || draft.answers.length > ATOMIC_LIMIT)
+        throw blocked('This retained quiz is outside the managed word contract.', 'KG_QUIZ_ATOMIC_LIMIT');
+      // OL1B does not currently accept quiz_level. Do not lose original
+      // type_word metadata to make an otherwise incompatible save succeed.
+      if (owns(draft.session, 'quiz_level'))
+        throw blocked('The managed server must preserve this quiz level before saving. Your answers are retained.', 'KG_QUIZ_SCHEMA_REQUIRED');
+      if (typeof managedWordSave !== 'function')
+        throw blocked('The verified managed transport is unavailable. Your answers are retained.', 'KG_QUIZ_RPC_UNAVAILABLE');
+      const {user_id, ...session} = copy(draft.session);
+      const answers = draft.answers.map(({session_id, ...row}) => ({
+        ...copy(row), created_at: row.answered_at
+      }));
+      const request = {p_expected_revision:draft.saveContext.revision,p_payload:{session,answers}};
+      const receipt = await asOwner(() => {
+        if (checkRoute() !== 'managed-word')
+          throw blocked('Quiz save route changed.', 'KG_QUIZ_CONTEXT_REQUIRED');
+        return managedWordSave(request);
+      });
+      if (!record(receipt) ||
+          Object.keys(receipt).sort().join(',') !== 'answer_count,contract,permission_revision,progression_evidence,saved,session_id' ||
+          receipt.contract !== 1 || receipt.session_id !== draft.id ||
+          receipt.permission_revision !== request.p_expected_revision ||
+          receipt.answer_count !== answers.length || receipt.saved !== true ||
+          receipt.progression_evidence !== false)
+        throw fail('The managed server receipt did not confirm this quiz. Your recovery copy is retained.', 'KG_QUIZ_UNCONFIRMED');
+      if (checkRoute() !== 'managed-word')
+        throw blocked('Quiz save route changed. The recovery copy is retained.', 'KG_QUIZ_CONTEXT_REQUIRED');
     };
     const payload = (type, rows) => rows.map(row => Object.fromEntries(Object.entries(row)
       .filter(([key]) => !draft.omittedColumns[type].includes(key))));
@@ -419,6 +455,7 @@
       store.write(draft); // No request may begin until the complete immutable work is durable.
       const route = checkRoute();
       if (route === 'atomic') await saveAtomic();
+      else if (route === 'managed-word') await saveManagedWord();
       else {
         await insert('session', [draft.session]);
         // Legacy schemas and the old offline outbox support only colour summaries.
@@ -447,7 +484,7 @@
     const key = JSON.stringify([options?.draft?.ownerId, options?.draft?.id]);
     const current = inFlight.get(key);
     if (current) {
-      if (current.client === options.client && samePayload(current.draft, options.draft)) return current.task;
+      if (current.client === options.client && current.managedWordSave === options.managedWordSave && samePayload(current.draft, options.draft)) return current.task;
       return Promise.resolve({ status: 'storage-error', draft: options.draft,
         error: { code: 'KG_QUIZ_INFLIGHT_CONFLICT', message:
           'A different set of answers for this quiz is already being saved. These changes are still on this page; keep it open.' } });
@@ -457,7 +494,7 @@
     let snapshot;
     try { snapshot = copy(options.draft); } catch (_) { snapshot = options.draft; }
     const task = performSave(options).finally(() => { if (inFlight.get(key)?.task === task) inFlight.delete(key); });
-    inFlight.set(key, { task, draft: snapshot, client: options.client });
+    inFlight.set(key, { task, draft: snapshot, client: options.client, managedWordSave: options.managedWordSave });
     return task;
   }
 
