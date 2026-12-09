@@ -2511,3 +2511,43 @@ test('C3 managed word: permission change during receipt prevents confirmation',a
   assert.equal((await f.save()).error.code,'KG_QUIZ_STALE_REVISION');
   assert.equal(f.store.list(OWNER,'my','word').length,1);
 });
+
+test('C3 managed word: unknown contract never falls through to the prepared F2 RPC',async()=>{
+  const f=managedWordFixture();
+  f.setPolicy({state:'restricted',revision:7,quizSaveContract:'unknown-v2'});
+  assert.equal(API.captureContext({state:'restricted',revision:7,quizSaveContract:'unknown-v2'}).mode,'unverified');
+  assert.equal((await f.save()).error.code,'KG_QUIZ_ACCESS_UNVERIFIED');
+  assert.equal(f.requests.length,0);
+});
+
+test('C3 original useQuizSaving hook delegates to managed transport and does not award F2 progression',async()=>{
+  const source=await fs.readFile(new URL('../../index.html',import.meta.url),'utf8');
+  const start=source.indexOf('    function useQuizSaving(');
+  const end=source.indexOf('    function QuizSaveStatus(',start);
+  assert.ok(start>=0&&end>start);
+  const f=managedWordFixture(),events=[];
+  const policy={state:'restricted',revision:7,quizSaveContract:'ol1b-word-v1'};
+  const scope={ownerId:OWNER,policy,managedWordSave:async request=>{
+    f.requests.push(copy(request));return f.receipt(request);
+  }};
+  const ctx={React:{useRef:current=>({current})}, KGMediaScopeContext:'media',KGStudyActivityContext:'study',
+    useContext:key=>key==='media'?scope:null,useState:initial=>[initial,()=>{}],
+    useCallback:fn=>fn,useEffect:()=>{}, U3C1_SCOPED_UI_ENABLED:false,
+    quizSaveStore:f.store,quizSaveMemory:new Map(),quizSaveStates:new Map(),quizRecoveryChanged:()=>{},
+    MCQ_QUIZ_TYPES:['native_to_image'],supabase:f.client,
+    window:{KGQuizSave:API,dispatchEvent:event=>events.push(event)},CustomEvent:class{},
+    user:{id:OWNER}};
+  vm.createContext(ctx);
+  vm.runInContext(source.slice(start,end),ctx);
+  let legacyCallbacks=0,restrictedCallbacks=0;
+  const hook=ctx.useQuizSaving({user:{id:OWNER},languageCode:'my',kind:'word',
+    onSaved:()=>legacyCallbacks++,onRestrictedSaved:()=>restrictedCallbacks++});
+  hook.begin({quiz_type:'native_to_image',topic_id:'food',difficulty:2});
+  hook.record({vocabulary_id:uuid(),selected_vocabulary_id:uuid(),is_correct:true,answered_at:AT});
+  assert.equal((await hook.saveCurrent()).status,'saved');
+  assert.equal(f.requests.length,1);
+  assert.equal(f.requests[0].p_expected_revision,7);
+  assert.equal(legacyCallbacks,0);
+  assert.equal(restrictedCallbacks,0);
+  assert.equal(events.length,0);
+});

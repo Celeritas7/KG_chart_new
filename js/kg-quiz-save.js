@@ -56,9 +56,13 @@
   // Never assign a newer revision to already recorded work.
   function captureContext(policy) {
     if (policy?.state === 'legacy') return { mode: 'legacy' };
-    if (policy?.state === 'restricted' && Number.isSafeInteger(policy.revision) && policy.revision > 0)
+    if (policy?.state === 'restricted' && Number.isSafeInteger(policy.revision) && policy.revision > 0) {
+      // Unknown transport identities are never interpreted as F2.
+      if (policy.quizSaveContract !== undefined && policy.quizSaveContract !== MANAGED_WORD_CONTRACT)
+        return { mode: 'unverified' };
       return { mode: 'restricted', revision: policy.revision,
         ...(policy.quizSaveContract === MANAGED_WORD_CONTRACT ? { contract: MANAGED_WORD_CONTRACT } : {}) };
+    }
     return { mode: 'unverified' };
   }
   function validContext(value) {
