@@ -4389,10 +4389,10 @@
       const onRestrictedSavedRef=React.useRef(onRestrictedSaved);
       onRestrictedSavedRef.current=onRestrictedSaved;
       const confirmedScope=React.useRef(null);
-      const confirmationIdentity=JSON.stringify([user?.id,languageCode,capturedPolicy?.state,capturedPolicy?.revision]);
+      const confirmationIdentity=JSON.stringify([user?.id,languageCode,capturedPolicy?.state,capturedPolicy?.revision,capturedPolicy?.quizSaveContract]);
       if(confirmedScope.current?.identity!==confirmationIdentity)
         confirmedScope.current={identity:confirmationIdentity,ownerId:user?.id,languageCode,
-          mode:capturedPolicy?.state,revision:capturedPolicy?.revision};
+          mode:capturedPolicy?.state,revision:capturedPolicy?.revision,contract:capturedPolicy?.quizSaveContract};
       const [state, setState] = useState({ status: 'idle' });
       const [pending, setPending] = useState([]);
       const [recoveryError, setRecoveryError] = useState(false);
@@ -4464,7 +4464,8 @@
         }
         quizRecoveryChanged();
         const result = await window.KGQuizSave.save({ client: supabase, draft: sealed, store: quizSaveStore,
-          getAccess: () => canStudy(activityTicket) ? accessRef.current : null, offlineClient: window.KGOffline?.client === supabase });
+          getAccess: () => canStudy(activityTicket) ? accessRef.current : null, offlineClient: window.KGOffline?.client === supabase,
+          managedWordSave:scope?.managedWordSave });
         const success = result.status === 'saved' || result.status === 'queued';
         if (success) quizSaveMemory.delete(draft.id);
         else quizSaveMemory.set(draft.id, result.draft);
@@ -4475,14 +4476,16 @@
           else if (success) setRecoveryResult(result);
           refresh();
         }
+        // OL1B reports practice records, not independently verified progression.
         if(canStudy(activityTicket)&&result.status==='saved'&&result.draft.saveContext?.mode==='restricted'&&
+           !result.draft.saveContext?.contract&&
            (result.draft.kind==='word'||result.draft.session.quiz_type==='typing_recall'))
           window.dispatchEvent(new CustomEvent('kg-path-evidence-confirmed',{detail:{ownerId:result.draft.ownerId,
             languageCode:result.draft.languageCode,revision:result.draft.saveContext.revision}}));
         // F2E2c advances only from a confirmed atomic MCQ save in the same
         // uninterrupted scope. The legacy callback still owns auto-ratings.
         const confirmedMcq=result.status==='saved'&&result.draft.kind==='word'&&
-          result.draft.saveContext?.mode==='restricted'&&MCQ_QUIZ_TYPES.includes(result.draft.session.quiz_type)&&
+          result.draft.saveContext?.mode==='restricted'&&!result.draft.saveContext?.contract&&MCQ_QUIZ_TYPES.includes(result.draft.session.quiz_type)&&
           Number.isInteger(result.draft.session.difficulty)&&result.draft.session.difficulty>=1&&result.draft.session.difficulty<=4;
         const originalStillCurrent=()=>canStudy(activityTicket)&&mounted.current&&confirmedScope.current===originalScope&&
           originalScope.ownerId===result.draft.ownerId&&originalScope.languageCode===result.draft.languageCode&&
@@ -4605,6 +4608,7 @@
       const [quizCompleted, setQuizCompleted] = useState(false);
       const [quizAnswers, setQuizAnswers] = useState([]);
       const [recentSessions, setRecentSessions] = useState([]);
+      const [managedHistoryRecord,setManagedHistoryRecord]=useState(null);
 
       const lv = useLevels(user, languageCode);
       const isMcq = MCQ_QUIZ_TYPES.includes(quizType);
@@ -4661,9 +4665,25 @@
       useEffect(() => { saveToStorage(WB_STORAGE_KEY, wb); }, [wb]);
       useEffect(() => { saveToStorage(TW_STORAGE_KEY, tw); }, [tw]);
 
-      // Load recent quiz sessions
+      // A managed route must supply an owner/revision-bound history adapter.
+      // It cannot issue the legacy history-table query or retain its results.
+      const historyScope=useContext(KGMediaScopeContext);
+      const managedHistory=historyScope?.policy?.quizSaveContract!==undefined;
+      const historyIdentity=JSON.stringify([user?.id,languageCode,historyScope?.policy?.state,
+        historyScope?.policy?.revision,historyScope?.policy?.quizSaveContract]);
       useEffect(() => {
+        let cancelled=false;
         if (!user) return;
+        if(managedHistory){
+          setManagedHistoryRecord(null);
+          if(historyScope.policy.quizSaveContract!=='ol1b-word-v1'||!canStudy()||historyScope.ownerId!==user.id||typeof historyScope.readManagedWordHistory!=='function')return;
+          const activityTicket=study?.capture();
+          const abort=new AbortController();
+          Promise.resolve().then(()=>historyScope.readManagedWordHistory({signal:abort.signal}))
+            .then(rows=>{if(!cancelled&&(!study||study.current(activityTicket))&&Array.isArray(rows))
+              setManagedHistoryRecord({identity:historyIdentity,rows});}).catch(()=>{});
+          return()=>{cancelled=true;abort.abort();};
+        }
         supabase
           .from(TABLES.quizSessions)
           .select('*')
@@ -4672,8 +4692,10 @@
           .in('quiz_type', QUIZ_TYPES.map(q => q.id))
           .order('created_at', { ascending: false })
           .limit(5)
-          .then(({ data }) => { if (data) setRecentSessions(data); });
-      }, [user, languageCode, sessionSaved]);
+          .then(({ data }) => { if (!cancelled&&data) setRecentSessions(data); });
+        return()=>{cancelled=true;};
+      }, [user, languageCode, sessionSaved,historyIdentity,managedHistory&&studyPaused,historyScope?.readManagedWordHistory]);
+      const visibleRecentSessions=managedHistory?(canStudy()&&managedHistoryRecord?.identity===historyIdentity?managedHistoryRecord.rows:[]):recentSessions;
 
       // Save the session once: on completion, or when leaving mid-quiz with answers (so every faced word counts)
       const persistSession = () => saving.saveCurrent();
@@ -5132,11 +5154,11 @@
               </div>
             </div>
 
-            {recentSessions.length > 0 && (
+            {visibleRecentSessions.length > 0 && (
               <div className="bg-white rounded-2xl shadow-lg p-6 mt-6">
                 <h3 className="text-lg font-bold text-gray-800 mb-4">Recent Quizzes</h3>
                 <div className="space-y-3">
-                  {recentSessions.map(s => {
+                  {visibleRecentSessions.map(s => {
                     const pct = s.total_questions > 0 ? Math.round((s.correct_answers / s.total_questions) * 100) : 0;
                     const topicObj = topics.find(t => t.id === s.topic_id);
                     const topicLabel = s.topic_id ? (topicObj ? `${topicObj.icon} ${topicObj.translation?.title_native}` : s.topic_id) : 'All Topics';
