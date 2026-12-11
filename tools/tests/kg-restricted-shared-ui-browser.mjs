@@ -98,7 +98,10 @@ export async function runSharedChartUiTests(h){
     const q=route(p).locator('[data-ol2-word-quiz]');
     await q.waitFor();assert.equal(await lesson(p).count(),0);
     assert.equal((await urls(p)).live.length,0);
+    await q.getByRole('button',{name:'All',exact:true}).click();
+    assert.match(await q.innerText(),/All words/);
     await q.getByRole('button',{name:'Start word quiz',exact:true}).click();
+    assert.equal(await q.getByText('1 / 2',{exact:true}).count(),1);
     for(let i=0;i<2;i++)await q.locator('[data-ol2-quiz-choice]').first().click();
     await q.getByRole('button',{name:'Save attempt',exact:true}).click();
     await q.getByText('Attempt saved. Each new attempt is saved separately.',{exact:true}).waitFor();
