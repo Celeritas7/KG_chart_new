@@ -4575,6 +4575,44 @@
       </section>;
     }
 
+    async function readManagedWordHistory({owner, revision, language, signal, check}) {
+      check();
+      const result = await ol2RatingRpc({client:supabase, projectUrl:SUPABASE_URL, anonKey:SUPABASE_ANON_KEY,
+        owner, operation:'quiz-history', args:{p_expected_revision:revision, p_language:language}, signal, check});
+      check();
+      const validDate = value => typeof value === 'string' && Number.isFinite(Date.parse(value));
+      const validRow = row => ol2ChartKeys(row, ['id','topic_id','quiz_type','total_questions','correct_answers',
+        'difficulty','created_at','completed_at']) && ol2ChartUuid(row.id) &&
+        (row.topic_id === null || ol2ChartTopic(row.topic_id)) && QUIZ_TYPES.some(type => type.id === row.quiz_type) &&
+        Number.isInteger(row.total_questions) && row.total_questions >= 1 && row.total_questions <= 500 &&
+        Number.isInteger(row.correct_answers) && row.correct_answers >= 0 && row.correct_answers <= row.total_questions &&
+        (row.difficulty === null || Number.isSafeInteger(row.difficulty)) && validDate(row.created_at) &&
+        (row.completed_at === null || validDate(row.completed_at));
+      if (!ol2ChartKeys(result, ['contract','owner_id','permission_revision','language_code','sessions']) ||
+          result.contract !== 1 || result.owner_id !== owner || result.permission_revision !== revision ||
+          result.language_code !== language || !ol2ChartList(result.sessions,5,validRow) ||
+          !ol2ChartUnique(result.sessions.map(row => row.id))) ol2ChartReject();
+      return result.sessions;
+    }
+
+    function OL2RecentWordQuizzes({view, controller, topics}) {
+      const [record,setRecord] = useState(null);
+      useEffect(() => {
+        const abort = new AbortController();
+        const check = () => {
+          if (abort.signal.aborted || !controller.canReadQuizHistory(view)) ol2ChartReject();
+        };
+        readManagedWordHistory({owner:view.owner, revision:view.catalog.permission_revision, language:view.language,
+          signal:abort.signal, check}).then(rows => {
+            check();
+            setRecord({view,rows});
+          }).catch(() => {});
+        return () => abort.abort();
+      }, [view, controller]);
+      return record?.view === view && controller.canReadQuizHistory(view)
+        ? <RecentWordQuizzes sessions={record.rows} topics={topics} /> : null;
+    }
+
     function RecentWordQuizzes({sessions, topics}) {
       if (!sessions.length) return null;
       return (
@@ -9708,44 +9746,6 @@
           v.permission_revision !== request.p_expected_revision || !ol2RatingVersion(v.record_version) ||
           v.record_version !== request.p_expected_version + 1) ol2RatingReject();
     }
-    async function readManagedWordHistory({owner, revision, language, signal, check}) {
-      check();
-      const result = await ol2RatingRpc({client:supabase, projectUrl:SUPABASE_URL, anonKey:SUPABASE_ANON_KEY,
-        owner, operation:'quiz-history', args:{p_expected_revision:revision, p_language:language}, signal, check});
-      check();
-      const validDate = value => typeof value === 'string' && Number.isFinite(Date.parse(value));
-      const validRow = row => ol2ChartKeys(row, ['id','topic_id','quiz_type','total_questions','correct_answers',
-        'difficulty','created_at','completed_at']) && ol2ChartUuid(row.id) &&
-        (row.topic_id === null || ol2ChartTopic(row.topic_id)) && QUIZ_TYPES.some(type => type.id === row.quiz_type) &&
-        Number.isInteger(row.total_questions) && row.total_questions >= 1 && row.total_questions <= 500 &&
-        Number.isInteger(row.correct_answers) && row.correct_answers >= 0 && row.correct_answers <= row.total_questions &&
-        (row.difficulty === null || Number.isSafeInteger(row.difficulty)) && validDate(row.created_at) &&
-        (row.completed_at === null || validDate(row.completed_at));
-      if (!ol2ChartKeys(result, ['contract','owner_id','permission_revision','language_code','sessions']) ||
-          result.contract !== 1 || result.owner_id !== owner || result.permission_revision !== revision ||
-          result.language_code !== language || !ol2ChartList(result.sessions,5,validRow) ||
-          !ol2ChartUnique(result.sessions.map(row => row.id))) ol2ChartReject();
-      return result.sessions;
-    }
-
-    function OL2RecentWordQuizzes({view, controller, topics}) {
-      const [record,setRecord] = useState(null);
-      useEffect(() => {
-        const abort = new AbortController();
-        const check = () => {
-          if (abort.signal.aborted || !controller.canReadQuizHistory(view)) ol2ChartReject();
-        };
-        readManagedWordHistory({owner:view.owner, revision:view.catalog.permission_revision, language:view.language,
-          signal:abort.signal, check}).then(rows => {
-            check();
-            setRecord({view,rows});
-          }).catch(() => {});
-        return () => abort.abort();
-      }, [view, controller]);
-      return record?.view === view && controller.canReadQuizHistory(view)
-        ? <RecentWordQuizzes sessions={record.rows} topics={topics} /> : null;
-    }
-
     async function ol2RatingRpc({client,projectUrl,anonKey,owner,operation,args,signal,check}) {
       // The existing OL1B state/receipt projections do not echo UID or word.
       // Pin each POST to the verified owner's bearer, rather than allow a
