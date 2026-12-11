@@ -4646,6 +4646,58 @@
       );
     }
 
+    function WordQuizProgress({index, total, score}) {
+      return (
+        <div className="flex items-center gap-4">
+          <div className="text-sm text-gray-500">{index + 1} / {total}</div>
+          <div className="w-32 h-2 bg-gray-200 rounded-full overflow-hidden">
+            <div className="h-full bg-jade-500 transition-all duration-300" style={{ width: `${((index + 1) / total) * 100}%` }} />
+          </div>
+          <div className="bg-gradient-to-r from-jade-500 to-jade-600 text-white px-4 py-2 rounded-xl font-bold shadow-md">
+            {score.correct}/{score.total}
+          </div>
+        </div>
+      );
+    }
+
+    function WordQuizTarget({dailyTarget, setDailyTarget}) {
+      return (
+        <div>
+          <label className="block text-sm font-semibold text-gray-700 mb-2">
+            Daily Target <span className="text-gray-400 font-normal ml-2">({dailyTarget === 0 ? 'All' : dailyTarget} words)</span>
+          </label>
+          <div className="grid grid-cols-4 gap-2">
+            {DAILY_TARGET_OPTIONS.map(target => (
+              <button key={target} onClick={() => setDailyTarget(target)}
+                className={`py-3 rounded-xl border-2 font-medium transition-all ${
+                  dailyTarget === target ? 'border-jade-500 bg-jade-50 text-jade-700' : 'border-gray-200 hover:border-gray-300'
+                }`}>{target === 0 ? 'All' : target}</button>
+            ))}
+          </div>
+        </div>
+      );
+    }
+
+    function wordQuizQuestions({playable, topicWords, pool, target, choiceCount, weightOf, nativeText}) {
+      const ordered = weightOf ? weightedShuffle(playable, weightOf) : shuffleArr(playable);
+      const selected = ordered.slice(0, target === 0 ? ordered.length : target);
+      const options = selected.map(question => {
+        const sameTopic = shuffleArr(topicWords.filter(word => word.id !== question.id && word.topic_id === question.topic_id));
+        const otherTopics = shuffleArr(pool.filter(word => word.id !== question.id && word.topic_id !== question.topic_id));
+        const seen = new Set([nativeText(question)]);
+        const wrong = [];
+        for (const word of [...sameTopic, ...otherTopics]) {
+          const text = nativeText(word);
+          if (text && seen.has(text)) continue;
+          if (text) seen.add(text);
+          wrong.push(word);
+          if (wrong.length === choiceCount - 1) break;
+        }
+        return shuffleArr([question, ...wrong]);
+      });
+      return {selected, options};
+    }
+
     function WordQuizView({ topics, vocabulary, poolVocabulary, ratings, onRate, languageCode, user, onSessionSaved, modeToggle, meaningName, onReadyChange }) {
       const rules = React.useContext(RulesContext);
       const study = useContext(KGStudyActivityContext);
@@ -4788,26 +4840,11 @@
         saving.begin({ topic_id: quizTopic === 'all' || quizTopic === 'everything' ? null : quizTopic,
           quiz_type: quizType, ...(quizType === 'type_word' ? { quiz_level: twLevel } : {}),
           ...(isMcq ? { difficulty: nextLevel.n } : {}) });
-        const targetCount = wordTarget;
-        // All buckets: words you're still learning come up more often (weighted shuffle), well-known ones less
-        const shuffled = quizBucket === 'all' ? weightedShuffle(playableVocab, v => BUCKET_WEIGHT[bucketOf(v)]) : shuffleArr(playableVocab);
-        const selected = shuffled.slice(0, targetCount);
-        // Freeze each question's options now so re-renders can't reshuffle them
-        const frozen = selected.map(q => {
-          const sameTopic = shuffleArr(topicVocab.filter(v => v.id !== q.id && v.topic_id === q.topic_id));
-          const otherTopics = shuffleArr(pool.filter(v => v.id !== q.id && v.topic_id !== q.topic_id));
-          // Skip options that read the same as the answer or each other (Korean 배 = pear, ship, stomach)
-          const textOf = v => (v.translation?.native_text || '').trim();
-          const seen = new Set([textOf(q)]);
-          const wrong = [];
-          for (const v of [...sameTopic, ...otherTopics.filter(v => !sameTopic.includes(v))]) {
-            const t = textOf(v);
-            if (t && seen.has(t)) continue;
-            if (t) seen.add(t);
-            wrong.push(v);
-            if (wrong.length === (isMcq ? nextLevel.choices : 4) - 1) break;
-          }
-          return shuffleArr([q, ...wrong]);
+        const {selected, options:frozen} = wordQuizQuestions({
+          playable:playableVocab, topicWords:topicVocab, pool, target:wordTarget,
+          choiceCount:isMcq ? nextLevel.choices : 4,
+          weightOf:quizBucket === 'all' ? word => BUCKET_WEIGHT[bucketOf(word)] : null,
+          nativeText:word => (word.translation?.native_text || '').trim()
         });
         setQuizOptions(frozen);
         setQuizWords(selected);
@@ -5107,19 +5144,7 @@
                   </div>
                 )}
 
-                <div>
-                  <label className="block text-sm font-semibold text-gray-700 mb-2">
-                    Daily Target <span className="text-gray-400 font-normal ml-2">({dailyTarget === 0 ? 'All' : dailyTarget} words)</span>
-                  </label>
-                  <div className="grid grid-cols-4 gap-2">
-                    {DAILY_TARGET_OPTIONS.map(target => (
-                      <button key={target} onClick={() => setDailyTarget(target)}
-                        className={`py-3 rounded-xl border-2 font-medium transition-all ${
-                          dailyTarget === target ? 'border-jade-500 bg-jade-50 text-jade-700' : 'border-gray-200 hover:border-gray-300'
-                        }`}>{target === 0 ? 'All' : target}</button>
-                    ))}
-                  </div>
-                </div>
+                <WordQuizTarget dailyTarget={dailyTarget} setDailyTarget={setDailyTarget} />
 
                 <div>
                   <label className="block text-sm font-semibold text-gray-700 mb-2">Quiz Type</label>
@@ -5317,15 +5342,7 @@
           <div className="bg-white rounded-2xl shadow-lg p-4 mb-6">
             <div className="flex flex-wrap items-center justify-between gap-4">
               <button onClick={leaveQuiz} className="px-4 py-2 bg-gray-100 rounded-xl hover:bg-gray-200 font-medium">← Back</button>
-              <div className="flex items-center gap-4">
-                <div className="text-sm text-gray-500">{currentWordIndex + 1} / {quizWords.length}</div>
-                <div className="w-32 h-2 bg-gray-200 rounded-full overflow-hidden">
-                  <div className="h-full bg-jade-500 transition-all duration-300" style={{ width: `${((currentWordIndex + 1) / quizWords.length) * 100}%` }} />
-                </div>
-                <div className="bg-gradient-to-r from-jade-500 to-jade-600 text-white px-4 py-2 rounded-xl font-bold shadow-md">
-                  {score.correct}/{score.total}
-                </div>
-              </div>
+              <WordQuizProgress index={currentWordIndex} total={quizWords.length} score={score} />
             </div>
           </div>
 
@@ -9870,11 +9887,6 @@
       const meanings=counts('english_text'),natives=counts('native_text');
       return rows.filter(w=>meanings.get(key(w.english_text))===1 && natives.get(key(w.native_text))===1);
     }
-    function ol2QuizShuffle(rows) {
-      const out=rows.slice();
-      for(let i=out.length-1;i>0;--i){const j=Math.floor(Math.random()*(i+1));[out[i],out[j]]=[out[j],out[i]];}
-      return out;
-    }
     function ol2QuizAck(v,request) {
       const s=request.p_payload.session;
       if (!ol2ChartKeys(v,['contract','session_id','permission_revision','answer_count','saved','progression_evidence']) ||
@@ -10211,6 +10223,7 @@
       const [frame,setFrame] = useState(null);
       const [showEnglish,setShowEnglish] = useState(true);
       const [tabChoice,setTabChoice]=useState('chart');
+      const [quizTarget,setQuizTarget]=useState(10);
       const [flagChoice,setFlagChoice]=useState(null);
       const [detailChoice,setDetailChoice]=useState(null);
       const [,setConverterReady] = useState(false);
@@ -10499,16 +10512,18 @@
           quizUpdate(view,entry);
         };
         c.quizPictureError = quizPictureFailed;
-        c.startQuiz = (view,quizType='english_to_native') => {
+        c.startQuiz = (view,quizType,target) => {
           if (!KG_OL2_ONLINE_QUIZ_ENABLED || !actionCurrent(view) || !view.quizAllowed ||
               !quizGrant || view.loading || !view.lesson || c.quiz ||
               !(quizType==='english_to_native' || (quizType==='image_to_native' && ol2PictureQuizEnabled))) return;
           const pool=ol2QuizPool(view.lesson);
-          if (pool.length<2) return;
-          const questions=ol2QuizShuffle(pool).slice(0,10).map(w=>Object.freeze({
-            wordId:w.id,prompt:w.english_text,
-            choices:Object.freeze(ol2QuizShuffle([w,...ol2QuizShuffle(pool.filter(x=>x.id!==w.id)).slice(0,3)])
-              .map(x=>Object.freeze({id:x.id,text:x.native_text})))
+          if (pool.length<2 || !DAILY_TARGET_OPTIONS.includes(target) ||
+              (target === 0 ? pool.length : Math.min(target,pool.length)) > window.KGQuizSave.atomicLimit) return;
+          const {selected, options} = wordQuizQuestions({playable:pool, topicWords:pool, pool,
+            target, choiceCount:4, nativeText:word => word.native_text.trim()});
+          const questions = selected.map((word,index) => Object.freeze({
+            wordId:word.id, prompt:word.english_text,
+            choices:Object.freeze(options[index].map(choice => Object.freeze({id:choice.id,text:choice.native_text})))
           }));
           const entry={view,abort:new AbortController(),phase:'answering',quizType,picture:null,id:crypto.randomUUID(),
             createdAt:new Date().toISOString(),questions:Object.freeze(questions),answers:[],request:null};
@@ -11099,6 +11114,8 @@
       const activeRating = KG_OL2_ONLINE_RATING_ENABLED && ratingFrame?.view === selected ? ratingFrame.entry : null;
       const activeFlag = KG_OL2_ONLINE_FLAGS_ENABLED && flagFrame?.view===selected ? flagFrame.entry : null;
       const activeQuiz = KG_OL2_ONLINE_QUIZ_ENABLED && quizFrame?.view===selected ? quizFrame.entry : null;
+      const quizPoolSize = selected?.quizAllowed ? ol2QuizPool(selected.lesson).length : 0;
+      const quizTooLarge = (quizTarget === 0 ? quizPoolSize : Math.min(quizTarget,quizPoolSize)) > window.KGQuizSave.atomicLimit;
       const quizIndex=activeQuiz?.answers.length ?? 0;
       const quizQuestion=activeQuiz?.questions[quizIndex];
       const pictureQuiz=activeQuiz?.quizType==='image_to_native';
@@ -11277,19 +11294,23 @@
                     className="bg-white rounded-xl border border-gray-200 p-4 space-y-3 break-words">
                     <h2 className="font-semibold">Word quiz · {pictureQuiz ? 'Picture' : 'English'} → {quizLanguage}</h2>
                     {!activeQuiz && <>
-                      <p className="text-sm">Choose the {quizLanguage} word for each English prompt. Practise up to 10 words from this lesson. Each saved attempt is separate.</p>
-                      {ol2QuizPool(lesson).length<2 && <p role="status" className="text-sm">This lesson needs at least two distinct words for a quiz.</p>}
+                      <p className="text-sm">Choose the {quizLanguage} word for each English prompt. Each saved attempt is separate.</p>
+                      <WordQuizTarget dailyTarget={quizTarget} setDailyTarget={setQuizTarget} />
+                      {quizTooLarge && <p role="alert">Choose a smaller daily target to save this attempt.</p>}
+                      {quizPoolSize<2 && <p role="status" className="text-sm">This lesson needs at least two distinct words for a quiz.</p>}
                       <button type="button" ref={quizStartRef} data-ol2-start-quiz className="min-h-[44px] border rounded-lg px-3 py-2 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 focus-visible:ring-offset-2"
-                        disabled={ol2QuizPool(lesson).length<2} onClick={()=>c.startQuiz(selected)}>Start word quiz</button>
+                        disabled={quizPoolSize<2 || quizTooLarge} onClick={()=>c.startQuiz(selected,'english_to_native',quizTarget)}>Start word quiz</button>
                       {ol2PictureQuizEnabled && <div className="border-t pt-3 space-y-2">
                         <h3 className="text-sm font-semibold">Picture → Native</h3>
                         <p className="text-sm">Choose the native word for the picture. If a picture is unavailable, retry it or cancel the unsaved attempt.</p>
                         <button type="button" className="min-h-[44px] border rounded-lg px-3 py-2 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 focus-visible:ring-offset-2"
-                          disabled={ol2QuizPool(lesson).length<2} onClick={()=>c.startQuiz(selected,'image_to_native')}>Start picture quiz</button>
+                          disabled={quizPoolSize<2 || quizTooLarge} onClick={()=>c.startQuiz(selected,'image_to_native',quizTarget)}>Start picture quiz</button>
                       </div>}
                     </>}
                     {activeQuiz?.phase==='answering' && quizQuestion && <>
-                      <p id="ol2-quiz-position" data-ol2-quiz-position aria-live="polite" aria-atomic="true" className="text-sm">Question {quizIndex+1} of {activeQuiz.questions.length}</p>
+                      <WordQuizProgress index={quizIndex} total={activeQuiz.questions.length}
+                        score={{correct:quizScore,total:quizIndex}} />
+                      <p className="sr-only" id="ol2-quiz-position" data-ol2-quiz-position aria-live="polite" aria-atomic="true">Question {quizIndex+1} of {activeQuiz.questions.length}</p>
                       <h3 ref={quizQuestionRef} data-ol2-quiz-question-heading tabIndex={-1} aria-describedby="ol2-quiz-position"
                         className="text-xl font-semibold rounded focus:outline-none focus:ring-2 focus:ring-amber-500 focus:ring-offset-2">
                         {pictureQuiz ? 'Choose the word for the picture' : <span data-ol2-quiz-prompt>{quizQuestion.prompt}</span>}

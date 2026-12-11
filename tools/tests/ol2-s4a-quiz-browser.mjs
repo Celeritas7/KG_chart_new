@@ -41,7 +41,12 @@ export async function runOnlineQuizTests(h){
     },{initial});
   }
   await test('current lesson only; explicit atomic save and separate attempts',async p=>{
-    await enter(p);assert.equal(await lesson(p).count(),0);assert.equal(await choices(p).count(),2);
+    await waitReady(p);await open(p);
+    const target=quiz(p).getByRole('button',{name:'All',exact:true});
+    await target.click();
+    assert.match(await quiz(p).innerText(),/All words/);
+    await start(p).click();await state(p,'answering');
+    assert.equal(await lesson(p).count(),0);assert.equal(await choices(p).count(),2);
     assert.equal(await quiz(p).getByRole('heading',{name:'Word quiz · English → Japanese',exact:true}).count(),1);
     assert.ok((await choices(p).allTextContents()).every(t=>t.endsWith('ja food')));
     await complete(p);assert.deepEqual(await calls(p),[]);assert.match(await quiz(p).innerText(),/Result: 1 \/ 2/);
