@@ -1,0 +1,58 @@
+name: C3 history SQL smoke
+on:
+  pull_request:
+    paths:
+      - 'sql/kg-chart-original-quiz-history*.sql'
+      - '.github/workflows/kg-c3-history-smoke.yml'
+permissions:
+  contents: read
+jobs:
+  history:
+    runs-on: ubuntu-latest
+    services:
+      db:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: fixture
+        ports:
+          - 5432:5432
+        options: --health-cmd pg_isready --health-interval 2s --health-timeout 3s --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Exercise scoped projection and withdrawal
+        env:
+          PGHOST: localhost
+          PGUSER: postgres
+          PGPASSWORD: fixture
+        run: |
+          psql -X -v ON_ERROR_STOP=1 <<'SQL'
+          CREATE ROLE authenticated;
+          CREATE ROLE anon;
+          CREATE ROLE service_role;
+          CREATE ROLE kg_chart_fasttrack_guest;
+          CREATE SCHEMA kg_chart_ol1b_private;
+          CREATE FUNCTION kg_chart_ol1b_private.lock_gate_exclusive() RETURNS void LANGUAGE sql AS 'SELECT NULL::void';
+          CREATE FUNCTION kg_chart_ol1b_private.lock_caller(bigint) RETURNS jsonb LANGUAGE sql AS $$ SELECT '{"mode":"restricted","uid":"00000000-0000-0000-0000-000000000001"}'::jsonb $$;
+          CREATE FUNCTION kg_chart_ol1b_private.can_feature(text) RETURNS boolean LANGUAGE sql AS 'SELECT true';
+          CREATE FUNCTION kg_chart_ol1b_private.can_language(text) RETURNS boolean LANGUAGE sql AS $$ SELECT $1='my' $$;
+          CREATE FUNCTION kg_chart_ol1b_private.can_topic(text,text) RETURNS boolean LANGUAGE sql AS $$ SELECT $2='food' $$;
+          CREATE FUNCTION kg_chart_ol1b_private.quiz_feature(text) RETURNS text LANGUAGE sql AS $$ SELECT 'quiz.words'::text $$;
+          CREATE FUNCTION kg_chart_ol1b_private.can_vocab(text,uuid) RETURNS boolean LANGUAGE sql AS $$ SELECT $2='00000000-0000-0000-0000-000000000002'::uuid $$;
+          CREATE TABLE kg_chart_quiz_sessions(id uuid,user_id uuid,language_code text,topic_id text,quiz_type text,total_questions int,correct_answers int,difficulty int,created_at timestamptz,completed_at timestamptz);
+          CREATE TABLE kg_chart_quiz_answers(session_id uuid,sentence_id uuid,vocabulary_id uuid,user_answer_vocabulary_id uuid,selected_vocabulary_id text);
+          CREATE TABLE kg_chart_vocabulary(id uuid);
+          INSERT INTO kg_chart_quiz_sessions SELECT md5(i::text)::uuid,'00000000-0000-0000-0000-000000000001','my','food','english_to_native',1,1,1,now()+i*interval '1 second',now()+i*interval '1 second' FROM generate_series(1,7) i;
+          INSERT INTO kg_chart_quiz_answers SELECT id,NULL,'00000000-0000-0000-0000-000000000002',NULL,NULL FROM kg_chart_quiz_sessions;
+          UPDATE kg_chart_quiz_answers SET selected_vocabulary_id='unavailable' WHERE session_id=md5('7')::uuid;
+          \i sql/kg-chart-original-quiz-history.sql
+          SET ROLE kg_chart_fasttrack_guest;
+          DO $$ DECLARE rows jsonb; BEGIN
+            rows:=kg_chart_ol2_recent_word_quizzes(1,'my')->'sessions';
+            IF jsonb_array_length(rows)<>5 OR rows->0->>'id'<>md5('6')::uuid::text THEN RAISE EXCEPTION 'History scope or order differs'; END IF;
+          END $$;
+          RESET ROLE;
+          \i sql/kg-chart-original-quiz-history-rollback.sql
+          DO $$ BEGIN
+            IF to_regprocedure('public.kg_chart_ol2_recent_word_quizzes(bigint,text)') IS NOT NULL OR (SELECT count(*) FROM kg_chart_quiz_sessions)<>7 THEN RAISE EXCEPTION 'Withdrawal failed'; END IF;
+          END $$;
+          SQL
