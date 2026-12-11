@@ -2519,7 +2519,6 @@ test('C3 managed word: unknown contract never falls through to the prepared F2 R
   assert.equal((await f.save()).error.code,'KG_QUIZ_ACCESS_UNVERIFIED');
   assert.equal(f.requests.length,0);
 });
-
 test('C3 original useQuizSaving hook delegates to managed transport and does not award F2 progression',async()=>{
   const source=await fs.readFile(new URL('../../index.html',import.meta.url),'utf8');
   const start=source.indexOf('    function useQuizSaving(');
@@ -2550,4 +2549,54 @@ test('C3 original useQuizSaving hook delegates to managed transport and does not
   assert.equal(legacyCallbacks,0);
   assert.equal(restrictedCallbacks,0);
   assert.equal(events.length,0);
+});
+
+test('C3 recent word quizzes use the current bearer and accept only matching bounded history', async () => {
+  const source = await fs.readFile(new URL('../../index.html',import.meta.url),'utf8');
+  const row = {id:uuid(),topic_id:'food',quiz_type:'english_to_native',total_questions:3,
+    correct_answers:2,difficulty:2,created_at:AT,completed_at:null};
+  const envelope = {contract:1,owner_id:OWNER,permission_revision:7,language_code:'my',sessions:[row]};
+  let response = envelope, owner = OWNER, online = true, afterFetch = () => {}, calls = 0;
+  const ctx = {AbortController,TextDecoder,setTimeout,clearTimeout,
+    SUPABASE_URL:'https://example.invalid',SUPABASE_ANON_KEY:'test',KG_OL2_ONLINE_QUIZ_ENABLED:true,
+    QUIZ_TYPES:[{id:'english_to_native'}],supabase:{auth:{
+      getSession:async () => ({data:{session:{user:{id:owner},access_token:'test-token'}}}),
+      getUser:async () => ({data:{user:{id:owner}}})
+    }},
+    fetch:async (url,request) => {
+      calls++;
+      assert.equal(url,'https://example.invalid/rest/v1/rpc/kg_chart_ol2_recent_word_quizzes');
+      assert.equal(request.headers.Authorization,'Bearer test-token');
+      assert.deepEqual(JSON.parse(request.body),{p_expected_revision:7,p_language:'my'});
+      afterFetch();
+      return Response.json(response);
+    }};
+  vm.createContext(ctx);
+  for (const [start,end] of [
+    ['const ol2ChartUuid =','function ol2ChartParseSnapshot'],
+    ['async function readManagedWordHistory','function OL2RecentWordQuizzes'],
+    ['async function ol2RatingRpc','// OL-2-S2:']
+  ]) {
+    const a=source.indexOf(start), b=source.indexOf(end,a);
+    assert.ok(a>=0 && b>a);
+    vm.runInContext(source.slice(a,b),ctx);
+  }
+  const read = () => ctx.readManagedWordHistory({owner:OWNER,revision:7,language:'my',
+    signal:new AbortController().signal,check:() => {if (!online) throw Error('stale view');}});
+  assert.deepEqual(copy(await read()),[row]);
+  for (const patch of [{owner_id:OTHER},{permission_revision:8},{language_code:'mr'},
+    {sessions:Array(6).fill(row)},{sessions:[row,row]},{sessions:[{...row,user_id:OTHER}]},
+    {sessions:[{...row,correct_answers:4}]}]) {
+    response={...envelope,...patch};
+    await assert.rejects(read);
+  }
+  response=envelope;
+  afterFetch=() => {owner=OTHER;};
+  await assert.rejects(read);
+  owner=OWNER;
+  afterFetch=() => {online=false;};
+  await assert.rejects(read);
+  const before=calls;
+  await assert.rejects(read);
+  assert.equal(calls,before);
 });
