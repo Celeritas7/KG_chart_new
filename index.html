@@ -4646,6 +4646,26 @@
       );
     }
 
+    function WordQuizResult({score, headingRef}) {
+      const percentage = score.total > 0 ? Math.round(score.correct / score.total * 100) : 0;
+      let message = '', emoji = '';
+      if (percentage >= 90) { message = 'Excellent!'; emoji = '🏆'; }
+      else if (percentage >= 70) { message = 'Great job!'; emoji = '🌟'; }
+      else if (percentage >= 50) { message = 'Good effort!'; emoji = '👍'; }
+      else { message = 'Keep practicing!'; emoji = '💪'; }
+      return (
+        <>
+          <div className="text-6xl mb-4">{emoji}</div>
+          <h2 ref={headingRef} tabIndex={headingRef ? -1 : undefined} className="text-3xl font-bold text-gray-800 mb-2">{message}</h2>
+          <p className="text-gray-500 mb-6">Quiz Completed!</p>
+          <div className="bg-gradient-to-r from-jade-500 to-jade-600 text-white rounded-2xl p-6 mb-6">
+            <div className="text-5xl font-bold mb-2">{score.correct}/{score.total}</div>
+            <div className="text-xl opacity-90">{percentage}% Correct</div>
+          </div>
+        </>
+      );
+    }
+
     function WordQuizProgress({index, total, score}) {
       return (
         <div className="flex items-center gap-4">
@@ -5256,23 +5276,10 @@
       }
 
       if (quizCompleted) {
-        const percentage = score.total > 0 ? Math.round(score.correct / score.total * 100) : 0;
-        let message = '', emoji = '';
-        if (percentage >= 90) { message = 'Excellent!'; emoji = '🏆'; }
-        else if (percentage >= 70) { message = 'Great job!'; emoji = '🌟'; }
-        else if (percentage >= 50) { message = 'Good effort!'; emoji = '👍'; }
-        else { message = 'Keep practicing!'; emoji = '💪'; }
-
         return (
           <div className="max-w-2xl mx-auto p-6">
             <div className="bg-white rounded-3xl shadow-xl p-8 text-center">
-              <div className="text-6xl mb-4">{emoji}</div>
-              <h2 className="text-3xl font-bold text-gray-800 mb-2">{message}</h2>
-              <p className="text-gray-500 mb-6">Quiz Completed!</p>
-              <div className="bg-gradient-to-r from-jade-500 to-jade-600 text-white rounded-2xl p-6 mb-6">
-                <div className="text-5xl font-bold mb-2">{score.correct}/{score.total}</div>
-                <div className="text-xl opacity-90">{percentage}% Correct</div>
-              </div>
+              <WordQuizResult score={score} />
               {user && score.total > 0 && <QuizSaveStatus state={saving.state} onRetry={persistSession}
                 onDownload={saving.draft ? () => saving.download(saving.draft) : null} />}
               {isMcq&&<DifficultyStatus levels={lv}/>}
@@ -11335,7 +11342,9 @@
                           onClick={()=>c.answerQuiz(selected,activeQuiz,quizIndex,quizQuestion.wordId,choice.id)}>{choice.text}</button>)}</div>}
                     </>}
                     {activeQuiz && activeQuiz.phase!=='answering' && <>
-                      <h3 ref={quizResultRef} data-ol2-quiz-score tabIndex={-1} className="font-semibold rounded focus:outline-none focus:ring-2 focus:ring-amber-500 focus:ring-offset-2">Result: {quizScore} / {activeQuiz.questions.length}</h3>
+                      <div data-ol2-quiz-score className="bg-white rounded-3xl shadow-xl p-8 text-center">
+                        <WordQuizResult headingRef={quizResultRef} score={{correct:quizScore,total:activeQuiz.answers.length}} />
+                      </div>
                       <p className="text-xs">Saved attempts are practice records; they do not complete or unlock lessons.</p>
                     </>}
                     {activeQuiz?.phase==='review' && <>

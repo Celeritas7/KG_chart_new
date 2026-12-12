@@ -103,6 +103,11 @@ export async function runSharedChartUiTests(h){
     await q.getByRole('button',{name:'Start word quiz',exact:true}).click();
     assert.equal(await q.getByText('1 / 2',{exact:true}).count(),1);
     for(let i=0;i<2;i++)await q.locator('[data-ol2-quiz-choice]').first().click();
+    const summary=q.locator('[data-ol2-quiz-score]');
+    await summary.getByText('Quiz Completed!',{exact:true}).waitFor();
+    const scoreText=await summary.getByText(/^\d+\/2$/).innerText();
+    const correct=Number(scoreText.split('/')[0]);
+    assert.equal(await summary.getByText((correct*50)+'% Correct',{exact:true}).count(),1);
     await q.getByRole('button',{name:'Save attempt',exact:true}).click();
     await q.getByText('Attempt saved. Each new attempt is saved separately.',{exact:true}).waitFor();
     assert.equal(await p.evaluate(()=>window.__ol2Quiz.rows().length),1);
