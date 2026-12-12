@@ -4606,7 +4606,7 @@
           signal:abort.signal, check}).then(rows => {
             check();
             setRecord({view,rows});
-          }).catch(() => {});
+          }).catch(error => { if (error?.message === 'rpc-missing') controller.historyNotInstalled?.(); });
         return () => abort.abort();
       }, [view, controller]);
       return record?.view === view && controller.canReadQuizHistory(view)
@@ -9770,7 +9770,10 @@
           v.permission_revision !== request.p_expected_revision || !ol2RatingVersion(v.record_version) ||
           v.record_version !== request.p_expected_version + 1) ol2RatingReject();
     }
-    async function ol2RatingRpc({client,projectUrl,anonKey,owner,operation,args,signal,check}) {
+    // probe:true asks only whether the server has the function. PostgREST
+    // answers 404 when a function is not installed; any other server answer
+    // means it exists. No record is returned or validated in probe mode.
+    async function ol2RatingRpc({client,projectUrl,anonKey,owner,operation,args,signal,check,probe=false}) {
       // The existing OL1B state/receipt projections do not echo UID or word.
       // Pin each POST to the verified owner's bearer, rather than allow a
       // mutable SDK client to select a different account during dispatch.
@@ -9812,6 +9815,10 @@
           redirect:'error',referrerPolicy:'no-referrer'
         });
         check();
+        if (probe) return {installed:response.status !== 404};
+        // Function missing on the server (not installed yet). Callers treat
+        // this like any other unverified answer; it is named for diagnosis.
+        if (response.status === 404) throw Error('rpc-missing');
         if (response.status === 401 || response.status === 403) throw Error('rating-denied');
         // A 40001 can be a record conflict OR a permission-revision change.
         // Do not guess which, silently rebase or mint a replacement event.
@@ -10255,6 +10262,12 @@
         let language = null, topic = null, mode = null;
         let ratingGrant=false, ratingNotice=null, audioPrefNotice=null, flagNotice=null;
         let quizGrant=false, cardsGrant=false, quizNotice=null, suspendedQuiz=null;
+        // A grant alone does not show a tab: the server must also have the
+        // functions behind it. Positive answers are kept per permission
+        // revision; a missing or unreachable function is asked again on the
+        // next access refresh.
+        let cardsServer=false, historyMissing=false;
+        const serverConfirmed=new Set();
         const authCurrent = () => !disposed && !logout?.blocked() && controller.current === c && isCurrentAuth(owner,authGeneration);
         const reachable = () => navigator.onLine !== false && !document.hidden;
         const current = ticket => authCurrent() && reachable() && ticket === sequence;
@@ -10367,7 +10380,17 @@
         const ready = (loading=false,lesson=null) => publish({state:'ready',catalog,language,topic,loading,lesson,
           ratingAllowed:KG_OL2_ONLINE_RATING_ENABLED && ratingGrant,ratingNotice,flagNotice,
           quizAllowed:KG_OL2_ONLINE_QUIZ_ENABLED && quizGrant,quizNotice,
-          cardsAllowed:KG_OL2_ONLINE_CARDS_ENABLED && cardsGrant});
+          cardsAllowed:KG_OL2_ONLINE_CARDS_ENABLED && cardsGrant && cardsServer});
+        async function serverHas(ticket,key,operation,args) {
+          if (serverConfirmed.has(key)) return true;
+          try {
+            const {installed}=await ol2RatingRpc({client:supabase,projectUrl:SUPABASE_URL,anonKey:SUPABASE_ANON_KEY,
+              owner,operation,args,signal:new AbortController().signal,check:()=>check(ticket),probe:true});
+            if (installed) serverConfirmed.add(key);
+            else console.warn('KG Chart: a server function for '+operation+' is not installed; that feature stays hidden.');
+            return installed;
+          } catch (_) { return false; }
+        }
         const failed = ticket => {
           if (!current(ticket)) return;
           invalidate('Chart access could not be verified. Refresh access to try again.');
@@ -10392,7 +10415,7 @@
           const uncertain=['saving','uncertain'].includes(previousQuiz?.phase);
           const ticket = ++sequence;
           ratingGrant=false; ratingNotice=notice; audioPrefNotice=prefNotice; flagNotice=reportNotice;
-          cardsGrant=false; quizGrant=false; quizNotice=quizNoticeArg || (uncertain?'Quiz save was not confirmed; it may already have been saved.':
+          cardsGrant=false; cardsServer=false; quizGrant=false; quizNotice=quizNoticeArg || (uncertain?'Quiz save was not confirmed; it may already have been saved.':
             ['answering','review'].includes(previousQuiz?.phase)?'Unsaved quiz attempt was not retained. Access or lesson changed.':null);
           catalog = null;
           mode = null;
@@ -10429,6 +10452,12 @@
               topic = null;
             }
             if (!hasTopic(next,language,topic)) topic = null;
+            // Zero words is refused by the Cards read after its access checks,
+            // so this call can never return a rating. Only its existence counts.
+            cardsServer = KG_OL2_ONLINE_CARDS_ENABLED && cardsGrant && !!language &&
+              await serverHas(ticket,next.permission_revision+':cards','cards-state',
+                {p_expected_revision:next.permission_revision,p_language:language,p_words:[]});
+            check(ticket);
             ready(!!topic);
             if (topic) await openTopic(ticket,next,language,topic);
             if (carry && current(ticket) && c.view?.quizAllowed && c.view.lesson &&
@@ -10448,12 +10477,18 @@
         }
         const actionCurrent = view => authCurrent() && reachable() && c.view === view &&
           view.state === 'ready' && view.catalog === catalog;
-        c.canPracticeCards = view => KG_OL2_ONLINE_CARDS_ENABLED && cardsGrant &&
+        c.canPracticeCards = view => KG_OL2_ONLINE_CARDS_ENABLED && cardsGrant && cardsServer &&
           actionCurrent(view) && view.cardsAllowed===true && !view.loading && !!view.language;
         // Only exact current, positively authorized lesson data can enter this
         // quiz. No legacy quiz engine or persistence is mounted here.
-        c.canReadQuizHistory = view => KG_OL2_ONLINE_QUIZ_ENABLED && quizGrant && actionCurrent(view) &&
+        c.canReadQuizHistory = view => KG_OL2_ONLINE_QUIZ_ENABLED && quizGrant && !historyMissing && actionCurrent(view) &&
           view.quizAllowed && !view.loading && !!view.lesson;
+        // The history read itself is the existence check; stop asking once the
+        // server says the function is not installed (until the page reloads).
+        c.historyNotInstalled = () => {
+          if (!historyMissing) console.warn('KG Chart: the recent quiz history function is not installed; Recent Quizzes stays hidden.');
+          historyMissing=true;
+        };
         const quizCurrent = (view,entry) => KG_OL2_ONLINE_QUIZ_ENABLED &&
           actionCurrent(view) && view.quizAllowed && quizGrant && !view.loading && !!view.lesson &&
           entry.view===view && c.quiz===entry && !entry.abort.signal.aborted &&

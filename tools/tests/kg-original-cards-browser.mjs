@@ -82,6 +82,12 @@ export function installOriginalCardsFixture({accounts,owner,boundary,cardWords,a
     if(name!==stateName&&name!==saveName&&name!==topicName)return fetchOriginal(url,init);
     const id=String(init.headers.Authorization).replace(/^Bearer fictional-/,'');
     const args=JSON.parse(init.body);
+    // Hosted database without the Cards rating functions: PostgREST's 404.
+    if(window.__ol2Initial?.cardsNotInstalled&&name!==topicName){
+      calls.push({id,operation:'not-installed',args:clone(args),transport:'fetch'});
+      return new Response(JSON.stringify({code:'PGRST202',message:'fictional missing function'}),
+        {status:404,headers:{'Content-Type':'application/json; charset=utf-8'}});
+    }
     const result=name===topicName?(id===owner()?await original.rpc(name,args):failure('42501')):
       await handle(id,name===stateName?'state':'save',args,'fetch',init);
     return new Response(JSON.stringify(result.error||result.data),{status:result.error?(result.error.code==='PT409'?409:result.error.code==='PGRST202'?404:403):200,
@@ -405,6 +411,27 @@ export async function runOriginalCardsUiTests(h){
     await keyboard(p,'5');assert.equal(await receiptCount(p),0);
     await p.evaluate(()=>window.__ol2.online(true));await waitReady(p);await cards(p).click();await face(p).waitFor();
     assert.match(await front(p).innerText(),/Cards ja food 1/);
+  },opts);
+  await scenario('Cards hidden while the server lacks its rating functions',async p=>{
+    await waitReady(p);
+    assert.equal(await cards(p).count(),0,'A grant without the server functions shows no Cards tab');
+    assert.equal(await face(p).count(),0);
+    const sent=await calls(p);
+    assert.equal(sent.length,1,'Exactly one existence check, no rating read or save');
+    assert.equal(sent[0].operation,'not-installed');assert.deepEqual(sent[0].args.p_words,[]);
+    assert.equal(await receiptCount(p),0);
+    assert.ok((await route(p).innerText()).length>0,'Chart still renders');
+  },{...opts,initial:{...opts.initial,cardsNotInstalled:true}});
+  await scenario('Cards existence check reads no ratings and is not repeated on refresh',async p=>{
+    await waitReady(p);await cards(p).waitFor();
+    let state=(await calls(p)).filter(call=>call.operation==='state');
+    assert.equal(state.length,1,'One check before the tab is offered');
+    assert.deepEqual(state[0].args.p_words,[],'The check asks for zero words');
+    await route(p).getByRole('button',{name:'Account',exact:true}).click();
+    await route(p).getByRole('button',{name:'Refresh access',exact:true}).filter({visible:true}).click();
+    await waitReady(p);await cards(p).waitFor();
+    state=(await calls(p)).filter(call=>call.operation==='state');
+    assert.equal(state.length,1,'Same permission revision reuses the confirmed answer');
   },opts);
   for(const [label,options] of [
     ['source gate off with grant',{cardsOffUi:true,initial:{noQuiz:true,cardsGrant:true,originalCards:true}}],
