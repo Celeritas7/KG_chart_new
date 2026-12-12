@@ -2600,3 +2600,30 @@ test('C3 recent word quizzes use the current bearer and accept only matching bou
   await assert.rejects(read);
   assert.equal(calls,before);
 });
+
+test('C3 shared word question selection respects targets, topic priority, and distinct choices', async () => {
+  const source=await fs.readFile(new URL('../../index.html',import.meta.url),'utf8');
+  const start=source.indexOf('    function wordQuizQuestions(');
+  const end=source.indexOf('    function WordQuizView(',start);
+  assert.ok(start>=0 && end>start);
+  const shuffleArr=items=>items.slice().reverse();
+  const ctx=vm.createContext({shuffleArr,weightedShuffle:(items,weight)=>items.slice().sort((a,b)=>weight(b)-weight(a))});
+  vm.runInContext(source.slice(start,end),ctx);
+  const words=['red','blue','blue','green','yellow','purple'].map((native,id)=>({
+    id,native,topic_id:id<4?'a':'b'
+  }));
+  const args={playable:words,topicWords:words.slice(0,4),pool:words,target:5,choiceCount:3,
+    nativeText:word=>word.native,weightOf:word=>words.length-word.id};
+  const round=ctx.wordQuizQuestions(args);
+  assert.deepEqual(copy(round.selected.map(w=>w.id)),[0,1,2,3,4]);
+  assert.deepEqual(new Set(round.options[0].map(w=>w.native)),new Set(['red','blue','green']));
+  for(const [index,choices] of round.options.entries()){
+    assert.equal(choices.length,3);
+    assert.ok(choices.includes(round.selected[index]));
+    assert.equal(new Set(choices.map(w=>w.native)).size,choices.length);
+  }
+  for (const target of [0,50]) {
+    const all=ctx.wordQuizQuestions({...args,target,weightOf:null});
+    assert.deepEqual(copy(all.selected),words.slice().reverse());
+  }
+});
