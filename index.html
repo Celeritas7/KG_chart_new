@@ -10512,7 +10512,7 @@
           quizUpdate(view,entry);
         };
         c.quizPictureError = quizPictureFailed;
-        c.startQuiz = (view,quizType,target) => {
+        c.startQuiz = (view,quizType='english_to_native',target=10) => {
           if (!KG_OL2_ONLINE_QUIZ_ENABLED || !actionCurrent(view) || !view.quizAllowed ||
               !quizGrant || view.loading || !view.lesson || c.quiz ||
               !(quizType==='english_to_native' || (quizType==='image_to_native' && ol2PictureQuizEnabled))) return;
