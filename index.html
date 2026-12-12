@@ -4680,6 +4680,68 @@
       );
     }
 
+    function WordQuizFeedback({correct, timeout, meaning, nativeText, fontClass, last, onNext, nextRef, speaker, details}) {
+      return (
+        <div className="text-center animate-slide-up">
+          <div className={`text-2xl font-bold mb-4 ${correct ? 'text-green-600' : 'text-red-600'}`}>
+            {correct ? '✅ Correct!' : timeout ? `⏰ Time's up! It was "${meaning}"` : `❌ Wrong! It was "${meaning}"`}
+          </div>
+          <div className="flex items-center justify-center gap-3 mb-1">
+            <span className={`text-2xl font-semibold text-gray-800 ${fontClass}`}>{nativeText}</span>
+            {speaker}
+          </div>
+          <div className="flex items-center justify-center gap-2 mb-4 min-h-[2rem]">
+            {details}
+          </div>
+          <button ref={nextRef} onClick={onNext} className="px-8 py-3 bg-blue-600 text-white rounded-full font-bold hover:bg-blue-700">
+            {last ? 'See Results' : 'Next Question →'} <span className="text-blue-300 text-sm hidden sm:inline ml-1">↵</span>
+          </button>
+        </div>
+      );
+    }
+
+    function WordQuizSetup({modeToggle, children}) {
+      return (
+        <div className="bg-white rounded-3xl shadow-xl p-8">
+          <div className="text-center mb-8">
+            <div className="w-20 h-20 bg-jade-100 rounded-full flex items-center justify-center mx-auto mb-4">
+              <span className="text-4xl">🎯</span>
+            </div>
+            <h2 className="text-3xl font-bold text-gray-800">Quiz Mode</h2>
+          </div>
+          {modeToggle}
+
+          <div className="space-y-6">
+            {children}
+          </div>
+        </div>
+      );
+    }
+
+    function WordQuizStart({children, buttonRef, ...props}) {
+      return <button type="button" ref={buttonRef} {...props}
+        className="w-full py-4 bg-jade-600 text-white rounded-xl font-bold text-lg hover:bg-jade-700 disabled:opacity-50">
+        {children}
+      </button>;
+    }
+
+    function WordQuizTypes({types, languageCode, meaningName, quizType, setQuizType}) {
+      return (
+        <div>
+          <label className="block text-sm font-semibold text-gray-700 mb-2">Quiz Type</label>
+          <div className="grid grid-cols-2 gap-3">
+            {types.map(t0 => quizTypeLabel(t0, languageCode, meaningName)).map(type => (
+              <button type="button" aria-pressed={quizType === type.id} key={type.id} onClick={() => setQuizType(type.id)}
+                className={`p-4 rounded-xl border-2 transition-all ${quizType === type.id ? 'border-jade-500 bg-jade-50' : 'border-gray-200'}`}>
+                <div className="text-2xl mb-1">{type.icon}</div>
+                <div className="text-sm font-medium">{type.label}</div>
+              </button>
+            ))}
+          </div>
+        </div>
+      );
+    }
+
     function WordQuizTarget({dailyTarget, setDailyTarget}) {
       return (
         <div>
@@ -5121,16 +5183,7 @@
         return (
           <div className="max-w-2xl mx-auto p-6">
             <QuizRecoveryPanel saving={saving} />
-            <div className="bg-white rounded-3xl shadow-xl p-8">
-              <div className="text-center mb-8">
-                <div className="w-20 h-20 bg-jade-100 rounded-full flex items-center justify-center mx-auto mb-4">
-                  <span className="text-4xl">🎯</span>
-                </div>
-                <h2 className="text-3xl font-bold text-gray-800">Quiz Mode</h2>
-              </div>
-              {modeToggle}
-
-              <div className="space-y-6">
+            <WordQuizSetup modeToggle={modeToggle}>
                 <div>
                   <label className="block text-sm font-semibold text-gray-700 mb-2">Topic</label>
                   <select value={quizTopic} onChange={(e) => setQuizTopic(e.target.value)} className="w-full px-4 py-3 border rounded-xl">
@@ -5166,18 +5219,7 @@
 
                 <WordQuizTarget dailyTarget={dailyTarget} setDailyTarget={setDailyTarget} />
 
-                <div>
-                  <label className="block text-sm font-semibold text-gray-700 mb-2">Quiz Type</label>
-                  <div className="grid grid-cols-2 gap-3">
-                    {QUIZ_TYPES.map(t0 => quizTypeLabel(t0, languageCode, meaningName)).map(type => (
-                      <button key={type.id} onClick={() => setQuizType(type.id)}
-                        className={`p-4 rounded-xl border-2 transition-all ${quizType === type.id ? 'border-jade-500 bg-jade-50' : 'border-gray-200'}`}>
-                        <div className="text-2xl mb-1">{type.icon}</div>
-                        <div className="text-sm font-medium">{type.label}</div>
-                      </button>
-                    ))}
-                  </div>
-                </div>
+                <WordQuizTypes types={QUIZ_TYPES} {...{languageCode,meaningName,quizType,setQuizType}} />
 
                 {isMcq && (
                   <div>
@@ -5263,12 +5305,10 @@
                   </div>
                 )}
 
-                <button onClick={startQuiz} disabled={wordTooLarge || playableVocab.length < 1 || pool.length < 4 || levelUnavailable}
-                  className="w-full py-4 bg-jade-600 text-white rounded-xl font-bold text-lg hover:bg-jade-700 disabled:opacity-50">
+                <WordQuizStart onClick={startQuiz} disabled={wordTooLarge || playableVocab.length < 1 || pool.length < 4 || levelUnavailable}>
                   {wordTooLarge ? 'Choose a smaller target (maximum 500 answers)' : isMcq&&lv.busy ? 'Verifying your level…' : isMcq && !lv.loaded ? lv.error?'Difficulty unavailable':'Loading your level…' : pool.length < 4 ? 'Need 4+ words total' : playableVocab.length < 1 ? (quizBucket === 'all' ? 'No words in topic' : 'No words in this bucket') : `Start Quiz (${wordTarget} words)`}
-                </button>
-              </div>
-            </div>
+                </WordQuizStart>
+            </WordQuizSetup>
 
             <RecentWordQuizzes sessions={visibleRecentSessions} topics={topics} />
           </div>
@@ -5477,22 +5517,14 @@
           </div>
 
           {showResult && (
-            <div className="text-center animate-slide-up">
-              <div className={`text-2xl font-bold mb-4 ${selectedAnswer?.id === currentQuestion.id ? 'text-green-600' : 'text-red-600'}`}>
-                {selectedAnswer?.id === currentQuestion.id ? '✅ Correct!' : selectedAnswer?.timeout ? `⏰ Time's up! It was "${currentQuestion.display_text}"` : `❌ Wrong! It was "${currentQuestion.display_text}"`}
-              </div>
-              <div className="flex items-center justify-center gap-3 mb-1">
-                <span className={`text-2xl font-semibold text-gray-800 ${fontClass}`}>{currentQuestion.translation?.native_text}</span>
-                <SpeakButton text={currentQuestion.translation?.native_text} lang={languageCode} slow resource={wordAudioResource(currentQuestion, languageCode)} />
-              </div>
-              <div className="flex items-center justify-center gap-2 mb-4 min-h-[2rem]">
+            <WordQuizFeedback correct={selectedAnswer?.id === currentQuestion.id} timeout={selectedAnswer?.timeout}
+              meaning={currentQuestion.display_text} nativeText={currentQuestion.translation?.native_text}
+              fontClass={fontClass} last={currentWordIndex+1>=quizWords.length} onNext={nextQuestion}
+              speaker={<SpeakButton text={currentQuestion.translation?.native_text} lang={languageCode} slow resource={wordAudioResource(currentQuestion, languageCode)} />}
+              details={<>
                 {currentQuestion.translation?.devanagari && <span className="text-lg text-blue-600 font-devanagari">{currentQuestion.translation.devanagari}</span>}
                 <FlagButton compact onClick={() => setFlagItem(currentQuestion)} />
-              </div>
-              <button onClick={nextQuestion} className="px-8 py-3 bg-blue-600 text-white rounded-full font-bold hover:bg-blue-700">
-                {currentWordIndex + 1 >= quizWords.length ? 'See Results' : 'Next Question →'} <span className="text-blue-300 text-sm hidden sm:inline ml-1">↵</span>
-              </button>
-            </div>
+              </>} />
           )}
           {flagModal}
         </div>
@@ -10226,11 +10258,13 @@
       const quizFocusRequest = React.useRef(null);
       const quizStartRef = React.useRef(null);
       const quizQuestionRef = React.useRef(null);
+      const quizNextRef = React.useRef(null);
       const quizResultRef = React.useRef(null);
       const [frame,setFrame] = useState(null);
       const [showEnglish,setShowEnglish] = useState(true);
       const [tabChoice,setTabChoice]=useState('chart');
       const [quizTarget,setQuizTarget]=useState(10);
+      const [setupQuizType,setSetupQuizType]=useState('english_to_native');
       const [flagChoice,setFlagChoice]=useState(null);
       const [detailChoice,setDetailChoice]=useState(null);
       const [,setConverterReady] = useState(false);
@@ -10393,7 +10427,7 @@
           const ticket = ++sequence;
           ratingGrant=false; ratingNotice=notice; audioPrefNotice=prefNotice; flagNotice=reportNotice;
           cardsGrant=false; quizGrant=false; quizNotice=quizNoticeArg || (uncertain?'Quiz save was not confirmed; it may already have been saved.':
-            ['answering','review'].includes(previousQuiz?.phase)?'Unsaved quiz attempt was not retained. Access or lesson changed.':null);
+            ['answering','feedback','review'].includes(previousQuiz?.phase)?'Unsaved quiz attempt was not retained. Access or lesson changed.':null);
           catalog = null;
           mode = null;
           window.KGAudio.stop();
@@ -10541,7 +10575,7 @@
           c.quiz=entry; quizUpdate(view,entry);
           if (quizType==='image_to_native') void loadQuizPicture(view,entry);
         };
-        c.answerQuiz = (view,entry,index,questionId,choiceId) => {
+        c.answerQuiz = (view,entry,index,questionId,choiceId,showFeedback=false) => {
           if (!quizCurrent(view,entry) || entry.phase!=='answering' || entry.answers.length!==index) return;
           const q=entry.questions[index],choice=q?.choices.find(x=>x.id===choiceId);
           if (!q || q.wordId!==questionId || !choice ||
@@ -10554,10 +10588,19 @@
           entry.answers.push(Object.freeze({id:crypto.randomUUID(),vocabulary_id:q.wordId,
             user_answer_vocabulary_id:choice.id,selected_vocabulary_id:choice.id,answer_text:choice.text,
             is_correct:choice.id===q.wordId,created_at:now,answered_at:now}));
+          entry.phase='feedback';
+          if (showFeedback) {
+            quizFocusRequest.current={view,id:entry.id,kind:'feedback'};
+            quizUpdate(view,entry);
+          } else c.nextQuizQuestion(view,entry,index);
+        };
+        c.nextQuizQuestion = (view,entry,index) => {
+          if (!quizCurrent(view,entry) || entry.phase!=='feedback' || entry.answers.length!==index+1) return;
+          entry.phase='answering';
           if (entry.answers.length===entry.questions.length) {
             const session=Object.freeze({id:entry.id,language_code:view.language,topic_id:view.topic,
               quiz_type:entry.quizType,total_questions:entry.answers.length,
-              correct_answers:entry.answers.filter(a=>a.is_correct).length,created_at:entry.createdAt,completed_at:now});
+              correct_answers:entry.answers.filter(a=>a.is_correct).length,created_at:entry.createdAt,completed_at:entry.answers[index].answered_at});
             entry.request=Object.freeze({p_expected_revision:view.catalog.permission_revision,
               p_payload:Object.freeze({session,answers:Object.freeze(entry.answers.slice())})});
             entry.phase='review';
@@ -11137,6 +11180,7 @@
         const target=request.kind==='start' && !activeQuiz ? quizStartRef.current :
           activeQuiz?.id!==request.id ? null : request.kind==='question' &&
           activeQuiz.phase==='answering' && quizIndex===request.index ? quizQuestionRef.current :
+          request.kind==='feedback' && activeQuiz.phase==='feedback' ? quizNextRef.current :
           request.kind==='result' && activeQuiz.phase!=='answering' ? quizResultRef.current : null;
         target?.focus();
       },[selected,activeQuiz?.id,activeQuiz?.phase,quizIndex]);
@@ -11298,22 +11342,20 @@
                 {KG_OL2_ONLINE_QUIZ_ENABLED && selected.quizNotice && <p role="status">{selected.quizNotice}</p>}
                 {KG_OL2_ONLINE_QUIZ_ENABLED && selected.quizAllowed && activeTab==='quiz' && lesson && !selected.loading &&
                   <section data-ol2-word-quiz data-ol2-quiz-state={activeQuiz?.phase || 'idle'} aria-label="Online word quiz"
-                    className="bg-white rounded-xl border border-gray-200 p-4 space-y-3 break-words">
-                    <h2 className="font-semibold">Word quiz · {pictureQuiz ? 'Picture' : 'English'} → {quizLanguage}</h2>
-                    {!activeQuiz && <>
-                      <p className="text-sm">Choose the {quizLanguage} word for each English prompt. Each saved attempt is separate.</p>
+                    className={activeQuiz ? "bg-white rounded-xl border border-gray-200 p-4 space-y-3 break-words" : "max-w-2xl mx-auto p-6"}>
+                    {!activeQuiz && <WordQuizSetup>
                       <WordQuizTarget dailyTarget={quizTarget} setDailyTarget={setQuizTarget} />
+                      <WordQuizTypes types={QUIZ_TYPES.filter(type => type.id==='english_to_native' ||
+                        (ol2PictureQuizEnabled && type.id==='image_to_native'))}
+                        languageCode={selected.language} quizType={setupQuizType} setQuizType={setSetupQuizType} />
                       {quizTooLarge && <p role="alert">Choose a smaller daily target to save this attempt.</p>}
-                      {quizPoolSize<2 && <p role="status" className="text-sm">This lesson needs at least two distinct words for a quiz.</p>}
-                      <button type="button" ref={quizStartRef} data-ol2-start-quiz className="min-h-[44px] border rounded-lg px-3 py-2 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 focus-visible:ring-offset-2"
-                        disabled={quizPoolSize<2 || quizTooLarge} onClick={()=>c.startQuiz(selected,'english_to_native',quizTarget)}>Start word quiz</button>
-                      {ol2PictureQuizEnabled && <div className="border-t pt-3 space-y-2">
-                        <h3 className="text-sm font-semibold">Picture → Native</h3>
-                        <p className="text-sm">Choose the native word for the picture. If a picture is unavailable, retry it or cancel the unsaved attempt.</p>
-                        <button type="button" className="min-h-[44px] border rounded-lg px-3 py-2 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 focus-visible:ring-offset-2"
-                          disabled={quizPoolSize<2 || quizTooLarge} onClick={()=>c.startQuiz(selected,'image_to_native',quizTarget)}>Start picture quiz</button>
-                      </div>}
-                    </>}
+                      {quizPoolSize<2 && <p role="status">This lesson needs at least two distinct words for a quiz.</p>}
+                      <WordQuizStart buttonRef={quizStartRef} data-ol2-start-quiz
+                        disabled={quizPoolSize<2 || quizTooLarge} onClick={()=>c.startQuiz(selected,setupQuizType,quizTarget)}>
+                        Start Quiz ({quizTarget===0 ? quizPoolSize : Math.min(quizPoolSize,quizTarget)} words)
+                      </WordQuizStart>
+                    </WordQuizSetup>}
+                    {activeQuiz && <h2 className="font-semibold">Word quiz · {pictureQuiz ? 'Picture' : 'English'} → {quizLanguage}</h2>}
                     {activeQuiz?.phase==='answering' && quizQuestion && <>
                       <WordQuizProgress index={quizIndex} total={activeQuiz.questions.length}
                         score={{correct:quizScore,total:quizIndex}} />
@@ -11339,9 +11381,15 @@
                       {(!pictureQuiz || quizPicture?.state==='ready') && <div className="grid gap-2">{quizQuestion.choices.map(choice=>
                         <button type="button" key={quizQuestion.wordId+':'+choice.id} data-ol2-quiz-choice={choice.id} lang={selected.language}
                           className={'min-h-[44px] border rounded-lg px-3 py-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 focus-visible:ring-offset-2 '+fontClass}
-                          onClick={()=>c.answerQuiz(selected,activeQuiz,quizIndex,quizQuestion.wordId,choice.id)}>{choice.text}</button>)}</div>}
+                          onClick={()=>c.answerQuiz(selected,activeQuiz,quizIndex,quizQuestion.wordId,choice.id,true)}>{choice.text}</button>)}</div>}
                     </>}
-                    {activeQuiz && activeQuiz.phase!=='answering' && <>
+                    {activeQuiz?.phase==='feedback' && <WordQuizFeedback
+                      correct={activeQuiz.answers[quizIndex-1].is_correct}
+                      meaning={activeQuiz.questions[quizIndex-1].prompt}
+                      nativeText={lesson.words.find(word=>word.id===activeQuiz.questions[quizIndex-1].wordId)?.native_text}
+                      fontClass={fontClass} last={quizIndex===activeQuiz.questions.length} nextRef={quizNextRef}
+                      onNext={()=>c.nextQuizQuestion(selected,activeQuiz,quizIndex-1)} />}
+                    {activeQuiz && !['answering','feedback'].includes(activeQuiz.phase) && <>
                       <div data-ol2-quiz-score className="bg-white rounded-3xl shadow-xl p-8 text-center">
                         <WordQuizResult headingRef={quizResultRef} score={{correct:quizScore,total:activeQuiz.answers.length}} />
                       </div>
