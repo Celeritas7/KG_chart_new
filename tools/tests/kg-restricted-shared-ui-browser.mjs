@@ -100,9 +100,20 @@ export async function runSharedChartUiTests(h){
     assert.equal((await urls(p)).live.length,0);
     await q.getByRole('button',{name:'All',exact:true}).click();
     assert.match(await q.innerText(),/All words/);
-    await q.getByRole('button',{name:'Start word quiz',exact:true}).click();
+    await q.getByRole('heading',{name:'Quiz Mode',exact:true}).waitFor();
+    const english=q.getByRole('button',{name:/English → Native/});
+    const picture=q.getByRole('button',{name:/Image → Native/});
+    assert.equal(await english.getAttribute('aria-pressed'),'true');
+    assert.equal(await picture.count(),0,'The released picture gate is closed');
+    await q.getByRole('button',{name:'Start Quiz (2 words)',exact:true}).click();
     assert.equal(await q.getByText('1 / 2',{exact:true}).count(),1);
-    for(let i=0;i<2;i++)await q.locator('[data-ol2-quiz-choice]').first().click();
+    for(let i=0;i<2;i++){
+      await q.locator('[data-ol2-quiz-choice]').first().click();
+      await q.getByText(/✅ Correct!|❌ Wrong!/).waitFor();
+      const next=q.getByRole('button',{name:i===0?/Next Question/:/See Results/});
+      assert.equal(await next.evaluate(button=>button===document.activeElement),true);
+      await next.press('Enter');
+    }
     const summary=q.locator('[data-ol2-quiz-score]');
     await summary.getByText('Quiz Completed!',{exact:true}).waitFor();
     const scoreText=await summary.getByText(/^\d+\/2$/).innerText();
