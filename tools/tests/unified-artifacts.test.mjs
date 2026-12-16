@@ -75,8 +75,10 @@ test('Cards release module is byte-identical in all three builds; offline remain
  for(const edition of ['dist-online',...editions]){
   assert.deepEqual(await read(edition,modulePath),source,edition+' Cards module');
   if(edition==='dist-online'){
-   const html=(await read(edition,'index.html')).toString();
-   assert.match(html,/const KG_OL2_ONLINE_CARDS_ENABLED = true;/);
+   // The online learner app is precompiled; its path is recorded by the build.
+   const build=await json(edition,'online-build.json');
+   const app=(await read(edition,build.assets['app.js'])).toString();
+   assert.match(app,/const KG_OL2_ONLINE_CARDS_ENABLED = true;/);
   }else{
    const shell=await json(edition,'shell-manifest.json');
    assert.deepEqual(shell.files.filter(f=>f.path===modulePath),[{path:modulePath,sha256:sha256(source)}]);
@@ -86,4 +88,28 @@ test('Cards release module is byte-identical in all three builds; offline remain
    assert.match(runtime,/const U3D1_OFFLINE_ACCESS_ENABLED = false;/);
   }
  }
+});
+
+test('online build serves precompiled app with local React, Supabase and Tailwind and a recovery screen',async()=>{
+ const html=(await read('dist-online','index.html')).toString();
+ const build=await json('dist-online','online-build.json');
+ assert.equal(build.compiled,true);
+ assert.doesNotMatch(html,/unpkg\.com|cdn\.tailwindcss\.com|babel|tailwind\.config/i,'No runtime Babel, Tailwind or unpkg');
+ assert.doesNotMatch(html,/type="text\/babel"/);
+ for(const key of ['app.js','app.css','react.production.min.js','react-dom.production.min.js','supabase.js']){
+  const name=build.assets[key];
+  assert.match(name,/^assets\/[\w.-]+\.[0-9a-f]{12}\.(js|css)$/,key+' is content-hashed');
+  assert.ok(html.includes('./'+name),key+' is referenced');
+  const bytes=await read('dist-online',name);
+  assert.equal(name.split('.').at(-2),sha256(bytes).slice(0,12),key+' hash matches its bytes');
+ }
+ assert.match(html,/<script defer src="\.\/assets\/app\.[0-9a-f]{12}\.js"><\/script>/);
+ assert.match(html,/KGStartupComplete/,'Startup recovery script is inlined');
+ assert.match(html,/kg-chart-install-/,'Online repair clears only the install cache');
+ const app=(await read('dist-online',build.assets['app.js'])).toString();
+ assert.match(app,/function AuthGate\(\{ children \}\) \{\s*useEffect\(\(\) => window\.KGStartupComplete/);
+ assert.doesNotMatch(app,/<\/?[A-Z][A-Za-z]*[ >]/,'No raw JSX left');
+ assert.ok(await fs.stat(path.join(root,'dist-online','.nojekyll')),'Pages serves files as built');
+ // Source stays usable for local development with Babel.
+ assert.match(await fs.readFile(path.join(root,'index.html'),'utf8'),/<script type="text\/babel">/);
 });

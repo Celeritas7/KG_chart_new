@@ -6,7 +6,7 @@ unchanged until that separate edition is fully tested.
 
 Picture-chart vocabulary app for learning Asian languages through Devanagari. Learners see each word in its native script, in Devanagari and in English, hear it in a male or female voice, and work through topics by quiz.
 
-- **Live app:** `index.html` (GitHub Pages, repo `Celeritas7/KG_chart_new`)
+- **Live app:** GitHub Pages serves the **built** online edition (`dist-online/`, made from `index.html` by `tools/build-online.mjs`). See *Online build and publishing* below.
 - **Admin:** `kg-chart-admin.html`
 - **Database:** Supabase `ulgrfumbwjovbjzjiems`. Images and audio in Storage bucket `vocabulary-assets`.
 - **Script converters:** loaded from `celeritas7.github.io/language-utils`, not from this repo.
@@ -15,6 +15,16 @@ Languages with audio: Tamil, Burmese, Chinese, Korean, Thai, Sinhala, Malay, Jap
 
 ## Run locally
 Double-click `run-kg-chart.bat`. It opens the app at `http://localhost:8142/`. The admin is at `/kg-chart-admin.html`. It needs Node.js, or falls back to Python.
+
+## Online build and publishing
+`index.html` stays the single source and still runs as is locally (it compiles its JSX in the browser with Babel). Pages does not serve it directly:
+
+- `npm run build:online` writes `dist-online/`: the JSX precompiled into `assets/app.<hash>.js`, React, ReactDOM and Supabase JS as local files, Tailwind compiled into `assets/app.<hash>.css`, and the startup recovery screen from `offline/startup.js`. No Babel or Tailwind CDN is loaded. Language converters and Google Fonts still load at runtime.
+- `.github/workflows/kg-pages.yml` builds, tests and publishes `dist-online/` to Pages on every push to `main` (or by hand from the Actions tab).
+- **One-time setting:** Settings → Pages → Build and deployment → Source must be **GitHub Actions**. With "Deploy from a branch", Pages keeps serving the raw `index.html`.
+- `npm run test:online-build` opens the built site in Chromium with every outside host blocked.
+
+The offline edition is built by `tools/build-offline.mjs` and hosted separately; this does not change it.
 
 ## Folders
 ```
