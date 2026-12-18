@@ -38,9 +38,10 @@ Supabase auth storage key. **Distinct service-worker and browser storage isolati
 also requires deploying to a different origin.** Separate repository paths on
 `celeritas7.github.io` alone are *not* separate origins.
 
-The online main application still uses its original CDN URLs and `sw.js` without
-changes; the offline edition's generator transforms a copy of that same source
-at build time. There is no second, manually maintained copy of its quiz UI.
+The online edition published to GitHub Pages is now also built from that same
+source (`tools/build-online.mjs`, precompiled and without CDNs) and keeps its own
+`sw.js`; the offline edition's generator separately transforms a copy of the
+source at build time. There is no second, manually maintained copy of its quiz UI.
 
 ## Build and release
 

@@ -10,6 +10,7 @@
     "build:unified": "node tools/build-offline.mjs --unified",
     "check:unified": "npm run check:both && npm run build:unified && npm run test:unified-artifacts",
     "test:unified-artifacts": "node --test tools/tests/unified-artifacts.test.mjs",
+    "test:online-build": "node tools/tests/online-build-browser.mjs",
     "test:browser-migration": "node tools/tests/c3b-browser.mjs",
     "test:quiz-saving": "node --test tools/tests/u4b2b3d-quiz-save.test.mjs tools/tests/u4b2b3d-review-scope.test.mjs tools/tests/u4b2b3d-pronunciation.test.mjs tools/tests/u4b2b3d-admin-controls.test.mjs",
     "test:quiz-saving-ui": "node tools/tests/u4b2b3d-quiz-ui-browser.mjs && npm run test:admin-controls-ui",
