@@ -1,0 +1,42 @@
+name: KG Chart OL-3B scoped pre-activation rollback rehearsal
+on:
+  pull_request:
+    paths:
+      - 'tools/tests/ol3b-rollback-before.sql'
+      - 'tools/tests/ol3b-rollback-after.sql'
+      - '.github/workflows/kg-ol3b-scoped-rollback.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  isolated-rollback:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Exact candidate and fictional committed rollback
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          python3 tools/build-ol3z2a-review.py --bundle > "$RUNNER_TEMP/ol3b-inactive.sql"
+          echo "455c2a370c06d185cb0fbd26b6c2981531b7b90da44fb13343ef1e890904f9bb  $RUNNER_TEMP/ol3b-inactive.sql" | sha256sum -c -
+          docker run -d --name kg-ol3b-rollback --network none -e POSTGRES_PASSWORD=synthetic-ci-only -e POSTGRES_DB=kg_ol1a_fixture postgres:17-alpine
+          trap 'docker rm -f kg-ol3b-rollback >/dev/null 2>&1 || true' EXIT
+          for i in {1..50}; do
+            if docker exec kg-ol3b-rollback psql -X -At -v ON_ERROR_STOP=1 -U postgres -d kg_ol1a_fixture -c 'SELECT 1' >/dev/null 2>&1; then break; fi
+            sleep 1
+          done
+          pgdb() { docker exec -i kg-ol3b-rollback psql -X -qAt -v ON_ERROR_STOP=1 -U postgres -d kg_ol1a_fixture; }
+          pgdb < tools/tests/ol1a-production-shape.sql
+          pgdb < tools/tests/ol1b-production-shape.sql
+          cat tools/tests/ol3b-rollback-before.sql "$RUNNER_TEMP/ol3b-inactive.sql" tools/tests/ol3b-rollback-after.sql | pgdb | tee "$RUNNER_TEMP/ol3b-rollback.log"
+          grep -Fx OL3B_ROLLBACK_BASELINE_PASS "$RUNNER_TEMP/ol3b-rollback.log"
+          grep -Fx OL3B_ROLLBACK_DELTA_PASS "$RUNNER_TEMP/ol3b-rollback.log"
+          grep -Fx OL3B_ROLLBACK_CATALOG_DATA_QUARANTINE_PASS "$RUNNER_TEMP/ol3b-rollback.log"
+          grep -Fx OL3B_SCOPED_ROLLBACK_REHEARSAL_PASS "$RUNNER_TEMP/ol3b-rollback.log"

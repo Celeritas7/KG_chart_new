@@ -1,0 +1,42 @@
+/* Small offline controls. Learner pages and quiz styles still come from the shared Tailwind build. */
+.kg-learning-tabs {flex-wrap:wrap;}
+.kg-settings-open {display:inline-flex;align-items:center;gap:.4rem;margin-left:auto;padding:.5rem .75rem;min-height:44px;flex-shrink:0;border-radius:.5rem;background:rgb(255 255 255 / .2);color:white;font-weight:600;white-space:nowrap;}
+.kg-settings-open:hover {background:rgb(255 255 255 / .3);}
+.kg-auth-settings {display:flex;justify-content:flex-end;margin-bottom:1rem;}
+.kg-auth-settings .kg-settings-open {background:#e7f8f2;color:#075e54;border:1px solid #9bcabf;}
+.kg-settings-dot {width:.5rem;height:.5rem;border-radius:50%;background:#fde047;}
+.kg-settings-dialog {width:min(720px,calc(100% - 1rem));max-width:none;height:auto;max-height:90vh;max-height:90dvh;margin:auto;padding:0;border:1px solid #99caba;border-radius:1rem;background:#e7f8f2;color:#164e43;font-family:'DM Sans',sans-serif;overflow:hidden;}
+.kg-settings-dialog[open] {display:flex;flex-direction:column;}
+.kg-settings-dialog::backdrop {background:rgb(0 0 0 / .45);}
+.kg-settings-heading {display:flex;align-items:center;justify-content:space-between;gap:1rem;padding:.6rem 1rem;background:white;border-bottom:1px solid #b2dfd1;flex-shrink:0;}
+.kg-settings-heading h2 {font-size:1.15rem;font-weight:700;}
+.kg-settings-close {min-height:44px;padding:.5rem .8rem;border:1px solid #9bcabf;border-radius:.55rem;color:#075e54;font-weight:600;}
+.kg-settings-content {overflow-y:auto;overscroll-behavior:contain;min-height:0;}
+.kg-settings-open:focus-visible,.kg-settings-close:focus-visible {outline:3px solid #fbbf24;outline-offset:2px;}
+.kg-settings-dialog select,.kg-settings-dialog input[type=file] {max-width:100%;min-width:0;}
+.kg-offline-start { margin: 3rem auto; max-width: 30rem; text-align: center; font: 600 1rem 'DM Sans',sans-serif; color: #075e54; }
+.kg-offline-toolbar { position: relative; z-index: 70; background: #e7f8f2; border-bottom: 1px solid #99caba; color: #164e43; font: 400 .9rem 'DM Sans',sans-serif; }
+.kg-offline-update { display:flex;align-items:center;justify-content:space-between;gap:.8rem;flex-wrap:wrap;padding:.7rem 1rem;background:#fef3c7;border-bottom:1px solid #d3a858;color:#713f12;line-height:1.45; }
+.kg-offline-update button {border:1px solid #92400e;background:#92400e;color:white;border-radius:.55rem;padding:.55rem 1rem;min-height:44px;font-weight:700;cursor:pointer;}
+.kg-offline-update button:disabled {background:#ddd1b7;color:#5c5243;border-color:#b7a584;cursor:default;}
+.kg-offline-update-error {display:block;color:#9f1239;font-weight:600;margin-top:.35rem;}
+.kg-offline-toolbar summary { display:flex;align-items:center;flex-wrap:wrap;gap:.6rem;cursor:pointer;list-style-position:inside;padding:.65rem 1rem;min-height:44px; }
+.kg-offline-toolbar .kg-offline-pill { display:inline-block;background:white;border-radius:30px;padding:.18rem .65rem;border:1px solid #b2dfd1;font-size:.75rem; }
+.kg-offline-body { margin:0 auto;max-width:1200px;padding:.65rem 1rem 1.1rem; }
+.kg-offline-description { padding-bottom:.6rem;line-height:1.5; }
+.kg-offline-grid { display:flex;flex-wrap:wrap;gap:.8rem;align-items:end; }
+.kg-offline-grid > label { flex: 0 1 auto; }
+.kg-offline-toolbar select { border:1px solid #9bcabf;background:white;border-radius:.55rem;padding:.45rem;display:block;margin-top:.2rem;min-width:180px; }
+.kg-offline-actions {display:flex;flex-wrap:wrap;gap:.45rem;align-items:center; }
+.kg-offline-actions button,.kg-offline-fatal button {border:1px solid #0c8069;background:#087b64;color:white;border-radius:.55rem;padding:.5rem .85rem;min-height:40px;font-weight:600;}
+.kg-offline-actions button:disabled {background:#c6d8d2;border-color:#c6d8d2;color:#60726e;cursor:default;}
+.kg-offline-actions button:not(:disabled):hover{background:#065d4b;}
+.kg-offline-meter {display:flex;gap:.7rem;align-items:center;flex-wrap:wrap;padding-top:.7rem;color:#355f54;font-size:.78rem;}
+.kg-offline-meter progress {width: min(100%,360px);height:12px;accent-color:#087b64;}
+.kg-offline-message {white-space:normal;overflow-wrap:anywhere;font-size:.83rem;margin:.4rem 0;}
+.kg-offline-options{align-items:center;font-size:.78rem;margin-top:.6rem;}
+.kg-offline-options input{margin-right:.25rem;accent-color:#087b64;}
+.kg-offline-foot {font-size:.75rem;color:#52766b;margin-top:.7rem;line-height:1.5;}
+.kg-offline-fatal {max-width:550px;margin:10vh auto;background:#fef7f4;border:1px solid #f7bea7;border-radius:1rem;padding:2rem;line-height:1.5;}
+.kg-offline-fatal h1{font-size:1.4rem;font-weight:700;}.kg-offline-fatal p{margin:.8rem 0;}
+@media (max-width:640px) { .kg-offline-body {padding:.5rem .7rem 1rem;} .kg-offline-toolbar summary {padding:.5rem .7rem;} .kg-offline-actions button {flex:1;} .kg-offline-update {padding:.7rem;} .kg-offline-update button {width:100%;} }

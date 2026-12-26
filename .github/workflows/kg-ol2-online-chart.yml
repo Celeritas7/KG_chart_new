@@ -1,0 +1,36 @@
+name: KG Chart OL-2 - online Chart learner interface (no activation)
+on:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  ol2-online-chart-interface:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - name: Exact-head scope and strict read-response tests
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          python3 tools/check-ol2-online-chart-scope.py
+          node --check js/install.js
+          node --test tools/tests/ol2-online-chart.test.mjs
+      - run: npm ci
+      - name: Actual learner App and verified auth, fictional RPCs, isolated Chromium
+        run: |
+          docker run --rm --pull=always --network none --read-only --tmpfs /tmp:rw,exec,size=1024m \
+            --shm-size=1g --mount type=bind,source="$GITHUB_WORKSPACE",target=/work,readonly \
+            --workdir /work -e CI=true -e HOME=/tmp -e PLAYWRIGHT_BROWSERS_PATH=/ms-playwright \
+            mcr.microsoft.com/playwright:v1.56.1-noble \
+            node tools/tests/ol2-online-chart-browser.mjs

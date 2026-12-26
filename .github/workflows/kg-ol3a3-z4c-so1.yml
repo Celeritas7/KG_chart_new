@@ -1,0 +1,54 @@
+name: KG Chart OL-3A3-Z4C SO1 - native logout characterization
+on:
+  pull_request:
+    paths:
+      - 'tools/ol3a3-local/z4c_so1.py'
+      - 'tools/ol3a3-local/z4c_so1_browser.mjs'
+      - '.github/workflows/kg-ol3a3-z4c-so1.yml'
+      - 'docs/OL-3A3-Z4C-SO1-LOGOUT.md'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  ol3a3-z4c-so1:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Exact head and unchanged reviewed app
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          python3 tools/ol3a3-local/z4c_so1.py --check-source
+          node --check tools/ol3a3-local/z4c_so1_browser.mjs
+      - name: Configure runner-local browser path
+        run: |
+          set -euo pipefail
+          test -n "$RUNNER_TEMP"
+          printf 'PLAYWRIGHT_BROWSERS_PATH=%s/kg-ol3so1-browsers\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+      - name: Install locked browser dependencies
+        run: |
+          set -euo pipefail
+          test "$PLAYWRIGHT_BROWSERS_PATH" = "$RUNNER_TEMP/kg-ol3so1-browsers"
+          npm ci --no-audit --no-fund
+          npx --no-install playwright install --with-deps chromium
+          test -d "$PLAYWRIGHT_BROWSERS_PATH"
+      - name: Install exact public Supabase CLI
+        run: |
+          set -euo pipefail
+          dir="$(mktemp -d "$RUNNER_TEMP/kg-ol3so1-cli.XXXXXX")"
+          curl --fail --silent --show-error --location --retry 2 \
+            https://github.com/supabase/cli/releases/download/v2.76.8/supabase_linux_amd64.tar.gz \
+            --output "$dir/supabase.tar.gz"
+          echo "931bf9dea3b08fd8504fbdc3e44d24b2b7e19fe59d9fd5cc3323c76f45b26a9a  $dir/supabase.tar.gz" | sha256sum -c -
+          tar -xzf "$dir/supabase.tar.gz" -C "$dir" supabase
+          test "$("$dir/supabase" --version)" = '2.76.8'
+          echo "$dir" >> "$GITHUB_PATH"
+      - name: Characterize interrupted native logout (not release acceptance)
+        run: python3 tools/ol3a3-local/z4c_so1.py

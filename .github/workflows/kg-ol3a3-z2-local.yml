@@ -1,0 +1,67 @@
+name: KG Chart OL-3A3-Z2 - local Auth and permission API acceptance
+on:
+  pull_request:
+    paths:
+      - 'tools/ol3a3-local/z2_acceptance.py'
+      - 'sql/kg-chart-ol3a3-z2a-gateway-conflicts.sql'
+      - 'tools/build-ol3z2a-review.py'
+      - '.github/workflows/kg-ol3a3-z2-local.yml'
+      - 'docs/OL-3A3-Z2-LOCAL-AUTH-API.md'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  ol3a3-z2-local-auth-api:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Exact head and preserved local foundation
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          python3 tools/ol3a3-local/z2_acceptance.py --check-source
+          python3 -m unittest discover -s tools/ol3a3-local -p test_foundation.py
+      - name: Combined inactive bundle rehearsal (isolated PostgreSQL)
+        run: |
+          set -euo pipefail
+          python3 tools/build-ol3z2a-review.py --bundle >/tmp/ol3z2a-inactive.sql
+          python3 tools/build-ol3z2a-review.py --manifest >/tmp/ol3z2a-manifest.json
+          python3 -c 'import hashlib,json; assert hashlib.sha256(open("/tmp/ol3z2a-inactive.sql","rb").read()).hexdigest()==json.load(open("/tmp/ol3z2a-manifest.json"))["extended_inactive_bundle_sha256"]'
+          docker run -d --name kg-ol3z2a-db --network none -e POSTGRES_PASSWORD=synthetic-ci-only -e POSTGRES_DB=kg_ol1a_fixture postgres:17-alpine
+          trap 'docker rm -f kg-ol3z2a-db >/dev/null 2>&1 || true' EXIT
+          for i in {1..50}; do
+            if docker exec kg-ol3z2a-db psql -X -At -v ON_ERROR_STOP=1 -U postgres -d kg_ol1a_fixture -c 'SELECT 1' >/dev/null 2>&1; then break; fi
+            sleep 1
+          done
+          pgdb() { docker exec -i kg-ol3z2a-db psql -X -qAt -v ON_ERROR_STOP=1 -U postgres -d kg_ol1a_fixture; }
+          pgdb < tools/tests/ol1a-production-shape.sql
+          pgdb < tools/tests/ol1b-production-shape.sql
+          pgdb < /tmp/ol3z2a-inactive.sql
+          if pgdb < sql/kg-chart-ol3a3-z2a-gateway-conflicts.sql; then
+            echo 'Unexpected repeated conflict overlay success'; exit 1
+          fi
+          test "$(pgdb <<< "SELECT count(*) FROM pg_constraint WHERE conname='kg_ol1a_legacy_only' AND convalidated;")" = 1
+          test "$(pgdb <<< "SELECT count(*) FROM kg_chart_ol1b_private.learners;")" = 0
+          test "$(pgdb <<< "SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE (n.nspname IN ('kg_chart_ol1a_private','kg_chart_ol1b_private') OR (n.nspname='public' AND p.proname LIKE 'kg_chart_%')) AND position(quote_literal('PT409') in p.prosrc)>0;")" = 16
+          pgdb < tools/tests/ol3a2a-snapshot.sql
+          echo OL3A3_Z2A_COMBINED_BUNDLE_PASS
+      - name: Install exact public Supabase CLI release
+        run: |
+          set -euo pipefail
+          dir="$(mktemp -d "$RUNNER_TEMP/kg-ol3z2-cli.XXXXXX")"
+          curl --fail --silent --show-error --location --retry 2 \
+            https://github.com/supabase/cli/releases/download/v2.76.8/supabase_linux_amd64.tar.gz \
+            --output "$dir/supabase.tar.gz"
+          echo "931bf9dea3b08fd8504fbdc3e44d24b2b7e19fe59d9fd5cc3323c76f45b26a9a  $dir/supabase.tar.gz" | sha256sum -c -
+          tar -xzf "$dir/supabase.tar.gz" -C "$dir" supabase
+          test "$("$dir/supabase" --version)" = '2.76.8'
+          echo "$dir" >> "$GITHUB_PATH"
+      - name: Actual local Auth, JWT, PostgREST and managed lifecycle
+        run: python3 tools/ol3a3-local/z2_acceptance.py

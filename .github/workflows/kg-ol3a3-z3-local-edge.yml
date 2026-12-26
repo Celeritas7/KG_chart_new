@@ -1,0 +1,48 @@
+name: KG Chart OL-3A3-Z3 - local paid-route Edge acceptance
+on:
+  pull_request:
+    paths:
+      - 'tools/ol3a3-local/z3_edge_acceptance.py'
+      - '.github/workflows/kg-ol3a3-z3-local-edge.yml'
+      - 'docs/OL-3A3-Z3-LOCAL-EDGE.md'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  ol3a3-z3-local-edge:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Checkout exact reviewed public Catalyst source
+        uses: actions/checkout@v4
+        with:
+          repository: Celeritas7/Catalyst
+          ref: a7d6dbc4cba5c91a4e93f7ab2844c75196bcea7b
+          path: .ol3z3-catalyst
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Verify exact source and reviewed entrypoints
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          python3 tools/ol3a3-local/z3_edge_acceptance.py --catalyst .ol3z3-catalyst --check-source
+      - name: Install pinned public Supabase CLI
+        run: |
+          set -euo pipefail
+          dir="$(mktemp -d "$RUNNER_TEMP/kg-ol3z3-cli.XXXXXX")"
+          curl --fail --silent --show-error --location --retry 2 \
+            https://github.com/supabase/cli/releases/download/v2.76.8/supabase_linux_amd64.tar.gz \
+            --output "$dir/supabase.tar.gz"
+          echo "931bf9dea3b08fd8504fbdc3e44d24b2b7e19fe59d9fd5cc3323c76f45b26a9a  $dir/supabase.tar.gz" | sha256sum -c -
+          tar -xzf "$dir/supabase.tar.gz" -C "$dir" supabase
+          test "$("$dir/supabase" --version)" = '2.76.8'
+          echo "$dir" >> "$GITHUB_PATH"
+      - name: Real Edge runtime and Auth with zero paid provider traffic
+        run: python3 tools/ol3a3-local/z3_edge_acceptance.py --catalyst .ol3z3-catalyst

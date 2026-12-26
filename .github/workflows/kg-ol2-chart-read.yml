@@ -1,0 +1,94 @@
+name: KG Chart OL-2 - isolated Chart read contract (no activation)
+on:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  ol2-isolated-chart-read:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Verify exact head, additive scope and earlier artifact
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          python3 tools/check-ol2-chart-read-scope.py
+          python3 -m py_compile tools/tests/ol2-chart-concurrency.py
+          python3 tools/build-ol1b-candidate.py > /tmp/kg-chart-ol1b-candidate.sql
+          echo '83b9664fe43dfd26ba02122de5f723edbc7a046cfb96605eba38833afe108a12  /tmp/kg-chart-ol1b-candidate.sql' | sha256sum -c -
+          sha256sum sql/kg-chart-ol2-chart-read.sql
+      - name: Start disposable PostgreSQL 17, no network
+        run: |
+          set -euo pipefail
+          docker run -d --name kg-ol1b-test-db --network none -e POSTGRES_PASSWORD=synthetic-ci-only -e POSTGRES_DB=kg_ol1a_fixture postgres:17-alpine
+          for i in {1..50}; do
+            if docker exec kg-ol1b-test-db psql -X -At -v ON_ERROR_STOP=1 -U postgres -d kg_ol1a_fixture -c 'SELECT 1' >/dev/null 2>&1; then exit 0; fi
+            sleep 1
+          done
+          exit 1
+      - name: Install reviewed inactive prerequisite; test atomic drift and inherited privilege refusal
+        run: |
+          set -euo pipefail
+          pgdb() { docker exec -i kg-ol1b-test-db psql -X -qAt -v ON_ERROR_STOP=1 -U postgres -d "$1"; }
+          pgdb kg_ol1a_fixture < tools/tests/ol1a-production-shape.sql
+          pgdb kg_ol1a_fixture < tools/tests/ol1b-production-shape.sql
+          pgdb kg_ol1a_fixture < sql/kg-chart-ol1a-draft-foundation.sql
+          pgdb kg_ol1a_fixture < /tmp/kg-chart-ol1b-candidate.sql
+          pgdb postgres <<'SQL'
+          CREATE DATABASE kg_ol2_drift TEMPLATE kg_ol1a_fixture;
+          CREATE DATABASE kg_ol2_leak TEMPLATE kg_ol1a_fixture;
+          SQL
+          pgdb kg_ol2_drift <<< 'ALTER FUNCTION public.kg_chart_my_private_lesson_visibility(text) COST 123;'
+          if pgdb kg_ol2_drift < sql/kg-chart-ol2-chart-read.sql >/tmp/ol2-drift 2>&1; then echo 'Drift accepted'; exit 1; fi
+          grep -Fq 'OL2 visibility hotfix drift' /tmp/ol2-drift
+          test "$(pgdb kg_ol2_drift <<< "SELECT to_regprocedure('public.kg_chart_ol2_my_chart_catalog()') IS NULL;")" = t
+          pgdb kg_ol2_leak <<'SQL'
+          CREATE ROLE kg_ol2_inherited NOLOGIN;
+          GRANT kg_ol2_inherited TO authenticated;
+          ALTER DEFAULT PRIVILEGES FOR ROLE postgres GRANT EXECUTE ON FUNCTIONS TO kg_ol2_inherited;
+          SQL
+          if pgdb kg_ol2_leak < sql/kg-chart-ol2-chart-read.sql >/tmp/ol2-leak 2>&1; then echo 'Inherited private helper privilege accepted'; exit 1; fi
+          grep -Fq 'Unexpected effective OL2 function access' /tmp/ol2-leak
+          test "$(pgdb kg_ol2_leak <<< "SELECT to_regprocedure('kg_chart_ol1b_private.private_visibility_legacy(text)') IS NULL;")" = t
+          pgdb kg_ol2_leak <<'SQL'
+          REVOKE kg_ol2_inherited FROM authenticated;
+          DROP OWNED BY kg_ol2_inherited;
+          DROP ROLE kg_ol2_inherited;
+          SQL
+          echo 'OL2_ATOMIC_PREFLIGHT_PASS'
+      - name: Install overlay, verify positive read, compatibility and all earlier OL1B contracts
+        run: |
+          set -euo pipefail
+          pgfixture() { docker exec -i kg-ol1b-test-db psql -X -qAt -v ON_ERROR_STOP=1 -U postgres -d kg_ol1a_fixture; }
+          pgfixture < tools/tests/ol2-chart-preservation.sql >/tmp/chart-before
+          pgfixture < sql/kg-chart-ol2-chart-read.sql
+          if pgfixture < sql/kg-chart-ol2-chart-read.sql >/tmp/chart-repeat 2>&1; then echo 'Repeated overlay accepted'; exit 1; fi
+          grep -Fq 'OL2 read contract object collision' /tmp/chart-repeat
+          pgfixture < tools/tests/ol2-chart-read.sql
+          pgfixture < tools/tests/ol1b-lifecycle.sql
+          pgfixture < tools/tests/ol1b-authorization.sql
+          pgfixture < tools/tests/ol1b-saves.sql
+          pgfixture < tools/tests/ol1b-save-edge-cases.sql
+          pgfixture < tools/tests/ol2-chart-preservation.sql >/tmp/chart-after
+          diff -u /tmp/chart-before /tmp/chart-after
+          test "$(pgfixture <<< "SELECT count(*) FROM kg_chart_ol1b_private.learners;")" = 0
+          test "$(pgfixture <<< "SELECT count(*) FROM pg_constraint WHERE conname='kg_ol1a_legacy_only' AND convalidated;")" = 1
+          echo 'OL2_CHART_PRESERVATION_PASS: installed source, history, private rows, constraints, policies, ACLs and unrelated functions unchanged'
+      - name: Verify actual Chart read/source/lifecycle transaction order
+        run: timeout 180s python3 tools/tests/ol2-chart-concurrency.py
+      - name: Retain review-only SQL
+        uses: actions/upload-artifact@v4
+        with:
+          name: ol2-chart-read-${{ github.event.pull_request.head.sha || github.sha }}
+          path: sql/kg-chart-ol2-chart-read.sql
+          if-no-files-found: error
+      - name: Dispose invented database
+        if: always()
+        run: docker rm -f kg-ol1b-test-db || true

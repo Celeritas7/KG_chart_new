@@ -1,0 +1,34 @@
+name: KG Chart P6D - isolated Cards backend (no activation)
+on:
+  pull_request:
+    paths:
+      - 'sql/kg-chart-*.sql'
+      - 'tools/tests/kg-restricted-cards*'
+      - 'tools/tests/kg-restricted-word-quiz*'
+      - 'tools/tests/kg-friend-fasttrack*'
+      - 'tools/tests/ol1*-production-shape.sql'
+      - 'tools/build-ol3a2c-review.py'
+      - '.github/workflows/kg-restricted-cards.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  cards-backend:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Verify exact head and runner syntax
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          python3 -m py_compile tools/tests/kg-restricted-cards-integration.py
+          git diff --check HEAD^ HEAD
+      - name: Actual PG17 nine-RPC predecessor, Cards feature isolation and inverse
+        run: python3 tools/tests/kg-restricted-cards-integration.py

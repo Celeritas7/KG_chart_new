@@ -1,4 +1,6 @@
 node_modules/
+dist-offline/
+dist-online/
 kg-chart-admin/
 images/
 Temp/
@@ -10,3 +12,5 @@ workspace/
 sql/
 docs/
 run-kg-chart.bat
+
+dist-unified/

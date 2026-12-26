@@ -1,5 +1,44 @@
 {
+  "private": true,
+  "scripts": {
+    "build:online": "node tools/build-online.mjs",
+    "build:offline": "node tools/build-offline.mjs",
+    "build:both": "npm run build:online && npm run build:offline",
+    "test:offline": "node --test offline/tests/*.test.mjs",
+    "check:offline": "npm run build:offline && npm run test:offline",
+    "check:both": "npm run build:both && npm run test:offline",
+    "build:unified": "node tools/build-offline.mjs --unified",
+    "check:unified": "npm run check:both && npm run build:unified && npm run test:unified-artifacts",
+    "test:unified-artifacts": "node --test tools/tests/unified-artifacts.test.mjs",
+    "test:online-build": "node tools/tests/online-build-browser.mjs",
+    "test:browser-migration": "node tools/tests/c3b-browser.mjs",
+    "test:quiz-saving": "node --test tools/tests/u4b2b3d-quiz-save.test.mjs tools/tests/u4b2b3d-review-scope.test.mjs tools/tests/u4b2b3d-pronunciation.test.mjs tools/tests/u4b2b3d-admin-controls.test.mjs",
+    "test:quiz-saving-ui": "node tools/tests/u4b2b3d-quiz-ui-browser.mjs && npm run test:admin-controls-ui",
+    "test:admin-controls": "node --test tools/tests/u4b2b3d-admin-controls.test.mjs",
+    "test:admin-controls-ui": "node tools/tests/u4b2b3d-admin-ui-browser.mjs"
+  },
   "dependencies": {
-    "@supabase/supabase-js": "^2.99.3"
+    "@supabase/supabase-js": "2.99.3",
+    "react": "18.3.1",
+    "react-dom": "18.3.1"
+  },
+  "devDependencies": {
+    "@fontsource/dm-sans": "5.3.0",
+    "@fontsource/noto-sans-devanagari": "5.3.0",
+    "@fontsource/noto-sans-jp": "5.3.1",
+    "@fontsource/noto-sans-kannada": "5.3.0",
+    "@fontsource/noto-sans-kr": "5.3.1",
+    "@fontsource/noto-sans-myanmar": "5.3.0",
+    "@fontsource/noto-sans-sc": "5.3.1",
+    "@fontsource/noto-sans-sinhala": "5.3.0",
+    "@fontsource/noto-sans-tamil": "5.3.0",
+    "@fontsource/noto-sans-telugu": "5.3.0",
+    "@fontsource/noto-sans-thai": "5.3.0",
+    "@fontsource/playfair-display": "5.3.0",
+    "esbuild": "0.25.12",
+    "fake-indexeddb": "6.2.4",
+    "playwright": "1.56.1",
+    "postcss": "8.5.34",
+    "tailwindcss": "3.4.17"
   }
 }

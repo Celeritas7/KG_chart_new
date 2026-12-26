@@ -1,0 +1,97 @@
+name: KG Chart C2 - original Cards and scoped ratings
+on:
+  pull_request:
+    paths:
+      - 'index.html'
+      - 'sql/kg-chart-*.sql'
+      - 'js/kg-*.js'
+      - 'js/kg-*.mjs'
+      - 'tools/tests/kg-original-cards*'
+      - 'tools/check-original-cards-scope.py'
+      - 'tools/tests/ol2-m2-online-media-browser.mjs'
+      - 'tools/tests/ol2-historical-reader-presentation.mjs'
+      - 'tools/tests/fixtures/**'
+      - 'tools/tests/kg-friend-fasttrack*'
+      - 'tools/tests/ol1*-production-shape.sql'
+      - 'tools/build-ol3a2c-review.py'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/kg-original-cards.yml'
+      - '.github/workflows/kg-u3c1-learner-access.yml'
+      - '.github/workflows/kg-u3c2b1-protected-player.yml'
+      - '.github/workflows/kg-u3c2b2-protected-media.yml'
+      - '.github/workflows/kg-u3d1-offline-policy.yml'
+      - '.github/workflows/kg-u3d2a-scoped-pack.yml'
+      - '.github/workflows/kg-u3d2b1-private-media-stage.yml'
+      - '.github/workflows/kg-u3d2b2-private-playback.yml'
+      - '.github/workflows/kg-u3d3a-outbox-hold.yml'
+      - '.github/workflows/kg-u3d3b-restricted-bundles.yml'
+      - '.github/workflows/kg-u3d3c-restricted-sync.yml'
+      - '.github/workflows/kg-u4a-device-acceptance.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  original-cards-ratings:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Verify reviewed head and candidate syntax
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          python3 -m py_compile tools/tests/kg-original-cards-ratings-integration.py
+          if test "$(git merge-base HEAD origin/main)" = 519495954cd615b66ac0d7e6c087a3ec9c44d9c6; then
+            python3 tools/check-original-cards-scope.py 519495954cd615b66ac0d7e6c087a3ec9c44d9c6
+          fi
+          python3 tools/tests/kg-original-cards-scope.test.py
+          git diff --check
+      - name: Actual isolated PG17 Cards authorization, concurrency and inverse
+        run: python3 tools/tests/kg-original-cards-ratings-integration.py
+  original-cards-browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - name: Verify reviewed head and browser syntax
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          node --check tools/tests/kg-original-cards-browser.mjs
+          node --check tools/tests/ol2-m2-online-media-browser.mjs
+      - run: npm ci
+      - name: Actual original Cards controls with fictional accounts and protected media
+        run: |
+          mkdir -p "$RUNNER_TEMP/kg-cards-review"
+          docker run --rm --pull=always --network none --read-only --tmpfs /tmp:rw,exec,size=1024m \
+            --shm-size=1g --mount type=bind,source="$GITHUB_WORKSPACE",target=/work,readonly \
+            --mount type=bind,source="$RUNNER_TEMP/kg-cards-review",target=/cards-review \
+            --workdir /work -e CI=true -e KG_ORIGINAL_CARDS_TEST=1 -e KG_CARDS_SCREENSHOT_DIR=/cards-review \
+            -e HOME=/tmp -e PLAYWRIGHT_BROWSERS_PATH=/ms-playwright \
+            mcr.microsoft.com/playwright:v1.56.1-noble \
+            node tools/tests/ol2-m2-online-media-browser.mjs
+      - name: Original Cards review screenshots (fictional records)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kg-original-cards-review-${{ github.event.pull_request.head.sha || github.sha }}
+          path: ${{ runner.temp }}/kg-cards-review/*.png
+          retention-days: 7
+          if-no-files-found: warn

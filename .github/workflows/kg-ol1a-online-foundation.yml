@@ -1,0 +1,71 @@
+name: KG Chart OL-1A - online draft foundation (no production)
+on:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  ol1a-isolated-production-shape:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Verify exact OL-1A scope for its reviewed base
+        run: |
+          set -euo pipefail
+          BASE=$(git merge-base origin/main HEAD)
+          if [ "$BASE" = "d25848b0c06d4da96101458e2005febcd3c5bc69" ]; then
+            git diff --name-only "$BASE" HEAD | sort > /tmp/kg-ol1a-actual
+            printf '%s\n' \
+              '.github/workflows/kg-ol1a-online-foundation.yml' \
+              'docs/OL-1A-ONLINE-DRAFT-FOUNDATION.md' \
+              'sql/kg-chart-ol1a-draft-foundation.sql' \
+              'tools/tests/ol1a-assertions.sql' \
+              'tools/tests/ol1a-concurrent-drafts.py' \
+              'tools/tests/ol1a-preservation.sql' \
+              'tools/tests/ol1a-production-shape.sql' | sort > /tmp/kg-ol1a-expected
+            diff -u /tmp/kg-ol1a-expected /tmp/kg-ol1a-actual
+          fi
+          grep -Fq 'const U3C1_SCOPED_UI_ENABLED = false;' index.html
+          grep -Fq 'const U3D1_OFFLINE_ACCESS_ENABLED = false;' offline/runtime.js
+      - name: Start a disposable PostgreSQL 17 fixture with networking disabled
+        run: |
+          set -euo pipefail
+          docker run -d --name kg-ol1a-test-db --network none \
+            -e POSTGRES_PASSWORD=synthetic-ci-only \
+            -e POSTGRES_DB=kg_ol1a_fixture postgres:17-alpine
+          for i in {1..50}; do
+            if docker exec kg-ol1a-test-db psql -X -At -v ON_ERROR_STOP=1 \
+               -U postgres -d kg_ol1a_fixture -c 'SELECT 1' >/dev/null 2>&1; then
+              exit 0
+            fi
+            sleep 1
+          done
+          exit 1
+      - name: Test exact candidate SQL against production-shaped metadata and fictional users
+        run: |
+          set -euo pipefail
+          psql_fixture() {
+            docker exec -i kg-ol1a-test-db psql -X -qAt -v ON_ERROR_STOP=1 \
+              -U postgres -d kg_ol1a_fixture
+          }
+          psql_fixture < tools/tests/ol1a-production-shape.sql
+          psql_fixture < tools/tests/ol1a-preservation.sql > /tmp/ol1a-source-before
+          psql_fixture < sql/kg-chart-ol1a-draft-foundation.sql
+          # Exact reapplication must refuse without modifying installed objects.
+          if psql_fixture < sql/kg-chart-ol1a-draft-foundation.sql > /tmp/ol1a-reapply 2>&1; then
+            echo 'Unexpected repeat installation success'
+            exit 1
+          fi
+          grep -Fq 'schema "kg_chart_ol1a_private" already exists' /tmp/ol1a-reapply
+          psql_fixture < tools/tests/ol1a-assertions.sql
+          timeout 90s python3 tools/tests/ol1a-concurrent-drafts.py
+          psql_fixture < tools/tests/ol1a-preservation.sql > /tmp/ol1a-source-after
+          diff -u /tmp/ol1a-source-before /tmp/ol1a-source-after
+          echo 'OL1A_SOURCE_PRESERVATION_PASS: fixture rows, columns, constraints, policies, ACLs, triggers and auth/private lesson functions unchanged'
+      - name: Dispose fictional database
+        if: always()
+        run: docker rm -f kg-ol1a-test-db || true
+# No Supabase keys, actual learner rows, deployments, or production SQL.

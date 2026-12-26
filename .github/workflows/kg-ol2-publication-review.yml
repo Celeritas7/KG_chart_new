@@ -1,0 +1,35 @@
+name: KG Chart OL-2 - online publication review (no activation)
+on:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  ol2-online-publication-review:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - name: Exact submitted head and source-disabled review
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          python3 tools/check-ol2-publication-review-scope.py
+          node --check js/kg-ol2-publication-review.js
+          node --test tools/tests/ol2-publication-review.test.mjs
+      - run: npm ci
+      - name: Actual admin HTML, fictional Auth/RPC, isolated Chromium
+        run: |
+          docker run --rm --pull=always --network none --read-only --tmpfs /tmp:rw,exec,size=1024m \
+            --shm-size=1g --mount type=bind,source="$GITHUB_WORKSPACE",target=/work,readonly \
+            --workdir /work -e CI=true -e HOME=/tmp -e PLAYWRIGHT_BROWSERS_PATH=/ms-playwright \
+            mcr.microsoft.com/playwright:v1.56.1-noble \
+            node tools/tests/ol2-publication-review-browser.mjs

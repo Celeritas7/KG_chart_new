@@ -1,0 +1,20 @@
+name: KG Chart hosted guest sign-in check
+on:
+  pull_request:
+    paths:
+      - 'index.html'
+      - 'tools/tests/kg-friend-hosted-check.test.mjs'
+      - '.github/workflows/kg-friend-hosted-check.yml'
+permissions:
+  contents: read
+jobs:
+  hosted-guest-check:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: node --test tools/tests/kg-friend-hosted-check.test.mjs

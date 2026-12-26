@@ -148,6 +148,23 @@ body { font-family: 'DM Sans', sans-serif; background: var(--bg-primary); color:
 .form-group textarea { resize: vertical; min-height: 70px; }
 .form-row { display: flex; gap: 12px; } .form-row .form-group { flex: 1; }
 .form-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 24px; }
+
+/* Managed access dialogs use the existing admin form and lang-card design
+   tokens. Styling only: keep identity, selected values, confirmation and RPC
+   controllers exactly as reviewed. */
+:is(#kg-ol2-replace,#kg-ol2-lifecycle,#kg-ol2-review) section > h2 { font-family: 'Playfair Display', serif; font-size: 20px; margin-bottom: 12px; color: var(--text-primary); }
+:is(#kg-ol2-replace,#kg-ol2-lifecycle,#kg-ol2-review) p { font-size: 13px; color: var(--text-secondary); line-height: 1.6; margin: 8px 0; overflow-wrap: anywhere; }
+:is(#kg-ol2-replace,#kg-ol2-lifecycle,#kg-ol2-review) form { margin: 16px 0; }
+:is(#kg-ol2-replace,#kg-ol2-lifecycle,#kg-ol2-review) form > label { display: block; font-size: 12px; font-weight: 600; color: var(--text-secondary); }
+:is(#kg-ol2-replace,#kg-ol2-lifecycle,#kg-ol2-review) :is(select,input:not([type="checkbox"]):not([type="radio"]),textarea) { max-width: 100%; min-height: 40px; padding: 10px 14px; margin-top: 6px; border-radius: 12px; border: 1px solid var(--border); background: var(--bg-input); color: var(--text-primary); font: inherit; }
+:is(#kg-ol2-replace,#kg-ol2-lifecycle,#kg-ol2-review) :is(select,input,textarea):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+:is(#kg-ol2-replace,#kg-ol2-lifecycle,#kg-ol2-review) fieldset { border: 1px solid var(--border); border-radius: 14px; padding: 14px; margin: 12px 0; background: var(--bg-card); }
+:is(#kg-ol2-replace,#kg-ol2-lifecycle,#kg-ol2-review) fieldset legend { padding: 0 6px; font-size: 13px; font-weight: 600; color: var(--text-primary); }
+:is(#kg-ol2-replace,#kg-ol2-lifecycle,#kg-ol2-review) fieldset > label { display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 12px; background: var(--bg-tertiary); font-size: 13px; color: var(--text-primary); cursor: pointer; }
+:is(#kg-ol2-replace,#kg-ol2-lifecycle,#kg-ol2-review) input[type="checkbox"] { width: auto; flex: none; accent-color: var(--accent); }
+:is(#kg-ol2-replace,#kg-ol2-lifecycle,#kg-ol2-review) fieldset > label:has(input:checked) { border-color: var(--accent); background: var(--accent-dim); }
+:is(#kg-ol2-replace,#kg-ol2-lifecycle,#kg-ol2-review) .btn:disabled { opacity: .5; cursor: not-allowed; }
+:is(#kg-ol2-replace,#kg-ol2-lifecycle,#kg-ol2-review) p[role="status"]:not(:empty) { border: 1px solid var(--border); border-radius: 12px; padding: 12px; background: var(--bg-tertiary); }
 .toggle { position: relative; width: 44px; height: 24px; border-radius: 12px; background: var(--border); cursor: pointer; transition: background 0.2s; }
 .toggle.on { background: var(--accent); }
 .toggle::after { content: ''; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%; background: white; transition: transform 0.2s; box-shadow: 0 1px 3px rgba(0,0,0,0.2); }
@@ -257,6 +274,7 @@ body { font-family: 'DM Sans', sans-serif; background: var(--bg-primary); color:
     <div class="nav-section-label">Analytics</div>
     <div class="nav-item" data-page="quiz-stats"><span class="icon">🧠</span>Quiz Stats</div>
     <div class="nav-item" data-page="pronunciation"><span class="icon">🎙️</span>Pronunciation</div>
+    <div class="nav-item" data-page="access"><span class="icon">🛡️</span>User Permissions</div>
     <div class="nav-item" data-page="levels"><span class="icon">🎚️</span>Learner Levels</div>
     <div class="nav-item" data-page="rules"><span class="icon">⚖️</span>Rules</div>
   </nav>
@@ -283,6 +301,86 @@ const SB_KEY='eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZ
 const sb=supabase.createClient(SB_URL,SB_KEY);
 const BUCKET='vocabulary-assets';
 const ADMIN_USER_ID='d469efb7-f9e1-4b49-8b14-75a42b4d22e0';
+const KG_ADMIN_PATH_CONTROLS_ENABLED = false;
+const KG_OL2_ONLINE_REVIEW_ENABLED = true;
+const KG_OL2_ONLINE_PUBLISH_ENABLED = true;
+const KG_OL2_ONLINE_REPLACE_ENABLED = true;
+const KG_OL2_ONLINE_LIFECYCLE_ENABLED = true;
+const KG_OLR1B_ENROLLMENT_ENABLED = false;
+let olr1bEnrollment=null;
+function openOlr1bEnrollment(){
+  if(!KG_OLR1B_ENROLLMENT_ENABLED||S.page!=='access')return;
+  showModal('<div id="kg-olr1b-enrollment"></div>');
+  const container=document.getElementById('kg-olr1b-enrollment');
+  if(!window.KGOLR1BEnrollment||!window.KGOL2Lifecycle){container.textContent='Verified enrollment controls unavailable. Refresh reviewed assets.';return;}
+  olr1bEnrollment=window.KGOLR1BEnrollment.mount(container,{sb,projectUrl:SB_URL,anonKey:SB_KEY,actorId:ADMIN_USER_ID,
+    catalog:{languages:S.languages,topics:S.topics,topicTranslations:S.topicTrans},
+    current:()=>S.page==='access'&&document.getElementById('kg-olr1b-enrollment')===container,onClose:closeModal});
+}
+let ol2Lifecycle=null;
+function openOl2Lifecycle(){
+  if(!KG_OL2_ONLINE_LIFECYCLE_ENABLED||S.page!=='access')return;
+  showModal('<div id="kg-ol2-lifecycle"></div>');
+  const container=document.getElementById('kg-ol2-lifecycle');
+  if(!window.KGOL2Lifecycle){container.textContent='Lifecycle controls unavailable. Refresh reviewed assets.';return;}
+  ol2Lifecycle=window.KGOL2Lifecycle.mount(container,{sb,actorId:ADMIN_USER_ID,
+    languages:S.languages,topicTranslations:S.topicTrans,
+    current:()=>S.page==='access'&&document.getElementById('kg-ol2-lifecycle')===container,onClose:closeModal});
+}
+let ol2Replace=null;
+function openOl2Replace(){
+  if(!KG_OL2_ONLINE_REPLACE_ENABLED||S.page!=='access')return;
+  showModal('<div id="kg-ol2-replace"></div>');
+  const container=document.getElementById('kg-ol2-replace');
+  if(!window.KGOL2ManagedReplacement){container.textContent='Managed replacement unavailable. Refresh reviewed assets.';return;}
+  ol2Replace=window.KGOL2ManagedReplacement.mount(container,{sb,actorId:ADMIN_USER_ID,
+    users:S.users,languages:S.languages,topicTranslations:S.topicTrans,
+    current:()=>S.page==='access'&&document.getElementById('kg-ol2-replace')===container,onClose:closeModal});
+}
+let ol2Review=null;
+function openOl2Review(){
+  if(!KG_OL2_ONLINE_REVIEW_ENABLED||S.page!=='access')return;
+  showModal('<div id="kg-ol2-review"></div>');
+  const container=document.getElementById('kg-ol2-review');
+  if(!window.KGOL2PublicationReview){container.textContent='Online review unavailable. Refresh the reviewed assets.';return;}
+  ol2Review=window.KGOL2PublicationReview.mount(container,{sb,actorId:ADMIN_USER_ID,
+    catalog:{users:S.users,languages:S.languages,topics:S.topics,topicTranslations:S.topicTrans},
+    current:()=>S.page==='access'&&document.getElementById('kg-ol2-review')===container,
+    publishInitial:KG_OL2_ONLINE_PUBLISH_ENABLED&&window.KGOL2InitialPublication?
+      (plan,current)=>window.KGOL2InitialPublication.publish({sb,actorId:ADMIN_USER_ID,plan,current}):null,
+    onClose:closeModal});
+}
+// F2E2g — bounded, source-disabled administrative path controls.
+let adminPathControls=null;
+function openAdminPathControl(operation,input={}){
+  if(!KG_ADMIN_PATH_CONTROLS_ENABLED)return false;
+  showModal('<div id="kg-admin-path-control"></div>');
+  const container=document.getElementById('kg-admin-path-control');
+  try{
+    if(!window.KGAdminPathUI||!window.KGAdminPathControls)throw Error('Verified administrative controls did not load. Refresh before continuing.');
+    if(!adminPathControls)adminPathControls=window.KGAdminPathUI.create({sb,actorId:ADMIN_USER_ID,
+      getCatalog:()=>({users:S.users,languages:S.languages,topics:S.topics,unlocks:S.unlocks}),onClose:closeModal});
+    adminPathControls.open({operation,...input},container);
+  }catch(error){container.textContent=error.message||'Verified administrative controls are unavailable.';}
+  return true;
+}
+function presentAdminPathControls(container){
+  const table=container.querySelector('.data-table');
+  for(const child of [...container.children])if(child!==table)child.remove();
+  for(const button of container.querySelectorAll('button[onclick^="openUnlock("]')){button.disabled=false;button.textContent='Review manual access';}
+  const intro=document.createElement('section');intro.dataset.adminPathIntro='';intro.style.cssText='padding:14px 18px;margin-bottom:18px;border:1px solid var(--border);border-radius:14px';
+  const text=document.createElement('p');text.textContent='Review a targeted path change using verified current state. Learner access and administrator bypass are checked separately.';intro.append(text);
+  for(const [label,operation] of [['Review manual access','manual_unlock'],['Review administrator bypass','admin_bypass']]){
+    const button=document.createElement('button');button.className='btn';button.type='button';button.textContent=label;
+    button.addEventListener('click',()=>openAdminPathControl(operation));intro.append(button);
+  }
+  container.prepend(intro);
+}
+function renderVerifiedLevels(container){
+  container.innerHTML='<p>Choose a learner and language, verify the current level, then review an explicit override.</p><button type="button" class="btn btn-accent" data-admin-open-level>Review learner level</button>';
+  container.querySelector('[data-admin-open-level]').addEventListener('click',()=>openAdminPathControl('level_override'));
+}
+// End F2E2g administrative path controls.
 // "emoji:🌹" filenames: the picture is drawn from the emoji (same as the app), nothing in storage
 const emojiImg=KGShared.emojiImageUrl; // js/kg-shared.js
 const isRemoteImg=fn=>fn.startsWith('http')||fn.startsWith('emoji:');
@@ -322,15 +420,16 @@ function toggleSidebar(){
 }
 
 // Nav
-document.querySelectorAll('.nav-item').forEach(item=>{item.setAttribute('role','button');item.tabIndex=0;item.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();item.click();}});item.addEventListener('click',()=>{document.querySelectorAll('.nav-item').forEach(i=>i.classList.remove('active'));item.classList.add('active');S.page=item.dataset.page;render();
+document.querySelectorAll('.nav-item').forEach(item=>{item.setAttribute('role','button');item.tabIndex=0;item.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();item.click();}});item.addEventListener('click',()=>{if(KG_ADMIN_PATH_CONTROLS_ENABLED||KG_OL2_ONLINE_REVIEW_ENABLED||KG_OL2_ONLINE_REPLACE_ENABLED||KG_OL2_ONLINE_LIFECYCLE_ENABLED||KG_OLR1B_ENROLLMENT_ENABLED)closeModal();document.querySelectorAll('.nav-item').forEach(i=>i.classList.remove('active'));item.classList.add('active');S.page=item.dataset.page;render();
+  if(S.page==='flags')loadFlagConverters();
   // Close sidebar on mobile after nav
   document.getElementById('sidebar').classList.remove('open');
   document.getElementById('sidebar-overlay').classList.remove('open');
 });});
 
 function toast(m,t='success'){const e=document.createElement('div');e.className=`toast ${t}`;e.textContent=m;document.getElementById('toast-root').appendChild(e);setTimeout(()=>e.remove(),3000);}
-function showModal(h){document.getElementById('modal-root').innerHTML=`<div class="modal-overlay" onclick="if(event.target===this)closeModal()"><div class="modal">${h}</div></div>`;}
-function closeModal(){document.getElementById('modal-root').innerHTML='';}
+function showModal(h){if(KG_OLR1B_ENROLLMENT_ENABLED){olr1bEnrollment?.close();olr1bEnrollment=null;}if(KG_OL2_ONLINE_LIFECYCLE_ENABLED){ol2Lifecycle?.close();ol2Lifecycle=null;}if(KG_OL2_ONLINE_REPLACE_ENABLED){ol2Replace?.close();ol2Replace=null;}if(KG_OL2_ONLINE_REVIEW_ENABLED){ol2Review?.close();ol2Review=null;}if(KG_ADMIN_PATH_CONTROLS_ENABLED)adminPathControls?.close();document.getElementById('modal-root').innerHTML=`<div class="modal-overlay" onclick="if(event.target===this)closeModal()"><div class="modal">${h}</div></div>`;}
+function closeModal(){if(KG_OLR1B_ENROLLMENT_ENABLED){olr1bEnrollment?.close();olr1bEnrollment=null;}if(KG_OL2_ONLINE_LIFECYCLE_ENABLED){ol2Lifecycle?.close();ol2Lifecycle=null;}if(KG_OL2_ONLINE_REPLACE_ENABLED){ol2Replace?.close();ol2Replace=null;}if(KG_OL2_ONLINE_REVIEW_ENABLED){ol2Review?.close();ol2Review=null;}if(KG_ADMIN_PATH_CONTROLS_ENABLED)adminPathControls?.close();document.getElementById('modal-root').innerHTML='';}
 
 // ===== DATA =====
 async function loadAll(){
@@ -384,6 +483,7 @@ async function loadAll(){
     activeLangs.forEach(l=>{const translated=new Set(S.vocabTrans.filter(t=>t.language_code===l.code).map(t=>t.vocabulary_id));totalMissing+=S.vocabulary.filter(v=>!translated.has(v.id)).length;});
     document.getElementById('badge-coverage').textContent=totalMissing>0?totalMissing:'✓';
     render();
+    if(S.page==='flags')loadFlagConverters();
     loadAllImageFiles();
     // Run auto-scan silently after data loads
     autoScan();
@@ -409,6 +509,7 @@ function render(){
     case'coverage':t.textContent='Coverage';a.innerHTML=`<button class="btn" onclick="exportMissing('csv','selected')">⬇ Selected Lang</button><button class="btn" onclick="exportMissing('csv','all')">⬇ All Languages</button><button class="btn" onclick="copyAIPrompt()">📋 AI Prompt</button><button class="btn btn-accent" onclick="triggerImport('trans')">⬆ Import</button>`;renderCoverage(c);break;
     case'quiz-stats':t.textContent='Quiz Stats';a.innerHTML='';renderQuiz(c);break;
     case'pronunciation':t.textContent='Pronunciation';a.innerHTML=`<button class="btn" onclick="PRON.data=null;render()">↻ Refresh</button><button class="btn" onclick="exportPron()">⬇ CSV</button>`;renderPron(c);break;
+    case'access':t.textContent='User Permissions';a.innerHTML=(KG_OLR1B_ENROLLMENT_ENABLED?'<button type="button" class="btn btn-accent" onclick="openOlr1bEnrollment()">Enroll new restricted learner</button>':'')+(KG_OL2_ONLINE_REVIEW_ENABLED?'<button type="button" class="btn" onclick="openOl2Review()">Prepare online learner review</button>':'')+(KG_OL2_ONLINE_REPLACE_ENABLED?'<button type="button" class="btn" onclick="openOl2Replace()">Replace managed learner grants</button>':'')+(KG_OL2_ONLINE_LIFECYCLE_ENABLED?'<button type="button" class="btn" onclick="openOl2Lifecycle()">Manage learner access</button>':'');window.KGAccessStudio ? window.KGAccessStudio.render(c,{sb,users:S.users,languages:S.languages,topics:S.topics,topicTranslations:S.topicTrans}) : (c.textContent='Permissions editor did not load. Refresh and review installed assets.');break;
     case'levels':t.textContent='Learner Levels';a.innerHTML='';renderLevels(c);break;
     case'rules':t.textContent='Rules';a.innerHTML='';renderRules(c);break;
   }
@@ -694,11 +795,13 @@ async function delLang(code){if(!confirm(`Delete "${code}"?`))return;const{error
 
 // ===== TOPICS =====
 function renderTopics(el){
+  if(KG_ADMIN_PATH_CONTROLS_ENABLED&&!S.topics.length){el.innerHTML='';presentAdminPathControls(el);return;}
   if(!S.topics.length){el.innerHTML=`<div class="empty-state"><div class="icon">📂</div><p>No topics yet</p></div>`;return;}
   const banner=S.pathReady
     ?`<div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding:14px 18px;margin-bottom:18px;border:1px solid var(--border);border-radius:14px;background:var(--bg-card)"><div style="flex:1;min-width:220px"><div style="font-weight:600">Learning path</div><div style="font-size:13px;color:var(--text-muted)">Topics unlock in sort order. The next opens once every word in the previous topic has been answered once in each of the 6 multiple-choice quiz types (Native → Image, Image → Native, Devanagari → Image, English → Native and both Listen quizzes). Hidden topics are skipped.</div></div><button class="btn ${S.bypass?'btn-accent':''}" onclick="toggleBypass()">${S.bypass?'🔓 Admin bypass: ON':'🔒 Admin bypass: OFF'}</button></div>`
     :`<div style="padding:14px 18px;margin-bottom:18px;border:1px solid var(--border);border-radius:14px;background:var(--warning-dim);color:var(--warning)">Run <b>kg-chart-phase8.sql</b> to enable the learning path (Visible toggle, unlocks, bypass).</div>`;
   el.innerHTML=banner+`<table class="data-table"><thead><tr><th>ID</th><th>Icon</th><th>Image Folder</th><th>Order</th><th>Vocab</th><th>Learners</th><th>Actions</th></tr></thead><tbody>${S.topics.map(t=>{const c=S.vocabulary.filter(v=>v.topic_id===t.id).length;const un=S.unlocks.filter(u=>u.topic_id===t.id).length;return`<tr style="${t.is_hidden?'opacity:0.55':''}"><td class="mono">${t.id}</td><td style="font-size:28px">${t.icon||''}</td><td class="mono">${t.image_folder||''}</td><td class="mono">${t.sort_order??''}</td><td><span class="tag">${c}</span></td><td style="white-space:nowrap"><button class="btn btn-sm" onclick="toggleTopicHidden('${t.id}')" ${S.pathReady?'':'disabled'}>${t.is_hidden?'🙈 Hidden':'👁 Visible'}</button> <button class="btn btn-sm" onclick="openUnlock('${t.id}')" ${S.pathReady?'':'disabled'}>🔓 Unlock${un?' ('+un+')':''}</button></td><td><button class="btn btn-sm" onclick="editTopic('${t.id}')">Edit</button> <button class="btn btn-sm btn-danger" onclick="delTopic('${t.id}')">Del</button></td></tr>`;}).join('')}</tbody></table>`;
+  if(KG_ADMIN_PATH_CONTROLS_ENABLED)presentAdminPathControls(el);
 }
 function editTopic(id){const t=id?S.topics.find(x=>x.id===id):{};const n=!id;showModal(`<h3><span class="accent-dot"></span>${n?'Add Topic':'Edit Topic'}</h3><div class="form-row"><div class="form-group"><label>ID (slug)</label><input id="f-tid" value="${t.id||''}" ${n?'':'readonly style="opacity:0.5"'}></div><div class="form-group"><label>Icon</label><input id="f-ticon" value="${t.icon||''}" placeholder="🍎"></div></div><div class="form-row"><div class="form-group"><label>Image Folder</label><input id="f-tfolder" value="${t.image_folder||''}"></div><div class="form-group"><label>Sort Order</label><input id="f-torder" type="number" value="${t.sort_order??0}"></div></div><div class="form-actions"><button class="btn" onclick="closeModal()">Cancel</button><button class="btn btn-accent" onclick="saveTopic(${n})">Save</button></div>`);}
 async function saveTopic(n){const d={id:document.getElementById('f-tid').value.trim(),icon:document.getElementById('f-ticon').value.trim(),image_folder:document.getElementById('f-tfolder').value.trim(),sort_order:parseInt(document.getElementById('f-torder').value)||0,updated_at:new Date().toISOString()};if(!d.id){toast('ID required','error');return;}if(n)d.created_at=new Date().toISOString();const{error}=n?await sb.from('kg_chart_topics').insert(d):await sb.from('kg_chart_topics').update(d).eq('id',d.id);if(error){toast(error.message,'error');return;}toast(n?'Added':'Updated');closeModal();await loadAll();}
@@ -707,9 +810,9 @@ async function delTopic(id){if(!confirm(`Delete "${id}"?`))return;const{error}=a
 // ===== LEARNING PATH (Phase 8) =====
 function langOptions(sel){return`<option value="*" ${sel==='*'?'selected':''}>All languages</option>`+S.languages.filter(l=>l.is_active).map(l=>`<option value="${l.code}" ${sel===l.code?'selected':''}>${l.flag_emoji||l.flag||''} ${escH(l.name_english||l.english_name||l.code)}</option>`).join('');}
 async function toggleTopicHidden(id){const t=S.topics.find(x=>x.id===id);const{error}=await sb.from('kg_chart_topics').update({is_hidden:!t.is_hidden,updated_at:new Date().toISOString()}).eq('id',id);if(error){toast(error.message,'error');return;}toast(t.is_hidden?'Topic visible':'Topic hidden');await loadAll();}
-async function toggleBypass(){const v=!S.bypass;const{error}=await sb.from('kg_chart_settings').upsert({key:'admin_bypass_lock',value:v,updated_at:new Date().toISOString()});if(error){toast(error.message,'error');return;}toast(v?'Bypass on: you see every topic':'Bypass off: you follow the path');await loadAll();}
+async function toggleBypass(){if(KG_ADMIN_PATH_CONTROLS_ENABLED){openAdminPathControl('admin_bypass');return;}const v=!S.bypass;const{error}=await sb.from('kg_chart_settings').upsert({key:'admin_bypass_lock',value:v,updated_at:new Date().toISOString()});if(error){toast(error.message,'error');return;}toast(v?'Bypass on: you see every topic':'Bypass off: you follow the path');await loadAll();}
 let UNLOCK={topic:'',lang:'*'};
-function openUnlock(topicId){const ex=S.unlocks.find(u=>u.topic_id===topicId);UNLOCK={topic:topicId,lang:ex?ex.language_code:'*'};renderUnlock();}
+function openUnlock(topicId){if(KG_ADMIN_PATH_CONTROLS_ENABLED){openAdminPathControl('manual_unlock',{topicId});return;}const ex=S.unlocks.find(u=>u.topic_id===topicId);UNLOCK={topic:topicId,lang:ex?ex.language_code:'*'};renderUnlock();}
 function renderUnlock(){
   const t=S.topics.find(x=>x.id===UNLOCK.topic);
   const have=new Set(S.unlocks.filter(u=>u.topic_id===UNLOCK.topic&&u.language_code===UNLOCK.lang).map(u=>u.email));
@@ -718,6 +821,7 @@ function renderUnlock(){
   showModal(`<h3><span class="accent-dot"></span>Unlock ${t?.icon||''} ${escH(UNLOCK.topic)}</h3><p style="font-size:13px;color:var(--text-muted);margin-bottom:12px">Ticked learners get this topic open straight away. Topics after it still follow the path.</p><div class="form-group"><label>Language</label><select id="unl-lang" onchange="UNLOCK.lang=this.value;renderUnlock()">${langOptions(UNLOCK.lang)}</select></div><div style="display:grid;gap:6px;max-height:320px;overflow-y:auto;margin:10px 0">${list}</div><div class="form-actions"><button class="btn" onclick="closeModal()">Cancel</button><button class="btn btn-accent" onclick="saveUnlock()">Save</button></div>`);
 }
 async function saveUnlock(){
+  if(KG_ADMIN_PATH_CONTROLS_ENABLED){openAdminPathControl('manual_unlock',{topicId:UNLOCK.topic,languageCode:UNLOCK.lang});return;}
   const want=new Set([...document.querySelectorAll('.unl-cb:checked')].map(c=>c.value.toLowerCase()));
   const have=new Set(S.unlocks.filter(u=>u.topic_id===UNLOCK.topic&&u.language_code===UNLOCK.lang).map(u=>u.email));
   const add=[...want].filter(e=>!have.has(e)).map(email=>({email,topic_id:UNLOCK.topic,language_code:UNLOCK.lang}));
@@ -727,11 +831,13 @@ async function saveUnlock(){
   toast(`Saved (+${add.length} / −${del.length})`);closeModal();await loadAll();
 }
 function openReset(){
+  if(KG_ADMIN_PATH_CONTROLS_ENABLED){openAdminPathControl('path_reset');return;}
   if(!S.pathReady){toast('Run kg-chart-phase8.sql first','error');return;}
   const opts=S.users.filter(u=>u.role!=='reviewer').map(u=>`<option value="${escH(u.email)}">${escH(u.name||u.email)} · ${escH(u.email)}</option>`).join('');
   showModal(`<h3><span class="accent-dot"></span>Reset a learner's path</h3><p style="font-size:13px;color:var(--text-muted);margin-bottom:12px">Re-locks their topics back to the first one. Their quiz history, Quiz Stats and word strength are kept. Only answers after the reset count toward unlocking.</p><div class="form-row"><div class="form-group"><label>Learner</label><select id="rs-email">${opts}</select></div><div class="form-group"><label>Language</label><select id="rs-lang">${langOptions('*')}</select></div></div><div class="form-actions"><button class="btn" onclick="closeModal()">Cancel</button><button class="btn btn-danger" onclick="doReset()">Reset path</button></div>`);
 }
 async function doReset(){
+  if(KG_ADMIN_PATH_CONTROLS_ENABLED){openAdminPathControl('path_reset');return;}
   const email=document.getElementById('rs-email').value.trim().toLowerCase(),language_code=document.getElementById('rs-lang').value;
   if(!email)return;if(!confirm(`Reset ${email}'s learning path (${language_code==='*'?'all languages':language_code})?`))return;
   const{error}=await sb.from('kg_chart_progress_resets').insert({email,language_code});
@@ -906,6 +1012,10 @@ function renderChart(el){
 const FLAG_REASONS={pronunciation:'🔉 Devanagari',wrong_word:'❌ Wrong Word',missing_image:'🖼️ Missing Image',missing_translation:'🔤 Missing Translation',needs_review:'🤔 Needs Review'};
 // status 'converter' = the converter rule is wrong (fix it once in language-utils, not per word)
 const FLAG_STATUSES={open:'Open',converter:'🛠 Converter fix',resolved:'Resolved',dismissed:'Dismissed'};
+const flagReasonLabel=reason=>escH(Object.hasOwn(FLAG_REASONS,reason)?FLAG_REASONS[reason]:reason);
+const flagReasonClass=reason=>Object.hasOwn(FLAG_REASONS,reason)?reason:'';
+const flagStatusLabel=status=>escH(Object.hasOwn(FLAG_STATUSES,status)?FLAG_STATUSES[status]:status);
+const flagStatusClass=status=>Object.hasOwn(FLAG_STATUSES,status)?status:'';
 // A colour quiz flag's phrase: { native, meaning, picture } (null if not loaded / deleted)
 function flagPhrase(f){if(!f.colour_phrase_id)return null;const r=(CP.rows||[]).find(x=>x.id===f.colour_phrase_id);if(!r)return null;
   const en=id=>S.vocabulary.find(v=>v.id===id)?.english_text||'?';return{native:r.native_text,meaning:`${en(r.colour_id)} ${en(r.noun_id)}`.toLowerCase(),picture:r.picture};}
@@ -942,7 +1052,9 @@ function renderFlags(el){
     const isExpanded=expandedFlag===f.id;
     const sen=f.sentence_id?S.sentences.find(x=>x.id===f.sentence_id):null;
     const ph=flagPhrase(f);const isPh=!!f.colour_phrase_id;
-    const shown=f.shown_devanagari||'';const gen=isExpanded?flagGenerated(f):'';
+    const shown=f.shown_devanagari||'';
+    const current=f.reason==='pronunciation'?flagGenerated(f):'';
+    const gen=isExpanded?(current||flagGenerated(f)):'';
     const devBox=(f.reason==='pronunciation'||f.suggestion||shown)?`<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-bottom:14px">${[['Shown when flagged',shown],['Suggested',f.suggestion],['Converter makes now',gen||(loadedConverters[f.language_code]?'—':'loading…')],['Saved override',(sen||isPh)?'':(trans?.devanagari||'')]].filter(([,v])=>v!==undefined).map(([k,v])=>`<div style="padding:10px 12px;border:1px solid var(--border);border-radius:10px;background:var(--bg-card)"><div style="font-size:11px;color:var(--text-muted);margin-bottom:4px">${k}</div><div style="font-size:18px;color:var(--devanagari-color)">${v?escH(v):'<span style="font-size:12px;color:var(--text-muted)">—</span>'}</div></div>`).join('')}</div>`:'';
 
     return`<div style="border:1px solid var(--border);border-radius:14px;margin-bottom:12px;overflow:hidden;transition:all 0.2s;${isExpanded?'box-shadow:var(--shadow-lg);border-color:var(--accent)':''}">
@@ -952,11 +1064,11 @@ function renderFlags(el){
         </div>
         <div style="flex:1;min-width:0">
           <div style="font-weight:600;font-size:14px">${isPh?`🎨 ${escH(ph?.meaning||'(phrase deleted)')}`:sen?`💬 ${escH(sen.english_text)}`:(v?.english_text||'Unknown')} <span style="font-size:11px;color:var(--text-muted);font-weight:400">${isPh?'colour quiz':sen?escH(sen.group_name||'sentence'):`${topic?.icon||''} ${v?.topic_id||''}`}</span></div>
-          <div style="font-size:13px;color:var(--text-secondary);margin-top:2px">${isPh?escH(ph?.native||''):sen?escH(sen.native_text):(trans?.native_text||'<em style=color:var(--text-muted)>No translation</em>')} ${shown?`<span style="color:var(--devanagari-color);margin-left:6px">${escH(shown)}</span>${f.suggestion?` → <span style="color:var(--success)">${escH(f.suggestion)}</span>`:''}`:(trans?.devanagari?`<span style="color:var(--devanagari-color);margin-left:6px">${trans.devanagari}</span>`:'')}</div>
+          <div style="font-size:13px;color:var(--text-secondary);margin-top:2px">${isPh?escH(ph?.native||''):sen?escH(sen.native_text):(trans?.native_text||'<em style=color:var(--text-muted)>No translation</em>')} ${shown?`<span style="color:var(--devanagari-color);margin-left:6px" title="Shown when flagged">Was: ${escH(shown)}</span>${f.suggestion?` → <span style="color:var(--success)" title="Learner suggestion">${escH(f.suggestion)}</span>`:''}`:(trans?.devanagari?`<span style="color:var(--devanagari-color);margin-left:6px">${escH(trans.devanagari)}</span>`:'')}${current?` <span style="color:var(--accent);margin-left:8px" title="Current converter output">Now (JS): ${escH(current)}</span>`:''}</div>
         </div>
-        <span class="flag-reason ${f.reason}" style="flex-shrink:0">${isPh&&f.reason==='missing_image'?'🎨 Picture/colour':(FLAG_REASONS[f.reason]||f.reason)}</span>
+        <span class="flag-reason ${flagReasonClass(f.reason)}" style="flex-shrink:0">${isPh&&f.reason==='missing_image'?'🎨 Picture/colour':flagReasonLabel(f.reason)}</span>
         <span style="font-size:11px;color:var(--text-muted);flex-shrink:0">${lg?.flag_emoji||''} ${f.language_code||''}</span>
-        <span class="tag ${f.status}" style="flex-shrink:0">${FLAG_STATUSES[f.status]||f.status}</span>
+        <span class="tag ${flagStatusClass(f.status)}" style="flex-shrink:0">${flagStatusLabel(f.status)}</span>
         <span style="font-size:18px;transition:transform 0.2s;transform:rotate(${isExpanded?'180':'0'}deg)">▼</span>
       </button>
       ${isExpanded&&(sen||isPh)?`<div style="padding:18px;border-top:1px solid var(--border);background:var(--bg-secondary)">
@@ -973,9 +1085,9 @@ function renderFlags(el){
           <div>
             <div style="font-size:11px;font-weight:600;color:var(--text-muted);text-transform:uppercase;letter-spacing:1px;margin-bottom:8px">Flag Details</div>
             <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;font-size:13px">
-              <div><span style="color:var(--text-muted)">Reason:</span> ${FLAG_REASONS[f.reason]||f.reason}</div>
+              <div><span style="color:var(--text-muted)">Reason:</span> ${flagReasonLabel(f.reason)}</div>
               <div><span style="color:var(--text-muted)">Date:</span> ${new Date(f.created_at).toLocaleDateString()}</div>
-              <div><span style="color:var(--text-muted)">Notes:</span> ${f.notes||'—'}</div>
+              <div><span style="color:var(--text-muted)">Notes:</span> ${escH(f.notes||'—')}</div>
               <div><span style="color:var(--text-muted)">Image:</span> <span class="mono" style="font-size:11px">${v?.image_filename||'none'}</span></div>
             </div>
           </div>
@@ -1258,6 +1370,8 @@ async function resolveFlag(id,status){
 }
 
 // ===== FLAGS EXPORT =====
+// Spreadsheet formula protection is specific to flag CSV exports; JSON and stored text remain exact.
+const flagCsvCell=value=>typeof value==='string' && (/^[\s\uFEFF]*[=+@-]/u.test(value) || /^[\t\r\n]/.test(value)) ? "'"+value : value;
 async function exportFlags(fmt) {
   const filtered = S.flags.filter(flagMatches);
   if (!filtered.length) { toast('No flags to export', 'error'); return; }
@@ -1300,7 +1414,7 @@ async function exportFlags(fmt) {
 
   const headers = ['flag_id','vocabulary_id','english_text','topic_id','language_code','native_text','sentence','colour_phrase','shown_devanagari','suggestion','generated_devanagari','leaked_characters','leaked_unicode','flag_reason','flag_notes','flag_status','image_filename'];
   if (fmt === 'csv') {
-    downloadFile(`kg_flags_${S.filters.flagStatus || 'all'}${S.filters.flagReason ? '_' + S.filters.flagReason : ''}.csv`, toCSV(headers, rows), 'text/csv');
+    downloadFile(`kg_flags_${S.filters.flagStatus || 'all'}${S.filters.flagReason ? '_' + S.filters.flagReason : ''}.csv`, toCSV(headers, rows.map(row=>Object.fromEntries(Object.entries(row).map(([k,v])=>[k,flagCsvCell(v)])))), 'text/csv');
   } else {
     downloadFile(`kg_flags_${S.filters.flagStatus || 'all'}${S.filters.flagReason ? '_' + S.filters.flagReason : ''}.json`, JSON.stringify(rows, null, 2), 'application/json');
   }
@@ -1375,10 +1489,10 @@ async function loadConverterJS(langCode) {
     code = code.replace(/export\s+function\s+/g, 'function ');
     code = code.replace(/export\s+\{[^}]*\};?/g, '');
     code = code.replace(/export\s+const\s+/g, 'const ');
-    const wrapper = new Function(`${code}\nreturn { toDev: typeof toDev === 'function' ? toDev : null };`);
+    const wrapper = new Function(`${code}\nreturn { toDev: typeof toDev === 'function' ? toDev : null, toPronunciation: typeof toPronunciation === 'function' ? toPronunciation : null };`);
     const mod = wrapper();
     const converter = {
-      toDevanagari: mod.toDev || ((t) => t),
+      toDevanagari: (langCode === 'my' && mod.toPronunciation) || mod.toDev || ((t) => t),
       usePronunciation: scriptInfo.type === 'chinese',
     };
     loadedConverters[langCode] = converter;
@@ -1386,6 +1500,15 @@ async function loadConverterJS(langCode) {
   } catch (e) {
     throw new Error(`Failed to load ${scriptInfo.file}.js from language-utils: ${e.message}`);
   }
+}
+
+// Load live pronunciation for the collapsed flag list; the original report stays unchanged.
+async function loadFlagConverters() {
+  const languages = [...new Set(S.flags.filter(f=>f.reason==='pronunciation').map(f=>f.language_code))]
+    .filter(code=>SCRIPT_RANGES[code]?.file&&!loadedConverters[code]);
+  if(!languages.length)return;
+  await Promise.all(languages.map(code=>loadConverterJS(code).catch(e=>console.warn(`Flag converter ${code}:`,e.message))));
+  if(S.page==='flags')render();
 }
 
 // ---- Scanner UI ----
@@ -1953,6 +2076,7 @@ async function autoScan() {
 // The app unlocks the next level by formula (85% over the last 40 multiple-choice answers); here you can override.
 const LEVEL_NAMES=['','🌱 Easy','🌿 Normal','🌳 Hard','🏔️ Expert'];
 function renderLevels(el){
+  if(KG_ADMIN_PATH_CONTROLS_ENABLED){renderVerifiedLevels(el);return;}
   if(!S.levelsReady){el.innerHTML=`<div class="empty-state"><div class="icon">🎚️</div><p>Run <span class="mono">kg-chart-levels.sql</span> in the Supabase SQL editor, then reload this page.</p></div>`;return;}
   const langs=S.languages.filter(l=>l.is_active);
   const users=S.users.filter(u=>u.role!=='reviewer');
@@ -2020,6 +2144,7 @@ async function resetRules(lc){
 }
 
 async function setLearnerLevel(email,lc,unlocked){
+  if(KG_ADMIN_PATH_CONTROLS_ENABLED){openAdminPathControl('level_override',{email,languageCode:lc,unlocked});return;}
   const r=S.levels.find(x=>x.email===email&&x.language_code===lc);
   const level=Math.min(r?.level||1,unlocked);
   const{error}=await sb.from('kg_chart_user_levels').upsert({email,language_code:lc,unlocked,level,updated_at:new Date().toISOString()});
@@ -2034,5 +2159,14 @@ function renderQuiz(el){
 
 // ===== INIT (handled by checkAdminAuth above) =====
 </script>
+<script src="./js/kg-admin-path-controls.js"></script>
+<script src="./js/kg-admin-path-ui.js"></script>
+<script src="./js/kg-admin-access-core.js"></script>
+<script src="./js/kg-admin-access-ui.js"></script>
+<script src="./js/kg-ol2-publication-review.js"></script>
+<script src="./js/kg-ol2-initial-publication.js"></script>
+<script src="./js/kg-ol2-managed-replacement.js"></script>
+<script src="./js/kg-ol2-lifecycle.js"></script>
+<script src="./js/kg-olr1b-enrollment.js"></script>
 </body>
 </html>

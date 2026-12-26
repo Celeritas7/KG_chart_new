@@ -1,0 +1,59 @@
+name: KG Chart - publish online edition to GitHub Pages
+
+# Builds dist-online (precompiled JSX; local React, Supabase JS and Tailwind;
+# startup recovery screen) and publishes it as the Pages site.
+# Requires Settings -> Pages -> Build and deployment -> Source: "GitHub Actions".
+# The offline edition is built and hosted separately and is not touched here.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One publish at a time; a newer push replaces a queued one, never a running one.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - name: Build the online edition
+        run: npm run build:online
+      - name: Online build contract
+        run: node --test --test-name-pattern="online build" tools/tests/unified-artifacts.test.mjs
+      - name: Built site opens with no CDN, and shows recovery if a script fails
+        run: |
+          npx playwright install --with-deps chromium
+          npm run test:online-build
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist-online
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

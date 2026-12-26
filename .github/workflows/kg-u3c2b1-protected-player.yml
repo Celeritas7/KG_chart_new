@@ -1,0 +1,90 @@
+name: KG Chart U3C2B1 - gated protected media player (synthetic)
+
+on:
+  pull_request:
+    paths:
+      - 'index.html'
+      - 'js/kg-audio.js'
+      - 'offline/sw.js'
+      - 'js/kg-private-offline-playback.mjs'
+      - '.github/workflows/kg-u3d2b2-private-playback.yml'
+      - 'js/kg-protected-player.mjs'
+      - 'js/kg-protected-media-context.mjs'
+      - 'js/kg-private-media-client.mjs'
+      - 'tools/build-offline.mjs'
+      - 'offline/audio-manifest.js'
+      - 'tools/tests/u3c2b1-protected-player.test.mjs'
+      - 'docs/U3C2B1-PROTECTED-PLAYER-REVIEW.md'
+      - 'sql/kg-chart-restricted-study-access.sql'
+      - 'sql/kg-chart-restricted-study-access-rollback.sql'
+      - 'tools/check-restricted-study-scope.py'
+      - 'sql/kg-chart-restricted-word-quiz.sql'
+      - 'sql/kg-chart-restricted-word-quiz-rollback.sql'
+      - 'tools/check-restricted-word-quiz-scope.py'
+      - 'tools/tests/kg-restricted-word-quiz-scope.test.py'
+      - 'sql/kg-chart-original-cards-ratings.sql'
+      - 'sql/kg-chart-original-cards-ratings-rollback.sql'
+      - 'tools/check-original-cards-scope.py'
+      - 'tools/tests/kg-original-cards-scope.test.py'
+      - '.github/workflows/kg-u3c2b1-protected-player.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  synthetic-protected-media:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Check player/source syntax and synthetic signed-media contracts
+        run: |
+          set -euo pipefail
+          node --check js/kg-audio.js
+          node --check js/kg-protected-player.mjs
+          node --check js/kg-protected-media-context.mjs
+          node --check js/kg-private-media-client.mjs
+          node --test tools/tests/u3c2b1-protected-player.test.mjs tools/tests/u3c2-protected-media-context.test.mjs
+      - name: Verify access activation remains OFF and SQL/Storage/Edge unchanged
+        run: |
+          set -euo pipefail
+          grep -Fq 'const U3C1_SCOPED_UI_ENABLED = false;' index.html
+          BASE=$(git merge-base origin/main HEAD)
+          git diff --name-only "$BASE" HEAD | tee /tmp/u3c2b1-changes.txt
+          # C2 admits only its exact additive SQL pair and bounded original-UI correction.
+          # The scope guard checks committed bytes, file modes and unchanged source gates.
+          if [ "$BASE" = "519495954cd615b66ac0d7e6c087a3ec9c44d9c6" ] && git diff --name-only --diff-filter=A "$BASE" HEAD -- sql/kg-chart-original-cards-ratings.sql sql/kg-chart-original-cards-ratings-rollback.sql | grep -q .; then
+            python3 tools/check-original-cards-scope.py "$BASE"
+            python3 tools/tests/kg-original-cards-scope.test.py
+          # F2E2f: validate the entire bounded change before admitting its new Edge route.
+          elif [ "$BASE" = "c20024981402b90f215b223143a2fe16a08ab8f4" ]; then
+            node tools/check-f1-review-scope.mjs "$BASE" --require-f2e2f
+          elif [ "$BASE" = "0d7a1dcbe78b141e4647878fcbd99ef5a705facf" ]; then
+            node tools/check-rv34-pronunciation-scope.mjs "$BASE"
+          elif [ "$BASE" = "a3f56c2c9e5bf96153fe66abca7aec3384b955bc" ] && git diff --name-only --diff-filter=A "$BASE" HEAD -- sql/kg-chart-restricted-word-quiz.sql sql/kg-chart-restricted-word-quiz-rollback.sql | grep -q .; then
+            python3 tools/check-restricted-word-quiz-scope.py "$BASE"
+          elif [ "$BASE" = "fa9f951f2d18415cad00116e9b83c2f53b8e557a" ] && git diff --name-only --diff-filter=A "$BASE" HEAD -- sql/kg-chart-restricted-study-access.sql sql/kg-chart-restricted-study-access-rollback.sql | grep -q .; then
+            python3 tools/check-restricted-study-scope.py "$BASE"
+          else
+            if grep -Eq '^(sql/|supabase/)' /tmp/u3c2b1-changes.txt; then
+              echo 'U3C2B1 must not migrate production or mutate the offline worker'
+              exit 1
+            fi
+            if grep -Fxq 'offline/sw.js' /tmp/u3c2b1-changes.txt; then
+              grep -Fq 'const U3D2B2_PRIVATE_OFFLINE_PLAYBACK_ENABLED = false;' offline/runtime.js
+              node --test tools/tests/u3d2b2-private-playback.test.mjs
+            fi
+            if grep -Fxq 'offline/runtime.js' /tmp/u3c2b1-changes.txt; then
+              grep -Fq 'const U3D1_OFFLINE_ACCESS_ENABLED = false;' offline/runtime.js
+              node --test tools/tests/u3d1-offline-policy.test.mjs
+            fi
+          fi
+
+# Existing dual-edition CI builds both PWAs and runs Chromium migrations.
+# This job uses invented source identifiers only; no credentials or network
+# access to Technical Supabase, Storage, OAuth or Cloudflare.

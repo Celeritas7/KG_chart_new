@@ -1,0 +1,56 @@
+name: KG Chart learner layout
+on:
+  pull_request:
+    paths:
+      - 'index.html'
+      - 'tools/check-restricted-learner-layout-scope.py'
+      - 'tools/tests/kg-restricted-learner-layout*'
+      - 'tools/tests/kg-restricted-study-controls-browser.mjs'
+      - 'tools/tests/kg-restricted-word-quiz-browser.mjs'
+      - 'tools/tests/ol2-m2-online-media-browser.mjs'
+      - 'tools/tests/ol2-p1-assigned-path-browser.mjs'
+      - 'tools/tests/ol2-s2-audio-preferences-browser.mjs'
+      - 'tools/tests/kg-restricted-chart-media-ui-browser.mjs'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/kg-restricted-learner-layout.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  restricted-learner-layout:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - name: Verify presentation scope and exact candidate
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+          BASE_HEAD: ${{ github.event.pull_request.base.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          python3 tools/tests/kg-restricted-learner-layout-scope.test.py
+          if test "$(git merge-base "$BASE_HEAD" HEAD)" = 8f7324a3b395770a91b5476b562b58febbd2b465; then
+            python3 tools/check-restricted-learner-layout-scope.py 8f7324a3b395770a91b5476b562b58febbd2b465
+          fi
+          node --check tools/tests/kg-restricted-learner-layout-browser.mjs
+          git diff --check
+      - run: npm ci
+      - name: Responsive learner layout and existing lesson controls in isolated Chromium
+        run: |
+          docker run --rm --pull=always --network none --read-only --tmpfs /tmp:rw,exec,size=1024m \
+            --shm-size=1g --mount type=bind,source="$GITHUB_WORKSPACE",target=/work,readonly \
+            --workdir /work -e CI=true -e KG_OL2_PATH_TEST=1 -e KG_OL2_AUDIO_PREF_TEST=1 \
+            -e KG_RESTRICTED_STUDY_CONTROLS_TEST=1 -e KG_RESTRICTED_WORD_QUIZ_TEST=1 \
+            -e KG_RESTRICTED_LEARNER_LAYOUT_TEST=1 -e HOME=/tmp -e PLAYWRIGHT_BROWSERS_PATH=/ms-playwright \
+            mcr.microsoft.com/playwright:v1.56.1-noble \
+            node tools/tests/ol2-m2-online-media-browser.mjs

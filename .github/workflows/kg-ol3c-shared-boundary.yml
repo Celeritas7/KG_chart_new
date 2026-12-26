@@ -1,0 +1,61 @@
+name: KG Chart OL-3C shared access preparation (fictional only)
+on:
+  pull_request:
+    paths:
+      - 'tools/ol3c-shared-access-inventory.sql'
+      - 'tools/tests/ol3c-shared-boundary-fixture.sql'
+      - 'docs/OL-3C-SHARED-ACCESS-PREPARATION.md'
+      - '.github/workflows/kg-ol3c-shared-boundary.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  shared-boundary-fixture:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Fictional PostgreSQL boundary rehearsal
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          docker run -d --name kg-ol3c-shared --network none -e POSTGRES_PASSWORD=synthetic-ci-only -e POSTGRES_DB=kg_ol3c_shared_fixture postgres:17-alpine
+          trap 'docker rm -f kg-ol3c-shared >/dev/null 2>&1 || true' EXIT
+          for i in {1..50}; do
+            if docker exec kg-ol3c-shared psql -X -At -v ON_ERROR_STOP=1 -U postgres -d kg_ol3c_shared_fixture -c 'SELECT 1' >/dev/null 2>&1; then break; fi
+            sleep 1
+          done
+          pgdb() { docker exec -i kg-ol3c-shared psql -X -qAt -v ON_ERROR_STOP=1 -U postgres -d kg_ol3c_shared_fixture; }
+          pgdb < tools/tests/ol3c-shared-boundary-fixture.sql | tee "$RUNNER_TEMP/ol3c-shared.log"
+          for marker in OL3C_TRUSTED_COMPATIBILITY_PASS OL3C_NONMEMBER_BOUNDARY_PASS OL3C_ANONYMOUS_BOUNDARY_PASS OL3C_SHARED_BOUNDARY_FIXTURE_PASS; do
+            grep -Fx "$marker" "$RUNNER_TEMP/ol3c-shared.log"
+          done
+          # Minimal fictional bucket catalog for inventory syntax/coverage; no Storage service or bytes.
+          pgdb <<'SQL'
+          CREATE SCHEMA storage;
+          CREATE TABLE storage.buckets(id text PRIMARY KEY,public boolean NOT NULL);
+          CREATE TABLE storage.objects(id bigint PRIMARY KEY,bucket_id text);
+          ALTER TABLE storage.objects ENABLE ROW LEVEL SECURITY;
+          INSERT INTO storage.buckets VALUES('fictional',false);
+          SQL
+          pgdb < tools/ol3c-shared-access-inventory.sql > "$RUNNER_TEMP/ol3c-inventory.json"
+          python3 - "$RUNNER_TEMP/ol3c-inventory.json" <<'PY'
+          import json,sys
+          from pathlib import Path
+          x=json.loads(Path(sys.argv[1]).read_text())
+          assert x['scope']=='private catalog review only'
+          assert any(r['name']=='fixture_private_records' for r in x['relations'])
+          assert any(r['name']=='fixture_private_view' and 'security_invoker=true' in r['reloptions'] for r in x['relations'])
+          assert any(r['view_name']=='fixture_private_view' and r['referenced_relation']=='fixture_private_records' for r in x['view_dependencies'])
+          assert any(r['sequence_name']=='fixture_private_records_id_seq' for r in x['sequence_dependencies'])
+          assert any(r['name']=='fixture_private_report' and not r['anon_execute'] for r in x['routines'])
+          assert x['storage_buckets']==[{'bucket':'fictional','public':False}]
+          print('OL3C_PRIVATE_INVENTORY_FIXTURE_PASS')
+          PY
+          rm -f "$RUNNER_TEMP/ol3c-inventory.json"

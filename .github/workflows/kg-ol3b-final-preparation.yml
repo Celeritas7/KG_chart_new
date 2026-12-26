@@ -1,0 +1,63 @@
+name: KG Chart OL-3B final preparation (read-only capture)
+on:
+  pull_request:
+    paths:
+      - 'tools/prepare-ol3b-installation.py'
+      - 'tools/tests/ol3b-private-capture.sql'
+      - '.github/workflows/kg-ol3b-final-preparation.yml'
+      - 'docs/OL-3B-INACTIVE-INSTALLATION-RUNBOOK.md'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  private-capture-fixture:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Verify official pinned artifacts
+        run: |
+          set -euo pipefail
+          python3 tools/prepare-ol3b-installation.py --check-source
+          python3 -m py_compile tools/prepare-ol3b-installation.py
+      - name: Metadata-only capture from fictional PostgreSQL
+        run: |
+          set -euo pipefail
+          docker run -d --name kg-ol3b-prep --network none -e POSTGRES_PASSWORD=synthetic-ci-only -e POSTGRES_DB=kg_ol1a_fixture postgres:17-alpine
+          trap 'docker rm -f kg-ol3b-prep >/dev/null 2>&1 || true' EXIT
+          for i in {1..50}; do
+            if docker exec kg-ol3b-prep psql -X -At -v ON_ERROR_STOP=1 -U postgres -d kg_ol1a_fixture -c 'SELECT 1' >/dev/null 2>&1; then break; fi
+            sleep 1
+          done
+          pgdb() { docker exec -i kg-ol3b-prep psql -X -qAt -v ON_ERROR_STOP=1 -U postgres -d kg_ol1a_fixture; }
+          pgdb < tools/tests/ol1a-production-shape.sql
+          pgdb < tools/tests/ol1b-production-shape.sql
+          pgdb <<'SQL'
+          CREATE FUNCTION auth.fixture_signup() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END $$;
+          CREATE TRIGGER on_auth_user_created AFTER INSERT ON auth.users FOR EACH ROW EXECUTE FUNCTION auth.fixture_signup();
+          SQL
+          { echo 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;'; cat tools/tests/ol3b-private-capture.sql; echo 'COMMIT;'; } | pgdb > "$RUNNER_TEMP/ol3b-capture.json"
+          python3 - "$RUNNER_TEMP/ol3b-capture.json" <<'PY'
+          import importlib.util,json,sys
+          from pathlib import Path
+          spec=importlib.util.spec_from_file_location('prep','tools/prepare-ol3b-installation.py')
+          mod=importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(mod)
+          row=json.loads(Path(sys.argv[1]).read_text())
+          raw,b=mod.validate_capture(row,fixture=True)
+          assert len(b['affected_functions'])==8
+          assert len(b['policies'])==64
+          for field in ['relations','policies','triggers','foreign_keys','affected_functions','default_acls']:
+              assert isinstance(b[field],list)
+          for field,value in [('sha256','0'*64),('baseline',row['baseline']+' ')]:
+              bad=dict(row,**{field:value})
+              try: mod.validate_capture(bad,fixture=True)
+              except ValueError: pass
+              else: raise AssertionError('Invalid capture accepted')
+          print('OL3B_PRIVATE_CAPTURE_FIXTURE_PASS')
+          PY
+          rm -f "$RUNNER_TEMP/ol3b-capture.json"

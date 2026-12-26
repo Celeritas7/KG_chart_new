@@ -1,0 +1,86 @@
+name: KG Chart restricted word quiz
+on:
+  pull_request:
+    paths:
+      - 'index.html'
+      - 'js/kg-ol2-managed-replacement.js'
+      - 'js/kg-ol2-lifecycle.js'
+      - 'sql/kg-chart-restricted-word-quiz*.sql'
+      - 'sql/kg-chart-restricted-study-access.sql'
+      - 'sql/kg-chart-restricted-media-access.sql'
+      - 'sql/kg-chart-ol1b-*.sql'
+      - 'sql/kg-chart-ol2-lifecycle-state.sql'
+      - 'sql/kg-chart-ol3a2c-chart-only-grants.sql'
+      - 'sql/kg-chart-ol3a3-z2a-gateway-conflicts.sql'
+      - 'tools/tests/kg-restricted-word-quiz*'
+      - 'tools/tests/kg-restricted-study-controls-browser.mjs'
+      - 'tools/tests/kg-restricted-chart-media-ui-browser.mjs'
+      - 'tools/tests/kg-friend-fasttrack-fixture.sql'
+      - 'tools/tests/kg-friend-fasttrack-acl.sql'
+      - 'tools/tests/ol1a-production-shape.sql'
+      - 'tools/tests/ol1b-production-shape.sql'
+      - 'tools/tests/ol2-*-browser.mjs'
+      - 'tools/tests/u4b2b3d-quiz-ui-browser.mjs'
+      - 'tools/check-restricted-word-quiz-scope.py'
+      - 'tools/build-ol3a2c-review.py'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/kg-restricted-word-quiz.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  restricted-word-quiz-access:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Verify exact head, scope and Python syntax
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+          BASE_HEAD: ${{ github.event.pull_request.base.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          python3 -m py_compile tools/tests/kg-restricted-word-quiz-integration.py
+          python3 tools/tests/kg-restricted-word-quiz-scope.test.py
+          if test "$(git merge-base "$BASE_HEAD" HEAD)" = a3f56c2c9e5bf96153fe66abca7aec3384b955bc; then
+            python3 tools/check-restricted-word-quiz-scope.py a3f56c2c9e5bf96153fe66abca7aec3384b955bc
+          fi
+          git diff --check
+      - name: Actual guest and old-token roles, bounded grants, history isolation and inverse
+        run: python3 tools/tests/kg-restricted-word-quiz-integration.py
+  restricted-word-quiz-browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - name: Verify exact head and browser syntax
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          node --check tools/tests/kg-restricted-word-quiz-browser.mjs
+          node --check tools/tests/ol2-m2-online-media-browser.mjs
+      - run: npm ci
+      - name: Combined released Chart, study controls and word quiz in isolated Chromium
+        run: |
+          docker run --rm --pull=always --network none --read-only --tmpfs /tmp:rw,exec,size=1024m \
+            --shm-size=1g --mount type=bind,source="$GITHUB_WORKSPACE",target=/work,readonly \
+            --workdir /work -e CI=true -e KG_RESTRICTED_WORD_QUIZ_TEST=1 -e KG_RESTRICTED_STUDY_CONTROLS_TEST=1 \
+            -e HOME=/tmp -e PLAYWRIGHT_BROWSERS_PATH=/ms-playwright \
+            mcr.microsoft.com/playwright:v1.56.1-noble \
+            node tools/tests/ol2-m2-online-media-browser.mjs
